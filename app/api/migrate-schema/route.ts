@@ -6329,15 +6329,16 @@ DO $$ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS idx_work_items_return_to ON work_items(return_to) WHERE return_to IS NOT NULL;
 COMMENT ON COLUMN work_items.return_to IS '戻り先: 割り込みで別の仕事に移った時、この行（割り込みの仕事）が済んだら戻る優先の仕事の id。NULL＝割り込みでない。入れ子は積む（S2.return_to=S・S.return_to=P）。進みの印ではない（竹内さん 12/29「たしてよい」・問い 042cebf9・#2063・KB 303df21a）';
--- 2027-01-01 作業員W1（台帳 #2235 問1・竹内さんの答え待ちの下書き＝答えの前に main へ入れない。入れると毎晩の SQL で列ができる）:
---   root_keys … その行の根が説明する竹内さんとの一致の外れの根の鍵。形は scripts/lib/root-keys.ts の1つ（det:<検出器 B21 等>・root:<層>:<型>＝quality_daily の
---   root_layer の型の鍵・weak:<brain_weaknesses の key>）。書く: 行を作る道具（found-gap-ledger・weakness-bridge-run・audit-brain-direction-loss 等）と
---   外れの根の数え（root-cause-diff）が rootKeysMerge を通して。読む: 見立て係（scripts/backlog-st2.ts の missOfRow）と柱の並べ（外れの件数で並べる・題の語で当てない）。
+-- 2027-01-01 作業員W1（台帳 #2235 問1・竹内さん 01/01 20時台「おすすめですすめていって」＝ア・本番に流した: 統括役の apply_migration 20:5x）:
+--   root_keys … その行の根が説明する竹内さんとの一致の外れの根の鍵。形は scripts/lib/root-keys.ts の1つ（det:<検出器 B21・W05 等＝返信と AIX をまたいで1つ>・
+--   root:<層>:<型>＝quality_daily の root_layer の型の鍵・aix:<層>:<型>＝aix_root の型の鍵・weak:<brain_weaknesses の key>）。
+--   書く: 行を作る道具（work-items --add --root-keys・found-gap-ledger・weakness-bridge-run・audit-brain-direction-loss・audit-aix-takeuchi-root・pillar-intake の束）が
+--   rootKeysMerge を通して。今ある行は scripts/root-keys-backfill.ts の案を統括役が読んでから。読む: 見立て係（scripts/backlog-st2.ts の missOfRow）と柱の並べ（外れの件数で並べる・題の語で当てない）。
 --   進みの印ではない（上の progress_at のトリガーは見ない）。お客様の文・名前は入れない（鍵だけ）。
 --   戻す: DROP INDEX IF EXISTS idx_work_items_root_keys; ALTER TABLE work_items DROP COLUMN IF EXISTS root_keys;
 ALTER TABLE work_items ADD COLUMN IF NOT EXISTS root_keys TEXT[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS idx_work_items_root_keys ON work_items USING GIN (root_keys);
-COMMENT ON COLUMN work_items.root_keys IS '根の鍵: この行の根が説明する外れの根（det:<検出器>・root:<層>:<型>・weak:<弱い所の key>）。形は scripts/lib/root-keys.ts。行を作る道具と外れの根の数えが書き、見立て係と柱の並べが外れの件数を数える（#2235 問1）';
+COMMENT ON COLUMN work_items.root_keys IS '根の鍵: この行の根が説明する外れの根（det:<検出器>・root:<層>:<型>・aix:<層>:<型>・weak:<弱い所の key>）。形は scripts/lib/root-keys.ts。行を作る道具と外れの根の数えが書き、見立て係と柱の並べが外れの件数を数える（#2235 問1）';
 -- metric_map_nodes … 数ごとの地図（木）の1日分。根（数の名前）× 書き手の選び方 × 葉の鍵（<根>/<段>=<値>/…）で1行。
 --   葉には伸びしろ・順位・動かす作業（work_items の id）・次の一手・止まっている理由・判断保留（n が小さい）・穴（作業の無い大きな葉）を持つ。数だけ（お客様の文・名前は入れない）。
 --   戻す: DROP TABLE IF EXISTS metric_map_nodes;
