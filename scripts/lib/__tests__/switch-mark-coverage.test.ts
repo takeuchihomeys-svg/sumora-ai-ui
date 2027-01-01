@@ -6,7 +6,9 @@
 //   本物の点検（audit-switch-marks の main）とこの試験は同じ関数（markCheckSwitchesNow・loadAllAllowlists）を読む
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { offSwitchesInCode, offSwitchesInDir, markCoverage, stagedOffNames, markCheckSwitches, stagedAllowReason } from "../switch-mark-coverage";
+import { offSwitchesInCode, offSwitchesInDir, markCoverage, stagedOffNames, markCheckSwitches, stagedAllowReason, unregisteredMarksOf } from "../switch-mark-coverage";
+import { readdirSync, readFileSync } from "node:fs";
+import { SWITCH_TARGET_MARK, targetMarkOf } from "../exam-snapshot-need";
 import { coveredSwitches, loadAllowlist, loadStagedAllowlist, loadAllAllowlists, markCheckSwitchesNow } from "../../audit-switch-marks";
 import { STAGED_SWITCHES } from "../../../app/lib/switch-stage";
 
@@ -55,4 +57,15 @@ assert.deepEqual(cov.fresh, [], `新しい既定 off のスイッチに材料の
   const coveredNow = [...j.keys()].filter((n) => coveredSwitches().has(n));
   if (coveredNow.length) console.log(`  ⚠ 2枚目の許しの一覧に、もう印のある名前 ${coveredNow.length}（${coveredNow.slice(0, 5).join(",")}）: 一覧から外してよい`);
 }
-console.log("switch-mark-coverage ok 11");
+// 2027-01-02 作業員W2（#2253 の5歩目）: 部品が印を書いているのに許し（印なし）に入ったスイッチを止める（4歩目に 9本をこの形で許しに入れた）
+{
+  const fake = [{ name: "p.ts", text: 'const on = () => stagedOnGlobal("P_SW", env); export function f(markSink) { if (on()) markSink.p_mark = 1; }' }];
+  assert.deepEqual(unregisteredMarksOf(fake, new Set(["P_SW"]), new Set(), () => false), [{ file: "p.ts", marks: ["p_mark"], switches: ["P_SW"] }], "印を書く部品のスイッチが許しにあるのに止まらない");
+  assert.deepEqual(unregisteredMarksOf(fake, new Set(["P_SW"]), new Set(["p_mark"]), () => false), [], "表にある印は止めない");
+  assert.deepEqual(unregisteredMarksOf(fake, new Set(), new Set(), () => false), [], "許しに無いスイッチは止めない");
+  const libDir = join(__dirname, "..", "..", "..", "app", "lib");
+  const files = readdirSync(libDir).filter((x) => x.endsWith(".ts") && x !== "brain-core.ts").map((x) => ({ name: x, text: readFileSync(join(libDir, x), "utf8") }));
+  const bad = unregisteredMarksOf(files, loadAllAllowlists(), new Set(Object.values(SWITCH_TARGET_MARK)), (sw) => !!targetMarkOf(sw));
+  assert.deepEqual(bad, [], `部品が印を書いているのに許し（印なし）にあるスイッチ: ${bad.map((b) => `${b.file}（${b.marks.join(",")}）→${b.switches.join(",")}`).join("／")}（SWITCH_TARGET_MARK に足して許しから外す）`);
+}
+console.log("switch-mark-coverage ok 12");

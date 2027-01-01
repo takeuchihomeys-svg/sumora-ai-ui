@@ -157,6 +157,16 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   AIX_USAGE_CONTEXT_LINE: "aix_usage_context", // 2026-11-30 作業員A（#688・brain-core の material_marks.aix_usage_context＝同じ状況の竹内さんの一手の1行を足した番）
   PRORATED_RENT_LINE: "prorated_rent_line", // 2026-11-30 作業員A（#882 ③・brain-core の material_marks.prorated_rent_line＝日割を聞いた番に1日あたりの1行を足した番）
   COST_Q_OTHER_UNSENT: "cost_q_other_unsent", // 2027-01-02 作業員W2（#2253 の5歩目・#53）: brain-core の material_marks.cost_q_other_unsent＝費用の問いで ⑧ まだ送って頂いていない他の物件の分かれ道に入った番（cost-question-estimate.costQOtherUnsentMark）
+  // 2027-01-02 作業員W2（#2253 の5歩目）: 部品が前から markSink に印を書いていたのに表に無かった3本（on-ready ①「印なし」・4歩目の2枚目の許しに誤って入れた）。どれも段で on の時だけ・当たった番だけ書く
+  VIEWING_CHECK_OTHER_APPLICATION: "viewing_other_application", // #1432 viewing-other-application.viewingOtherApplicationFor（他の方の申込の話が直前にある内覧の依頼の番）
+  ACK_HEAD_ADDON_ASK: "ack_head_addon_ask", // #1339 ack-head-addon-ask.applyAckHeadAddOnAsks（了承の頭の後の条件の言い足しを依頼に足した行の数）
+  CURRENT_PROPERTY_CARRY: "current_property_carry", // #1532 current-property-carry.carryCurrentProperty（空・了承だけの番で前の番の今の物件を持ち越した番）
+  BRAIN_AIX_CATALOG_MAP: "aix_catalog_map", // 一覧にボタン×情報の種類の表の頭の行が届いた番（aix-catalog-map.catalogMapMarkInto・off は頭の行が無い）
+  BRAIN_ANSWER_ONLY_NOTE: "answer_only_note", // 答えるだけの番の材料の1行の字数（answer-only-brain-note.answerOnlyBrainLine）
+  BRAIN_CHECK_RESULT_TURN: "check_tag_line", // 確認の札の材料の1行の字数（check-tag.checkTagMarkInto・overdue-nudge-line から）
+  BRAIN_COND_OBJECT_SOURCE: "cond_object_source", // 条件の変更の種類を消した番（brain-cond-object-source.applyCondObjectSource・候補の印 cond_object_cand は影の比べ用）
+  FIRST_CONTACT_SNS_DETAIL_CHECK: "first_contact_sns_detail", // 初回の SNS の物件の詳細の依頼で AIX を物件確認したにした番（2段を外した番は first_contact_sns_detail_two_stage・表は1つだけ持つ）
+  VIEWING_ADD_SENT_DIRECT: "viewing_add_sent", // 決まった内覧に送った物件も見たいと言った番の材料の1行の字数（viewing-add-sent.viewingAddSentBrainLine）
   GENERAL_MOVEIN_ANSWER: "general_movein_material", // 2027-01-02 作業員W2（#2253 の5歩目・#1335）: brain-core の material_marks.general_movein_material＝物件を指さない入居時期の問いの1行を足した番（部品は前から返していたが brain-core が捨てていた）
   PRORATED_TARGET_WIDE: "prorated_rent_line", // 2026-12-06 作業員A（#882 ③ の届き）: 部屋・月を広げて同じ1行が作れた番（同じ印・広げた所はログ prorated-rent:wide）
   APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）

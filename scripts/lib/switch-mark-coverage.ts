@@ -52,3 +52,25 @@ export function markCoverage(offSwitches: readonly string[], covered: ReadonlySe
   for (const s of offSwitches) { if (NOT_PART_SWITCH_RE.test(s)) continue; (covered.has(s) ? c : allow.has(s) ? a : f).push(s); }
   return { covered: c, allowed: a, fresh: f };
 }
+
+/**
+ * 2027-01-02 作業員W2（#2253 の5歩目）: 部品のファイルが印を書いている（markSink.X = ／ marks.X = ／ marks: { X: ）のに、そのファイルで読むスイッチが
+ *   許しの一覧（印なし）に入ったままの所。4歩目の棚卸しで 9本をこの形のまま「印なし」にしていた（on-ready ①「印が無く off/on の比べで効きを分けられない」）。
+ *   見つけたら SWITCH_TARGET_MARK（scripts/lib/exam-snapshot-need.ts）に足して許しから外す。印がそのスイッチの当たった番の印でない物は NOT_FIRING_MARKS に訳つきで
+ */
+export const MARK_WRITE_RE = /markSink(?:\?)?\.(\w+)\s*=|\bmarks(?:\?)?\.(\w+)\s*=|\bmarks\s*:\s*\{\s*(\w+)\s*:/g;
+export const SWITCH_READ_RE = /stagedOn(?:Global)?\(\s*"([A-Z0-9_]+)"|env(?:\?)?\.([A-Z][A-Z0-9_]{3,})\b/g;
+/** 印だが、そのファイルのスイッチが当たった番の印ではない物（印 → 訳） */
+export const NOT_FIRING_MARKS: Readonly<Record<string, string>> = {
+  overdue_timeout: "約束の期限の読みが時間切れになった番（OVERDUE_NOW_CLOCK が当たった番ではない）",
+};
+export function unregisteredMarksOf(files: ReadonlyArray<{ name: string; text: string }>, allow: ReadonlySet<string>, registered: ReadonlySet<string>, hasMark: (sw: string) => boolean): Array<{ file: string; marks: string[]; switches: string[] }> {
+  const out: Array<{ file: string; marks: string[]; switches: string[] }> = [];
+  for (const f of files) {
+    const marks = [...new Set([...f.text.matchAll(MARK_WRITE_RE)].map((m) => m[1] ?? m[2] ?? m[3]))].filter((k) => !registered.has(k) && !NOT_FIRING_MARKS[k]);
+    if (!marks.length) continue;
+    const switches = [...new Set([...f.text.matchAll(SWITCH_READ_RE)].map((m) => m[1] ?? m[2]))].filter((sw) => allow.has(sw) && !hasMark(sw));
+    if (switches.length) out.push({ file: f.name, marks, switches });
+  }
+  return out;
+}
