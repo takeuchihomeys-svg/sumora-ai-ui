@@ -83,6 +83,10 @@ t("柱の外の開いた行: 数・竹内さんの頼み・一番古い日数", 
 t("本番の数: 数の欄・点検で緑・本番の数と数字があれば数あり・言葉だけは数なし", () => {
   assert.equal(hasProductionMeasure({ measured_at: "2026-12-25T00:00:00Z" }), true);
   assert.equal(hasProductionMeasure({ next_step: "点検で緑に戻った（2026-12-25T00:00Z）: ok" }), true);
+  // 2027-01-02 統括役（01/02 00:38 の赤 #723・#722・#720）: 点検の自動の閉じの残り2つの形も数あり
+  assert.equal(hasProductionMeasure({ next_step: "点検で線の下に戻った（01/01 07:21・朝の自己改善・#2162）: 今朝の地図で外れ 1/6（穴の線 3 の下）" }), true);
+  assert.equal(hasProductionMeasure({ next_step: "点検で線が届いた（2026-12-31T00:00Z）: 持つ 3・届く 3" }), true);
+  assert.equal(hasProductionMeasure({ next_step: "次: 点検で線の下に戻ったら閉じる" }), false, "予定の文（「（」の無い形）は数でない");
   assert.equal(hasProductionMeasure({ next_step: "本番で 2/2 届いた・時間切れ 0" }), true);
   assert.equal(hasProductionMeasure({ next_step: "持つ 12・届く 9・使う 7・反映 5" }), true);
   assert.equal(hasProductionMeasure({ next_step: "sha が main に入った" }), false);
@@ -213,6 +217,11 @@ t("閉じの根拠: 本番の数 → 竹内さんの OK → 数待ち（期限�
   const closed = Date.parse("2026-12-26T08:00:00Z");
   assert.equal(closeBasis({ next_step: "本番で 3/3 届いた" }, closed, closed), "measure");
   assert.equal(closeBasis({ next_step: "[12/25 09:58 統括役] 竹内さんの答え「済みにしてよい（おすすめ）」（問い db2a1233）で済みにした" }, closed, closed), "owner_ok");
+  // 2027-01-02 統括役（01/02 00:38 の赤 #2009・#686 ほか5本）: 問いの id を書いて閉じた2つの形も竹内さんの OK
+  assert.equal(closeBasis({ next_step: "[12/31 23:04 統括役] 竹内さんの OK で閉じた（12/31 22時台 選択式「#2009 を閉じる（オススメ）」・問い 67a6caad）。4点: なぜ=…" }, closed, closed), "owner_ok");
+  assert.equal(closeBasis({ next_step: "[01/01 20:42 統括役] 竹内さん 01/01 20時台「おすすめですすめていって」（問 9daea444＝イ）で閉じた: 中身は上の (b) の1行の含んだ行が持つ" }, closed, closed), "owner_ok");
+  assert.notEqual(closeBasis({ next_step: "竹内さんの OK を待つ（問 9daea444）" }, closed, closed), "owner_ok", "待つ・頼む文は閉じの OK でない");
+  assert.notEqual(closeBasis({ next_step: "竹内さんの OK で閉じた（朝に話した）" }, closed, closed), "owner_ok", "問いの id の無い OK は読まない");
   assert.equal(closeBasis({ next_step: "数待ち: 今夜の晩の数（12/27 に見る）" }, closed, Date.parse("2026-12-27T10:00:00Z")), "wait", "期限の日の中は待つ");
   assert.equal(closeBasis({ next_step: "数待ち: 今夜の晩の数（12/27 に見る）" }, closed, Date.parse("2026-12-28T10:00:00Z")), "wait_overdue");
   assert.equal(closeBasis({ next_step: "数待ち: 4週間の窓（1/20 に見る）" }, closed, closed), "wait_far", "7日を超える待ちは段を passed のまま置く");

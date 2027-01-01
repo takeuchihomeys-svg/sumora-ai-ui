@@ -136,7 +136,9 @@ const FOUR_COUNT_RE = /(持つ|届く|使う|反映)[①-⑨]?\s*[:：]?\s*\d/;
 export function hasProductionMeasure(r: Pick<PillarLedgerRow, "measured_at" | "measured_after" | "next_step">): boolean {
   if (r.measured_at || (r.measured_after != null && r.measured_after !== "")) return true;
   const s = r.next_step ?? "";
-  if (/点検で緑に戻った/.test(s)) return true;
+  // 2027-01-02 統括役（流れの点検 closed_without_measure・01/02 00:38 の赤 11本のうち3本 #723・#722・#720）: 点検の自動の閉じは3つの形
+  //   （緑に戻った・線が届いた・線の下に戻った＝朝の自己改善の地図の穴「今朝の地図で外れ 1/6（穴の線 3 の下）」）。4点の門 pattern-book の AUTO_GAP_CLOSE_RE と同じ3つ
+  if (/点検で(?:緑に戻った|線が届いた（|線の下に戻った（)/.test(s)) return true;
   for (const line of s.split("\n")) {
     for (const m of line.matchAll(/本番の数|本番で/g)) {
       const rest = line.slice((m.index ?? 0) + m[0].length);
@@ -154,7 +156,10 @@ export const DONE_LINE_SINCE = Date.parse("2026-12-26T07:00:00Z");
 /** 数待ちの期限の上限（閉じてから）。28日の窓など長い数は「数待ち」でなく段を passed のまま置く */
 export const MEASURE_WAIT_MAX_DAYS = 7;
 
-const OWNER_OK_RE = /竹内さんの答え「[^」\n]{0,40}(済み|閉じ|よい|いい|はい)[^」\n]{0,40}」/;
+// 2027-01-02 統括役（01/02 00:38 の赤 11本のうち7本）: 竹内さんの答えの問いの id（8桁）を書いて閉じた形も読む＝「竹内さんの OK で閉じた（…問い 67a6caad）」（#2009）・
+//   「竹内さん 01/01 20時台「おすすめですすめていって」（問 9daea444＝イ）で閉じた」（#686 ほか5本）。どちらも owner_questions で answered を確かめた。
+//   問いの id の無い「OK」「任せた」は読まない（答えを後から確かめられない）
+const OWNER_OK_RE = /竹内さんの答え「[^」\n]{0,40}(済み|閉じ|よい|いい|はい)[^」\n]{0,40}」|竹内さんの OK で閉じた（[^\n]{0,100}?問い? [0-9a-f]{8}|竹内さん[^\n（]{0,60}（問い? [0-9a-f]{8}[^）\n]{0,12}）で閉じた/;
 const WAIT_RE = /数待ち[:：]\s*([^\n（]{2,80})（(?:(\d{4})[-/])?(\d{1,2})\/(\d{1,2}) に見る）/g;
 
 /** 数待ちの印（next_step の最後の「数待ち: 何を（MM/DD に見る）」）。年が無い時は閉じた日に一番近い年 */
