@@ -26,7 +26,7 @@ import { COST_WATCH_STALE_HOURS } from "./cost-record-watch"; // 2027-01-01 作�
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
-import { SHADOW_GATE_MIN_LOST, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
+import { SHADOW_GATE_MIN_LOST, SHADOW_GATE_PROD_MIN, shadowOnLostNeedsAction, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
 import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
@@ -1035,10 +1035,15 @@ export function shadowGateVerdict(f: ShadowGateFact | null | undefined): FlowJud
   if (f === undefined) return { state: "unknown", why: "影の関所の材料を集めていない（collectFlowFacts の shadowGate）" };
   if (f === null) return { state: "unknown", why: "本番の影の比べの行（shadow_brain_runs の off_hit・on_hit）が読めない" };
   if (f.rows === 0) return { state: "unknown", why: "採点済みの影の行が0（影が回っていない・関所が働かない）" };
+  // 2027-01-01 10時台 統括役（#2183 ③）: 赤は手が要る物だけ（本番と同じ provider の行で負け・provider を分けていない・段が all で測り直しの道が無い）。
+  //   一部 on で本番と違うモデルの行も含めた負けは「測り直し中」（#2185 の OpenAI の対でたまる）・印が広い物は watch（shadow-stage-gate の決め ②）
   const block = f.onLost.filter((x) => x.state === "block"), watch = f.onLost.filter((x) => x.state === "watch");
-  const names = (xs: ReadonlyArray<ShadowOnLost>) => xs.slice(0, 6).map((x) => `${x.name}（${x.stage}・減 ${x.tally.lost}・増 ${x.tally.gained}）`).join("・") + (xs.length > 6 ? `ほか ${xs.length - 6}` : "");
-  if (block.length) return { state: "bad", why: `on のまま本番の影で負け ${block.length}本: ${names(block)}${watch.length ? `｜負け気味 ${watch.length}本` : ""}（採点済み ${f.rows}行・線 減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増）` };
-  return { state: "ok", why: `on のまま負け 0${watch.length ? `（負け気味 ${watch.length}本: ${names(watch)}）` : ""}・採点済み ${f.rows}行・段上げで上げない ${f.blocked}本` };
+  const act = block.filter((x) => shadowOnLostNeedsAction(x)), measuring = block.filter((x) => !shadowOnLostNeedsAction(x));
+  const basisJa = (x: ShadowOnLost) => (x.basis === "prod" ? "本番の provider" : x.basis === "mixed" ? "違うモデルも含む" : "");
+  const names = (xs: ReadonlyArray<ShadowOnLost>) => xs.slice(0, 6).map((x) => `${x.name}（${x.stage}・減 ${x.tally.lost}・増 ${x.tally.gained}${basisJa(x) ? `・${basisJa(x)}` : ""}${x.broadMark ? `・印が広い ${x.broadMark}` : ""}）`).join("・") + (xs.length > 6 ? `ほか ${xs.length - 6}` : "");
+  const tail = `${measuring.length ? `｜測り直し中 ${measuring.length}本: ${names(measuring)}` : ""}${watch.length ? `｜負け気味 ${watch.length}本: ${names(watch)}` : ""}`;
+  if (act.length) return { state: "bad", why: `on のまま本番の影で負け ${act.length}本: ${names(act)}${tail}（採点済み ${f.rows}行・線 減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・本番の provider の行が ${SHADOW_GATE_PROD_MIN}番以上ならその行だけ）` };
+  return { state: "ok", why: `on のまま負けで手が要る物 0${tail}・採点済み ${f.rows}行・段上げで上げない ${f.blocked}本` };
 }
 
 export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: number): FlowJudgement {
@@ -1093,9 +1098,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   段上げ・自動の on の前の関所は app/lib/shadow-stage-gate.ts（stage-up-candidates・audit-night-results --apply）。この行は on のまま負けを見張る
     id: "shadow_lost_but_on",
     label: "本番の影の比べで負けたスイッチを on のままにしない（段上げ・自動の on の前に影の当たりを見る）",
-    must: `影で負け（減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・全期間）のスイッチが本番の段（表 → コードの既定）で off 以外に無い`,
+    must: `影で負け（減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・全期間・本番の provider の行が ${SHADOW_GATE_PROD_MIN}番以上ならその行だけ・印を2本以上で共有する物は数えない）のスイッチが、本番の段（表 → コードの既定）で off 以外に無い（一部 on で本番と違うモデルの行も含めた負けは測り直し中＝赤にしない）`,
     owner: "統括役",
-    next: "朝の段上げの1枚の「on のまま本番の影で負け」を読み、戻す（rollout_overrides を off に＝影が回り直す）か、本番と同じ物で測り直す（#2182 の竹内さんの選択）かを決めて台帳 #2183 に書く。竹内さんの決めの部品のスイッチは戻す前に竹内さんに聞く",
+    next: "朝の段上げの1枚の「on のまま本番の影で負け」を読み、負けの番を本番の DB（shadow_brain_runs の off／on の一手・provider・対象の印 shadow_targets.target_mark）で確かめてから、戻す（一部 on に下げると影が本番の provider で回り直す）か、全部 on のままにする訳（印が広い・作り比べで材料が変わらない等）を台帳 #2183 に書く。竹内さんの決めの部品のスイッチは戻す前に竹内さんに聞く。印が広い物は、そのスイッチが材料を変えた時だけ出る印に細かくする（影の費用も減る）",
     kb: ["ef2faeff"],
     ledgerItem: 2183,
     judge: (f) => shadowGateVerdict(f.shadowGate),

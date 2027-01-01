@@ -2551,7 +2551,18 @@ t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・�
   ] });
   assert.equal(bad.state, "bad"); assert.ok(/on のまま本番の影で負け 2本/.test(bad.why) && /PREF_MAP_BRAIN（pct:50・減 2・増 0）/.test(bad.why) && /負け気味 1本/.test(bad.why), bad.why);
   const ok = shadowGateVerdict({ rows: 160, blocked: 3, onLost: [{ name: "CHECK_ORDER_GUIDE", stage: "all", state: "watch", tally: tally(1, 0, 2), why: "" }] });
-  assert.equal(ok.state, "ok"); assert.ok(/on のまま負け 0/.test(ok.why) && /負け気味 1本: CHECK_ORDER_GUIDE/.test(ok.why) && /段上げで上げない 3本/.test(ok.why), ok.why);
+  assert.equal(ok.state, "ok"); assert.ok(/on のまま負けで手が要る物 0/.test(ok.why) && /負け気味 1本: CHECK_ORDER_GUIDE/.test(ok.why) && /段上げで上げない 3本/.test(ok.why), ok.why);
+  // 2027-01-01 10時台 統括役（#2183 の決め ①②③）: 一部 on で本番と違うモデルの行も含めた負けは測り直し中（赤にしない）・all の mixed と prod の負けは赤・印が広い物は名前に出す
+  const measuring = shadowGateVerdict({ rows: 160, blocked: 2, onLost: [
+    { name: "PREF_MAP_BRAIN", stage: "pct:50", state: "block", tally: tally(2, 0, 13), why: "", basis: "mixed" },
+    { name: "CONDITION_TIERS_BARE_UNITS", stage: "all", state: "watch", tally: tally(2, 0, 6), why: "", basis: "mixed", broadMark: "condition_tiers" },
+  ] });
+  assert.equal(measuring.state, "ok", measuring.why);
+  assert.ok(/測り直し中 1本: PREF_MAP_BRAIN（pct:50・減 2・増 0・違うモデルも含む）/.test(measuring.why) && /負け気味 1本: CONDITION_TIERS_BARE_UNITS（all・減 2・増 0・違うモデルも含む・印が広い condition_tiers）/.test(measuring.why), measuring.why);
+  const allMixed = shadowGateVerdict({ rows: 160, blocked: 1, onLost: [{ name: "SENT_X", stage: "all", state: "block", tally: tally(6, 0, 12), why: "", basis: "mixed" }] });
+  assert.equal(allMixed.state, "bad", "all の mixed の負け＝影の新しい行が出ない＝測り直しの道が無い＝赤");
+  const prodLost = shadowGateVerdict({ rows: 160, blocked: 1, onLost: [{ name: "P_X", stage: "pct:10", state: "block", tally: tally(3, 0, 5), why: "", basis: "prod" }] });
+  assert.ok(prodLost.state === "bad" && /本番の provider/.test(prodLost.why), "本番の provider の行で負けは一部 on でも赤");
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_lost_but_on");
   assert.ok(row && row.ledgerItem === 2183 && row.owner === "統括役" && (row.kb ?? []).includes("ef2faeff"));
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
@@ -2560,6 +2571,15 @@ t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・�
   assert.ok(/shadowBlocks\.get\(d\.switch\)/.test(night) && /applySkip\.shadow\.push/.test(night), "試験からの自動の on も影で負けた名を書かない");
   const load = readFileSync(join(__dirname, "..", "stage-up-candidates-load.ts"), "utf8");
   assert.ok(/stageUpCandidates\(rows, nowMs, rb, stageUpHold\(rows, process\.cwd\(\), nowMs\), gate\.blocks\)/.test(load) && /out\.shadowOnLost = gate\.onLost/.test(load), "段上げの候補に影の関所を渡す");
+  assert.ok(/shadowGateOptsOf\(rows\)/.test(load) && /from\("shadow_targets"\)\.select\("switch_name,target_mark"\)/.test(load) && /created_at,provider/.test(load), "読み手が provider と対象の印を読み、関所に本番の送り先を渡す（#2183 ①②）");
+  {
+    const { attachShadowMarks, shadowGateOptsOf } = require("../stage-up-candidates-load") as typeof import("../stage-up-candidates-load");
+    const marked = attachShadowMarks([{ switch_name: "A", off_hit: true, on_hit: false }, { switch_name: "B", off_hit: true, on_hit: true }, { switch_name: "C", off_hit: false, on_hit: false }],
+      new Map([["A", "condition_tiers"], ["B", "condition_tiers"], ["D", "condition_tiers"], ["C", "own_mark"]]));
+    assert.deepEqual(marked.map((r) => [r.switch_name, r.target_mark ?? null, r.mark_shared_n ?? null]), [["A", "condition_tiers", 3], ["B", "condition_tiers", 3], ["C", "own_mark", 1]], "印の共有の数は対象の表で数える（行に無い D も入る）");
+    assert.equal(shadowGateOptsOf([{ switch_name: "BRAIN_PROVIDER_OPENAI", stage: "all" }]).prodProvider, "openai");
+    assert.equal(shadowGateOptsOf([]).prodProvider, null, "表を渡さない呼び方（試験からの自動の on）は分けない＝今まで通り");
+  }
 });
 // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 作業員が統括役の OK・答えを待って12時間を越えた行（01/01 の本番の台帳の #1839・#1652 の形）
 t("統括役の OK 待ち: 12時間を越えた行があれば赤（行・待った人・時間）・無ければ緑・読めなければ ？・型は持ち主の止まり", () => {
