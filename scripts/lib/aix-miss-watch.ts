@@ -28,23 +28,48 @@ export function watchWriterOf(w: string | null | undefined): WatchWriter {
   return w === "takeuchi" ? "竹内さん" : w === "employee" ? "従業員" : "不明";
 }
 
+/**
+ * 2027-01-01 作業員W1（台帳 #2217・外れの層 app/lib/miss-layer.ts）: AIX の種類によらない欄（前の14日に押した AIX・ブレインの入力の塊・時間・段）だけを、
+ *   どの番（文の外れ・一致の番＝比べの側も）にも組む。watchMissInput も同じ関数で組む（動きは前と同じ＝試験 aix-miss-watch の数が変わらない）
+ */
+export type WatchConditionRow = Pick<WatchMissRow, "conversation_id" | "customer_turn_at" | "customer_last_at" | "brain_at" | "brain_analyzed_msg_ts" | "staff_first_at" | "blocks">;
+export function watchConditionOf(r: WatchConditionRow, d: DecisionRow | null, presses: readonly PressRow[], o: { beforeH?: number } = {}): Pick<AixMissInput, "before" | "blocks" | "timing" | "brainPhase" | "customerStage"> | null {
+  const turnMs = ms(r.customer_turn_at);
+  if (turnMs == null) return null;
+  const beforeH = o.beforeH ?? 14 * 24;
+  const before: NearAct[] = [];
+  for (const p of presses) {
+    if (p.conversation_id !== r.conversation_id || !p.aix_type) continue;
+    const t = ms(p.created_at);
+    if (t != null && t < turnMs && t >= turnMs - beforeH * H) before.push({ act: `aix:${p.aix_type}`, h: (turnMs - t) / H });
+  }
+  const bts = ms(r.brain_analyzed_msg_ts), last = ms(r.customer_last_at), bat = ms(r.brain_at), sfa = ms(r.staff_first_at);
+  const dg = d?.digest ?? null;
+  const blocks = (r.blocks && typeof r.blocks === "object" ? r.blocks : null) as MissBlocks | null;
+  return {
+    before, blocks,
+    brainPhase: str(dg?.cp), customerStage: str(dg?.sg) ?? str(blocks?.customerStage),
+    timing: { noBrain: bat == null, stale: bts == null || last == null ? null : bts < last - 5_000, afterStaff: bat != null && sfa != null ? bat > sfa : null },
+  };
+}
+
 /** 外れ1番 → aixMissLayerOf の入力（外れの種類でない番は null）。presses はこの会話の押した AIX（時刻順でなくてよい） */
 export function watchMissInput(r: WatchMissRow, d: DecisionRow | null, presses: readonly PressRow[], vocab: ReadonlySet<string>, o: { afterH?: number; beforeH?: number; turnsAt?: readonly string[] | null } = {}): { input: AixMissInput; writer: WatchWriter; turnMs: number } | null {
   const kind = r.aix_verdict && MISS_KINDS.has(r.aix_verdict) ? (r.aix_verdict as MissKind) : null;
   const turnMs = ms(r.customer_turn_at);
-  if (!kind || turnMs == null) return null;
-  const afterH = o.afterH ?? 72, beforeH = o.beforeH ?? 14 * 24;
+  const cond = watchConditionOf(r, d, presses, { beforeH: o.beforeH });
+  if (!kind || turnMs == null || !cond) return null;
+  const afterH = o.afterH ?? 72;
   const els = (Array.isArray(r.staff_aix) ? r.staff_aix : []) as Array<{ at?: string; aix_type?: string; check_pattern?: string | null }>;
   const nowMs = els.map((e) => ms(e.at ?? null)).filter((v): v is number => v != null);
   const staffAix = Array.isArray(r.vd_staff_aix) ? (r.vd_staff_aix as unknown[]).map(str).filter((v): v is string => !!v) : els.map((e) => str(e.aix_type)).filter((v): v is string => !!v);
   const mine = presses.filter((p) => p.conversation_id === r.conversation_id && p.aix_type);
   const isNow = (t: number) => nowMs.some((n) => Math.abs(n - t) < 2_000);
-  const after: NearAct[] = [], before: NearAct[] = [];
+  const after: NearAct[] = [];
   for (const p of mine) {
     const t = ms(p.created_at);
     if (t == null) continue;
     if (t > turnMs && t <= turnMs + afterH * H && !isNow(t)) after.push({ act: `aix:${p.aix_type}`, h: (t - turnMs) / H });
-    else if (t < turnMs && t >= turnMs - beforeH * H) before.push({ act: `aix:${p.aix_type}`, h: (turnMs - t) / H });
   }
   for (const at of o.turnsAt ?? []) {
     const t = ms(at);
@@ -58,18 +83,16 @@ export function watchMissInput(r: WatchMissRow, d: DecisionRow | null, presses: 
     const rec = mine.filter((p) => p.aix_type === "property_recommendation" && recAt.some((a) => Math.abs(a - (ms(p.created_at) ?? -1)) < 2_000));
     if (rec.length && rec.every((p) => !str(p.pickup_type))) label.pickupTypeEmpty = true;
   }
-  const bts = ms(r.brain_analyzed_msg_ts), last = ms(r.customer_last_at), bat = ms(r.brain_at), sfa = ms(r.staff_first_at);
   const dg = d?.digest ?? null;
-  const blocks = (r.blocks && typeof r.blocks === "object" ? r.blocks : null) as MissBlocks | null;
   const checkPickers = els.filter((e) => e.aix_type === "property_check_result").map((e) => str(e.check_pattern)).filter((v): v is string => !!v);
   const input: AixMissInput = {
     kind, brainAix: kind === "unexpected" ? null : bAix,
     rewrite: d == null ? undefined : str(dg?.rw) ?? null,
     brainNext: kind === "unexpected" && d ? aixKeysInSteps(d.suggested_next_steps) : null,
     staffAix, staffHandAix,
-    after, before, blocks,
-    brainPhase: str(dg?.cp), customerStage: str(dg?.sg) ?? str(blocks?.customerStage),
-    timing: { noBrain: bat == null, stale: bts == null || last == null ? null : bts < last - 5_000, afterStaff: bat != null && sfa != null ? bat > sfa : null },
+    after, before: cond.before, blocks: cond.blocks,
+    brainPhase: cond.brainPhase, customerStage: cond.customerStage,
+    timing: cond.timing,
     label,
     dictGaps: els.some((e) => e.aix_type === "property_check_result") ? checkPickers.filter((p) => !vocab.has(p)).map((p) => `picker:${p}`) : null,
   };

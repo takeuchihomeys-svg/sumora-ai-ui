@@ -102,7 +102,7 @@ export type FlowFacts = {
   /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
   fourCounts?: { row: FourCountsFact | null } | null;
   /** 2026-12-27 統括役（#1879）: 連携の切れの輪の計画（scripts/lib/reach-gap-run.ts の reachGapFacts・読めない時は null） */
-  reachGaps?: { plan: ReachGapPlan } | null;
+  reachGaps?: { plan: ReachGapPlan; foundation?: import("./foundation-gap-rows").FoundationGapPlan | null } | null;
   rankHits?: RankHitsFacts | null;
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;

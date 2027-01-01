@@ -467,6 +467,8 @@ type ResultRow = {
   /** 2026-11-30 作業員A（#152）: 書き手の側の記録だけの印（promise_read_unified＝約束の統一の読みを使った回数・promise_read_sites＝所ごと） */
   writerMarks?: Record<string, unknown>;
   ledger?: { inserted: Record<string, number>; errors: string[] };
+  /** 2027-01-01 作業員W1（#2221）: この回の場面の日のずらし（会話・実送信・記録の日付に当てた日数）。後から下書きと実送信の事実を比べる時に同じだけずらす（scripts/lib/fact-root-exam） */
+  shiftDays?: number;
   pcMismatch?: string[];
   /** 10/13 厳しい採点（物件の AIX の種類まで分ける）の道 */
   pathStrict?: boolean;
@@ -2384,6 +2386,7 @@ async function main() {
         texts: [...p.context.map((m) => m.t), p.customer, p.staffText ?? "", ...(p.asks ?? []).flatMap((a) => [a.q, a.point]), ...(p.ng ?? [])] }).days; // 旧: 曜日を変えない（scenario-date-shift.shiftDaysFor と同じ）。10/09: 月の家賃の計算の問題（q060）はずらすと月の言い方（11月分・12月分）と食い違う＝spec の noDateShift
       // 10/09: 日付のずらしを会話・お客様の日だけの言い方・正解（要点・言ってはいけない事）に同じく当てる。判定にはずらした問題（ps）を渡す
       const ps = shiftProblem(p, shiftDays);
+      row.shiftDays = shiftDays; // 記録だけ（#2221・判定は変えない）
       const texts = ps.context.map((m) => m.t);
       h.assertSceneSafe(texts, p.id);
       // A: 同じ問題の前の回の写しがあれば使い回す（日のずらしが同じ時だけ）。違えば先に片付ける
