@@ -12,7 +12,7 @@ import { classifyOff, hasName, recordOnlyFor, shadowStageLine, nightProposal, of
 import { loadOffPass } from "./lib/exam-worth";
 import { BASELINE_DIR } from "./lib/brain-exam-baseline";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { targetMarkOf } from "./lib/exam-snapshot-need";
+import { targetMarkOf, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-snapshot-need";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { OWN_ROWS } from "../app/lib/conductor-ownership";
 import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
@@ -20,12 +20,16 @@ import { leafMissOf, leafOfTurn } from "./lib/off-backlog";
 import { effectTargetsOf, effectSourceCounts, ledgerProblemIdsOf, touchedTargetsOf, EFFECT_TARGET_SOURCE_JA, EFFECT_TARGET_SOURCES, type EffectTargets } from "./lib/effect-targets";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
+import { dutyTableOf, type DutyTable } from "./lib/duty-table-of";
+import { MARK_EXEMPT } from "./audit-switch-marks";
+import { FOUNDATION_N } from "./lib/foundation-table";
+import { LINKAGE_MAP } from "../app/lib/linkage-map";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => argv.includes(`--${k}`);
 
-function codeFiles(): string[] {
+function codeFiles(dirs: readonly string[] = ["app", "scripts/lib"]): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
     for (const f of readdirSync(d)) {
@@ -34,7 +38,7 @@ function codeFiles(): string[] {
       if (st.isDirectory()) walk(p); else if (/\.(ts|tsx|js)$/.test(f)) out.push(readFileSync(p, "utf8"));
     }
   };
-  for (const d of ["app", "scripts/lib"]) { try { walk(d); } catch { /* 無い */ } }
+  for (const d of dirs) { try { walk(d); } catch { /* 無い */ } }
   return out;
 }
 /** 既定 on の形（scripts/lib/decisions-reflected.ts の defaultOnInCode と同じ2つ） */
@@ -48,6 +52,8 @@ export type OffBacklog = {
   verdicts: OffVerdict[]; counts: Record<OffKind, number>; proposal: NightProposal; day: string; leafSrc: { routeProgress: string | null; missLeaves: number };
   /** スイッチ → 効く問題の当て先と出どころ（scripts/lib/effect-targets.ts・#2253 の2歩目） */
   effSrc: Map<string, EffectTargets>;
+  /** スイッチ → 受け持ち表の載り方と載っていない訳（scripts/lib/duty-table-of.ts・#2253 の3歩目） */
+  duty: Map<string, DutyTable>;
   head: { remaining: number; yesterday: number | null; onLastNight: number; queuedTonight: number };
 };
 
@@ -58,7 +64,7 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
   const { data: ov } = await sb.from("rollout_overrides").select("switch_name,stage");
   const ovMap = new Map(((ov ?? []) as Array<{ switch_name: string; stage: string }>).map((r) => [r.switch_name, String(r.stage ?? "")]));
   const staged = new Map(STAGED_SWITCHES.map((s) => [s.name, s.defaultStage.kind]));
-  const files = codeFiles(); const code = files.join("\n");
+  const appFiles = codeFiles(["app"]); const files = [...appFiles, ...codeFiles(["scripts/lib"])]; const code = files.join("\n");
   const isOn = (sw: string) => {
     const st = ovMap.get(sw);
     if (st != null) return /^(?:all|on)$/i.test(st);
@@ -125,7 +131,12 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
     const n = missRaw.get(l) ?? [...missRaw].find(([k]) => k.length >= 40 && l.startsWith(k))?.[1];
     if (n) leafMiss.set(l, n);
   }
-  const inTable = (sw: string) => { const mk = targetMarkOf(sw); return OWN_ROWS.some((r) => hasName(r.name, sw) || (!!mk && r.mark === mk)) || CONDUCTOR_DUTY.some((d) => ((d as { parts?: readonly string[] }).parts ?? []).includes(sw)); };
+  // 2027-01-02 作業員W2（#2253 の3歩目）: 受け持ち表に載っているかは、段上げの本当の関所（switch-duty-gate.switchDutyOf・audit-night-results と同じ表）で読む＋受け持ち表の部品の名。
+  //   前の読みは関所の外（MARK_EXEMPT）を読まず、関所では通る物を「行が無い」に数えていた。載っていない時は、どの表に何が無いかの訳を持つ（scripts/lib/duty-table-of.ts）
+  const appCode = appFiles.join("\n");
+  const dutyOpts = { targetMark: SWITCH_TARGET_MARK, writerMark: writerMarkTable(), ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT, foundations: FOUNDATION_N, links: LINKAGE_MAP, inApp: (sw: string) => hasName(appCode, sw) };
+  const duty = new Map<string, DutyTable>();
+  const inTable = (sw: string) => { let d = duty.get(sw); if (!d) { d = dutyTableOf(sw, dutyOpts); duty.set(sw, d); } return d.ok; };
   const off = loadOffPass(BASELINE_DIR, now);
   const verified = (() => { try { const j = JSON.parse(readFileSync("scripts/lib/off-backlog-verified.json", "utf8")) as Record<string, unknown>; delete j._note; return j as Record<string, { kind: "record_only" | "shadow"; why: string }>; } catch { return {}; } })();
   const verdicts = ((rows ?? []) as OffRow[]).map((r) => classifyOff(r, { isOn, rollingOf, recordOnlyInCode, shadowStageInCode, verified, markOf: targetMarkOf, effOf, off, spec, leavesOf, leafMiss, inTable })).sort(worthOrderOff);
@@ -161,7 +172,7 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
       } catch { /* 読めない */ }
     }
   }
-  return { verdicts, counts, proposal, day, effSrc, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length - counts.rolling, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
+  return { verdicts, counts, proposal, day, effSrc, duty, leafSrc: { routeProgress: rpFile, missLeaves: missRaw.size }, head: { remaining: verdicts.length - counts.rolling, yesterday, onLastNight: onLastNight ?? 0, queuedTonight } };
 }
 
 export function offBacklogLines(r: OffBacklog, top = 10): string[] {
