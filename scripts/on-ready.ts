@@ -29,7 +29,7 @@ import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
 import { effectSourceCounts, EFFECT_TARGET_SOURCES, EFFECT_TARGET_SOURCE_JA } from "./lib/effect-targets";
 import { dutyTableCounts, DUTY_TABLE_KIND_JA } from "./lib/duty-table-of";
-import { onReadyOf, onReadyBreakdown, onReadyLines, readyExceptOf, isExamToolExempt, goldShiftOf, markGuardOf, effectVerdictOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
+import { onReadyOf, onReadyBreakdown, onReadyLines, readyExceptOf, isExamToolExempt, goldShiftOf, markGuardOf, effectVerdictOf, pairEffectsOf, mergePairEffect, pairEffectOn, type PairGroupLite, type PairEffect, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -45,6 +45,25 @@ function appCode(dir = "app"): string {
   const walk = (d: string) => { for (const f of readdirSync(d)) { if (f === "__tests__" || f === "node_modules") continue; const p = join(d, f); let st; try { st = statSync(p); } catch { continue; } if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { out.push(readFileSync(p, "utf8")); } catch { /* 読めない */ } } } };
   try { walk(dir); } catch { /* 無い */ }
   return out.join("\n");
+}
+
+/**
+ * ① の off/on の対の組（2027-01-02 作業員W2・#2253 Q1 の前・決まりは lib/on-ready.pairEffectsOf）: 前の晩の結果の読み（晩の初めと朝の回）が書く json の groups を、
+ *   全部 on の組と同じ 14晩の窓で読む（ファイル名の晩の日で選ぶ・1晩2つ＝晩の初めと朝）。読めない・無い時は空＝今まで通り全部 on の組だけ
+ */
+export const PAIR_EFFECT_FILE_RE = /^route-progress-60d-(\d{4}-\d{2}-\d{2})-night-results(?:-morning)?\.json$/;
+export function readPairEffects(cache: string, now: number, windowDays = 14): Map<string, PairEffect> {
+  const dir = join(cache, "conductor-marks");
+  if (!existsSync(dir)) return new Map();
+  const since = new Date(now + 9 * 3600_000 - windowDays * 86_400_000).toISOString().slice(0, 10);
+  const groups: PairGroupLite[] = [];
+  for (const f of readdirSync(dir)) {
+    const m = PAIR_EFFECT_FILE_RE.exec(f);
+    if (!m || m[1] < since) continue;
+    const j = readJson<{ groups?: PairGroupLite[] }>(join(dir, f));
+    for (const g of j?.groups ?? []) groups.push(g);
+  }
+  return pairEffectsOf(groups);
 }
 
 /** 正解の時点のずれ（竹内さんの正解の効く問題だけ・1問1回の軽い読み） */
@@ -78,6 +97,7 @@ export async function runOnReady(sb: SupabaseClient, o: RunOnReadyOpts = {}) {
   const eff = new Map(((readJson<{ rows: Array<{ sw: string; verdict: SwitchEffectV }> }>(join(cache, "switch-effect-verdict.json"))?.rows) ?? []).map((r) => [r.sw, r.verdict]));
   // 2027-01-02 作業員W2（#2253 の2歩目）: 控えに無いスイッチの効きは晩の組を寄せた行で補う（届いていない が落ちていた・lib/on-ready.effectVerdictOf）
   const aggRows = (() => { try { return new Map(aggregateSwitchEffect(readNightEffects(cache, now)).rows.map((r) => [r.sw, { verdict: r.verdict as SwitchEffectV, touched: r.touched }] as const)); } catch { return new Map<string, { verdict: SwitchEffectV; touched: number }>(); } })();
+  const pairEff = pairEffectOn(process.env) ? readPairEffects(cache, now) : new Map<string, PairEffect>();
   const labels = readJson<ExamWriterLabelsFile>(join(examDir, "writer-labels.json"));
   const problems = readJson<Problem[]>(join(examDir, "problems.json"));
   const probById = new Map((problems ?? []).map((p) => [p.id, p]));
@@ -108,7 +128,7 @@ export async function runOnReady(sb: SupabaseClient, o: RunOnReadyOpts = {}) {
       id: v.row.id, switchName: sw, offKind: v.kind,
       effectIds: v.eff, ownerGoldIds: gold,
       goldShiftIds: timed ? timed.filter((id) => (shifts!.get(id) ?? 0) > 0) : null, goldTimedN: timed ? timed.length : null,
-      effect: sw ? effectVerdictOf({ fromFile: eff.get(sw), agg: aggRows.get(sw), mark }) : null,
+      effect: sw ? mergePairEffect(effectVerdictOf({ fromFile: eff.get(sw), agg: aggRows.get(sw), mark }), pairEff.get(sw)?.verdict) : null,
       inCode: !l ? null : l.code === "absent" ? false : l.code ? true : l.seen === "app" ? true : l.seen === "none" ? false : null,
       materialLack: materialLackLine(`${v.row.blocker ?? ""} ${v.row.exam_result ?? ""} ${(v.row.next_step ?? "").split("\n")[0]}`),
       inDutyTable: v.inTable, dutyWhy: sw && !v.inTable ? (() => { const d = off.duty.get(sw); return d ? DUTY_TABLE_KIND_JA[d.kind] : null; })() : null,
@@ -122,7 +142,7 @@ export async function runOnReady(sb: SupabaseClient, o: RunOnReadyOpts = {}) {
   });
   const rs = facts.map(onReadyOf);
   const b = onReadyBreakdown(rs);
-  return { off, facts, rs, b, day: off.day, readyExceptSt2: readyExceptOf(rs, "st2"), st2Rows: st2.size, timing: !!o.timing, life, eff, labels, problems, st2, pending, shadow, hold, shifts, goldIds };
+  return { off, facts, rs, b, day: off.day, readyExceptSt2: readyExceptOf(rs, "st2"), st2Rows: st2.size, timing: !!o.timing, life, eff, pairEff, labels, problems, st2, pending, shadow, hold, shifts, goldIds };
 }
 
 async function main() {
@@ -130,7 +150,7 @@ async function main() {
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
   const sb = createClient(url, key, { auth: { persistSession: false } });
   const now = Date.now();
-  const { off, facts, rs, b, readyExceptSt2, life, eff, labels, problems, st2, pending, shadow, hold, shifts, goldIds } = await runOnReady(sb, { now, examDir: arg("exam-dir", "scripts/brain-exam"), st2File: arg("st2") || null, timing: flag("timing") });
+  const { off, facts, rs, b, readyExceptSt2, life, eff, pairEff, labels, problems, st2, pending, shadow, hold, shifts, goldIds } = await runOnReady(sb, { now, examDir: arg("exam-dir", "scripts/brain-exam"), st2File: arg("st2") || null, timing: flag("timing") });
   console.log(onReadyLines(b).join("\n"));
   console.log(`  ⑥ を除く5つが通った ${readyExceptSt2}${st2.size ? "" : "（--st2 が無い＝⑥ は全部「分からない」）"}`);
   // 効く問題の当て先の出どころ（候補だけ・行ごとの一番目・off-backlog の effSrc）
@@ -152,6 +172,7 @@ async function main() {
   const guards = new Map<MarkGuard, number>();
   for (const r of markless) { const g = markGuardOf(r.switchName!, { allow, envChecked, stagedRead, inApp, covered }); guards.set(g, (guards.get(g) ?? 0) + 1); }
   console.log(`  候補の印なし ${markless.length} の訳: ${[...guards].sort((a, c) => c[1] - a[1]).map(([g, n]) => `${MARK_GUARD_JA[g]} ${n}`).join("・")}`);
+  console.log(`  ① の off/on の対の組（前の晩の結果の読み・14晩）: ${pairEff.size} 本${pairEff.size ? `（${[...pairEff].slice(0, 8).map(([sw, p]) => `${sw} ${p.verdict}（${p.label}）`).join("・")}${pairEff.size > 8 ? ` ほか ${pairEff.size - 8}` : ""}）` : ""}${pairEffectOn(process.env) ? "" : "（ON_READY_PAIR_EFFECT=off＝読まない）"}`);
   console.log(`  材料: switch-life ${life.size}・効きの判定 ${eff.size}・正解の札 ${labels ? Object.keys(labels.labels ?? {}).length : "読めない"}・問題 ${problems?.length ?? "読めない"}・第2の竹内の見立て ${st2.size}・確認待ちのスイッチ ${pending.size}・影で負け ${shadow.size}・段が効かない ${hold.size}・正解の時点 ${shifts ? `読んだ ${[...shifts.values()].filter((x) => x != null).length}/${goldIds.length}（ずれ ${[...shifts.values()].filter((x) => (x ?? 0) > 0).length}）` : "読んでいない（--timing）"}`);
   console.log(`  今の門が見ている点検: ${ON_GATE_MAP.map((g) => `${g.id}=${[...g.sees.map((c) => ON_CHECK_MARK[c]), ...g.partial.map((c) => `(${ON_CHECK_MARK[c]})`)].join("") || "なし"}`).join("・")}`);
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at: new Date(now).toISOString(), breakdown: b, rows: rs.map((r, i) => ({ ...r, facts: { ...facts[i], effectIds: facts[i].effectIds.length, effectFrom: firstSrc(i), dutyKind: facts[i].switchName ? off.duty.get(facts[i].switchName!)?.kind ?? null : null, ownerGoldIds: facts[i].ownerGoldIds?.length ?? null, goldShiftIds: facts[i].goldShiftIds?.length ?? null } })) }, null, 1));

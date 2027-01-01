@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA, effectVerdictOf,
+  onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA, effectVerdictOf, pairVerdictOfGroup, pairEffectsOf, mergePairEffect, pairEffectOn, type PairGroupLite,
   ON_CHECKS, ON_CHECK_JA, ON_GATE_MAP, ON_OUT_JA, type OnReadyFacts,
   readyExceptOf, onReadySheetLines, onReadyDailyRow, ON_READY_METRIC, isExamToolExempt,
 } from "../on-ready";
@@ -308,6 +308,56 @@ t("① 測れない（判断に使わない結果だけ）は分からない・�
   assert.equal(c.state, "unknown", c.why); assert.ok(c.parts.some((p) => p.startsWith("測れない")), c.why);
   assert.equal(examCheckOf(good({})).state, "ok", "今までの形は変えない");
   assert.equal(onOutOf({ switchName: "X_SW", offKind: "unmeasured", st2: null, examTool: false } as Parameters<typeof onOutOf>[0]), null);
+});
+
+// 2027-01-02 作業員W2（#2253 Q1 の前の連携の穴）: 作業員の対（X-off／X-on）と係の1本ずつの組の判定を ① の効きに入れる（今までは全部 on の組だけ＝対を積んでも ① が動かない）
+const pg = (p: Partial<PairGroupLite> = {}): PairGroupLite => ({ label: "xx-pair", switch: "X_SW", onSwitches: ["X_SW"], claude: false, at: "2027-01-01T05:00:00.000Z", kind: "悪化0", effect: ["q1"], guardWorse: [], ...p });
+t("① 対の組の判定の字（段上げの関所と同じ読み）", () => {
+  assert.equal(pairVerdictOfGroup(pg()), "効きあり");
+  assert.equal(pairVerdictOfGroup(pg({ effect: [] })), "どちらとも", "悪化0で効いた問題0＝no_effect と同じ");
+  assert.equal(pairVerdictOfGroup(pg({ kind: "悪化" })), "効きの外れ");
+  assert.equal(pairVerdictOfGroup(pg({ guardWorse: ["q9"] })), "効きの外れ", "守りが悪くなった組は効いた問題があっても外れ");
+  assert.equal(pairVerdictOfGroup(pg({ kind: "届かず", effect: [] })), "届いていない");
+  for (const k of ["少ない", "基準なし", "その他"]) assert.equal(pairVerdictOfGroup(pg({ kind: k, effect: [] })), "まだ少ない", k);
+});
+t("① 対の組の選び: 束・最後の確かめ・合成の組は数えない・一番新しい組", () => {
+  const m = pairEffectsOf([
+    pg({ label: "old-pair", at: "2026-12-30T05:00:00.000Z", kind: "悪化" }),
+    pg({ label: "new-pair", at: "2027-01-01T05:00:00.000Z" }),
+    pg({ label: "new-pair", at: "2027-01-01T05:00:00.000Z" }),
+    pg({ label: "fin-x", switch: "Y_SW", onSwitches: ["Y_SW"], claude: true }),
+    pg({ label: "bundle-pair", switch: "Z_SW", onSwitches: ["Z_SW", "W_SW"] }),
+    pg({ label: "switch-effect:V_SW", switch: "V_SW", onSwitches: ["V_SW"] }),
+  ]);
+  assert.deepEqual([...m.keys()], ["X_SW"]);
+  assert.equal(m.get("X_SW")!.verdict, "効きあり"); assert.equal(m.get("X_SW")!.label, "new-pair");
+});
+t("① 全部 on の組と対の組の合わせ方", () => {
+  assert.equal(mergePairEffect(null, "効きあり"), "効きあり", "全部 on の判定が無い＝対");
+  assert.equal(mergePairEffect("寄せられない", "どちらとも"), "どちらとも", "寄せられない（1本ずつの組が要る）は対で決める");
+  assert.equal(mergePairEffect("まだ少ない", "効きあり"), "効きあり");
+  assert.equal(mergePairEffect("効きの外れ", "効きあり"), "効きの外れ", "外れはどちらかが言えば外れ");
+  assert.equal(mergePairEffect("効きあり", "効きの外れ"), "効きの外れ");
+  assert.equal(mergePairEffect("効きあり", "まだ少ない"), "効きあり", "全部 on の効きあり（2晩・5超）は弱い対で下げない");
+  assert.equal(mergePairEffect("印なし", undefined), "印なし", "対が無ければ今まで通り");
+  assert.equal(examCheckOf(good({ effect: mergePairEffect(null, "効きあり") })).state, "ok");
+  assert.equal(pairEffectOn({}), true); assert.equal(pairEffectOn({ ON_READY_PAIR_EFFECT: "off" }), false);
+});
+t("① 台本が前の晩の結果の読みの json を読み、effectVerdictOf の後に対を合わせる", () => {
+  const orp = readFileSync(join(__dirname, "..", "..", "on-ready.ts"), "utf8");
+  assert.match(orp, /effect: sw \? mergePairEffect\(effectVerdictOf\(\{ fromFile: eff\.get\(sw\), agg: aggRows\.get\(sw\), mark \}\), pairEff\.get\(sw\)\?\.verdict\) : null/);
+  assert.match(orp, /pairEffectOn\(process\.env\) \? readPairEffects\(cache, now\)/);
+  const re = /PAIR_EFFECT_FILE_RE = (\/.+\/);/.exec(orp);
+  assert.ok(re, "ファイル名の決まり");
+  const rx = new Function(`return ${re![1]}`)() as RegExp;
+  // 書く側（係の朝の回・晩の初めの回）の名と合う（exam-conductor の nightResultsMorningArgs の渡し方・exam-shadow-agree の読みと同じ）
+  const ec = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  assert.match(ec, /nightResultsMorningArgs\(join\(MARKS, `route-progress-60d-\$\{nr\.key\}-night-results-morning\.json`\)\)/);
+  assert.ok(rx.test("route-progress-60d-2027-01-01-night-results-morning.json"));
+  assert.ok(rx.test("route-progress-60d-2027-01-01-night-results.json"));
+  assert.ok(!rx.test("route-progress-60d-2027-01-01.json"), "照らしの json は読まない");
+  const ja = readFileSync(join(__dirname, "..", "..", "audit-night-results.ts"), "utf8");
+  assert.match(ja, /JSON\.stringify\(\{ hours, groups, decisions,/, "書く側の json に groups がある");
 });
 
 console.log(`on-ready ok ${ok}`);
