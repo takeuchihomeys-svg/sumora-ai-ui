@@ -66,6 +66,7 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
 
 export type FlowState = "ok" | "bad" | "unknown";
@@ -128,6 +129,10 @@ export type FlowFacts = {
   pillarOutside?: { open: number; fresh?: number; req: number; oldestDays: number | null } | null;
   /** 2026-12-26 統括役（#1838・KB f06c2a00）: 7日以内に on／done にした行のうち本番の数（持つ→届く→使う→反映・measured_*）の無い物。読めなければ null */
   closedNoMeasure?: Array<{ id: number; title: string; owner: string | null; origin: string | null; why?: string }> | null;
+  /** 2027-01-01 統括役（#2233 S1）: 昨日までの7日の作った・閉じた（台帳の頁の読み pillarLedgerFacts と同じ読み） */
+  ledgerBalance?: FlowBalance | null;
+  /** 2027-01-01 統括役（#2233 S1）: 一度も進まないまま14日を越えた未着手 */
+  untouchedTodo?: UntouchedTodo[] | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
@@ -1454,6 +1459,31 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const hi = ab.filter((r) => r.priority !== null && r.priority <= 2);
       return { state: "bad", why: `投げ出しの候補 ${ab.length}行（${countByOwner(ab)}）・優先0〜2 ${hi.length}行${hi.length ? `（${head(hi.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : ""}${nrText ? `・${nrText}` : ""}` };
     },
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2233 S1・竹内さん 01/01 18〜19時台「途中で放棄したら何も改善できひん…未着手とかじゃなくてちゃんと改善するまで」・KB 5e943e64・4ef50198）:
+    //   実物（01/01 19時）: 30日で作った 1,101 に対し閉じた約 360＝作る速さが閉じる速さの約3倍。行を作る所は 27か所で、同じ根でも1件ごとに作る（題の頭だけで 27組 85本の重なり）。
+    //   数え方と試験は scripts/lib/ledger-flow-balance.ts・scripts/lib/__tests__/ledger-flow-balance.test.ts。赤は #2233 に結ぶ（新しい行を作らない）
+    id: "ledger_flow_balance",
+    label: "台帳の行を作る速さが閉じる速さを上回り続けていない（昨日までの7日で 閉じた ≥ 作った＝開いた行が増えない）",
+    must: "根の読み手と流れの点検が作る行は、同じ根の開いた行があれば新しく作らずその行に数と証拠を足す（束ねる）。閉じる側（直す→試験→本番反映→本番の数）を回し、7日の閉じた数が作った数以上",
+    owner: "統括役（#2233）",
+    next: "束ね係（#2233 S2）で同じ根の開いた行を1本に寄せる（竹内さんの頼みの行は触らない）・1件ごとに行を作っている読み手を根ごとに作る形へ直す・閉じる側は自動の段上げ・最後の確かめ・本番の測りを人の手なしで回す",
+    kb: ["5e943e64", "4ef50198", "8a553342"],
+    ledgerItem: 2233,
+    judge: (f) => flowBalanceVerdict(f.ledgerBalance),
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2233 S1・同じ頼み）: 投げ出しの見張り（abandoned_work_items）は building・testing・blocked だけを見て、未着手を数えていなかった。
+    //   実物（01/01 19時）: 未着手 648 のうち一度も進んでいない 491・14日を越えた 218。流れの点検の赤の行は統括役 17本のうち 10本が一度も進んでいない
+    id: "untouched_todo",
+    label: "台帳の未着手が一度も進まないまま14日を越えて残っていない（始める・束ねる・理由と次の一手・理由つき dropped のどれかに入っている）",
+    must: "未着手の行は14日以内に一度は進める（作り始める・同じ根の行に束ねる・止める理由と次の一手を書く・dropped＋置き換え先）。竹内さんの頼みの行は竹内さんの確認の後に閉じる（e5927f92）",
+    owner: "統括役（#2233・各行の持ち主）",
+    next: "持ち主ごとの数の多い順に、1行ずつ 束ねる／始める／理由つき dropped を決める（竹内さんの頼みの行は waiting_owner にして確認事項へ）。作業員は今の1つの途中で回さない",
+    kb: ["4ef50198", "c6a9eb08", "e5927f92"],
+    ledgerItem: 2233,
+    judge: (f) => untouchedVerdict(f.untouchedTodo),
   },
   {
     // 2027-01-01 統括役（台帳 #2190 ②・竹内さん 01/01 2時台「外れてる部分や弱い部分とかをちゃんと深掘りして…絶対それするように、ちゃんと仕組みとして」・KB 0145d1dc）:

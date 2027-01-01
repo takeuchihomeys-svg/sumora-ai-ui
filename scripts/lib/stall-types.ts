@@ -54,6 +54,8 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   // 12/26 20:40 の本番で「型なし」に出た3つ（朝の1行の「型の表に足す」から足した）
   closed_without_measure: "owner_stalled", // 数の無い閉じ＝持ち主に戻して数を付ける
   found_gap_four_points: "owner_stalled", // 4点の無い閉じ＝持ち主に戻して4点を書く（#1601 ②）
+  ledger_flow_balance: "owner_stalled", // 2027-01-01 統括役（#2233 S1）: 作る速さ > 閉じる速さ＝閉じる側の手が止まっている
+  untouched_todo: "owner_stalled", // 2027-01-01 統括役（#2233 S1）: 一度も進まない未着手＝持ち主の手が止まっている
   close_line_gate: "owner_stalled", // 線なし・線に届かない閉じ＝持ち主が線を足す／段を戻す（#2093）
   brain_clock_timeout: "below_line", // 時間切れ 10% 超え（近い番の意見 88.9%）
   // 12/26 20:55: 柱の今の行に作業の前に読む決まりが付いていない＝決まりが行につながっていない（--ledger の3時間ごとにも付けるようにした）

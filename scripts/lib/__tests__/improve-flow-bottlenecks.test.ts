@@ -106,6 +106,8 @@ const green: FlowFacts = {
   returnRows: [], // 2026-12-29 統括役（#2063）: 戻り先の付いた行が無い＝緑
   pillarOutside: { open: 0, req: 0, oldestDays: null }, // 2026-12-26 統括役（#1837）
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
+  ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）
+  untouchedTodo: [],
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
@@ -2669,4 +2671,22 @@ t("残高の線の事実: 点検の台本が facts に渡す（つなぎ忘れ�
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/dsBalance: localDsBalanceFacts\(nowMs\)/.test(src), "collectFlowFacts の facts に dsBalance");
   assert.ok(!/api\.deepseek\.com|readDsBalance\(|fetchDsBalanceOnce\(/.test(src), "点検の台本は残高の口を叩かない（控えを読むだけ）");
+});
+// 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
+t("流入と流出・未着手: 作る > 閉じる＝赤・一度も進まない14日越え＝赤・読めない＝？・赤は #2233 に結ぶ・投げ出しの行のすぐ後", () => {
+  const bal = { days: 7, created: 259, closed: 84, done: 60, dropped: 24, open: 1356, perDay: [], overRun: 7 };
+  const b = st({ ...green, ledgerBalance: bal }, "ledger_flow_balance");
+  assert.equal(b.state, "bad"); assert.match(b.why, /3\.1倍/); assert.equal(b.ledgerItem, 2233);
+  assert.equal(st(green, "ledger_flow_balance").state, "ok");
+  assert.equal(st({ ...green, ledgerBalance: null }, "ledger_flow_balance").state, "unknown");
+  const u = st({ ...green, untouchedTodo: [{ id: 1450, title: "作ったまま off の山", owner: "統括役", origin: "found_gap", ageDays: 9 }] }, "untouched_todo");
+  assert.equal(u.state, "bad"); assert.match(u.why, /統括役 1/); assert.equal(u.ledgerItem, 2233);
+  assert.equal(st(green, "untouched_todo").state, "ok");
+  assert.equal(st({ ...green, untouchedTodo: undefined }, "untouched_todo").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("ledger_flow_balance"), ids.indexOf("abandoned_work_items") + 1, "投げ出しの行のすぐ後");
+  assert.equal(ids.indexOf("untouched_todo"), ids.indexOf("ledger_flow_balance") + 1);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/balance: ledgerFlowBalance\(data, nowMs\), untouched: untouchedTodos\(data, nowMs\)/.test(src), "台帳の頁の読み（pillarLedgerFacts）と同じ読みで数える＝新しい読みを足さない");
+  assert.ok(/ledgerBalance: pillarLedger\?\.balance/.test(src) && /untouchedTodo: pillarLedger\?\.untouched/.test(src), "collectFlowFacts の facts に2つ");
 });
