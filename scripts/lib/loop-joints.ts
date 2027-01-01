@@ -171,6 +171,7 @@ export function loopTablesByArea(rows: ReadonlyArray<ItemJoints>, minAgeDays = L
 }
 
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "-");
+// built_off の正本は scripts/work-items.ts（台帳の段の日本語の言い方の違いだけ・2027-01-02 #2252）
 /** 台帳の段の日本語（漏れの内訳に出す） */
 export const STAGE_JA: Readonly<Record<string, string>> = { todo: "未着手", building: "作り中", testing: "試験中", built_off: "作った・off", waiting_owner: "竹内さん待ち", on: "on", done: "済み" };
 const byStageText = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${STAGE_JA[k] ?? k} ${v}`).join("・");

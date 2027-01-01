@@ -19,6 +19,7 @@
 
 export const FOUNDATION_NOW_DAYS = 7;
 export const FOUNDATION_NOW_STAGES: readonly string[] = ["built_off", "on", "passed"];
+// built_off の正本は scripts/work-items.ts（台帳の段。ここは段が built_off に動いた行の札で、言い方の違いだけ）
 export const FOUNDATION_MOVE_JA: Readonly<Record<string, string>> = { built_off: "作った（off）", on: "出した（on）", passed: "試験を通った" };
 export type FoundationMark = "owner_request" | "decision" | "p0" | "other";
 export const FOUNDATION_MARKS: readonly FoundationMark[] = ["owner_request", "decision", "p0", "other"];

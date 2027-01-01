@@ -16,6 +16,7 @@ export const DECISION_BRIDGE_HEAD = "決めが本番に入っていない: ";
 export const DECISION_BRIDGE_PILLAR = 1778;
 export type BridgeKind = "not_built" | "built_off" | "partial";
 export const BRIDGE_KINDS: ReadonlyArray<BridgeKind> = ["not_built", "built_off", "partial"];
+// built_off の正本は scripts/lib/decisions-reflected.ts（竹内さんの決めの反映の状態。台帳の段の built_off ではない・2027-01-02 #2252）
 export const BRIDGE_KIND_JA: Record<BridgeKind, string> = { not_built: "作っていない", built_off: "作ったまま off", partial: "一部だけ（pct）" };
 /** 束の next_step に出す上位の数 */
 export const BRIDGE_TOP = 12;

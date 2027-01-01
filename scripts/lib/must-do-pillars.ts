@@ -116,6 +116,7 @@ const MADE: ReadonlySet<string> = new Set(["built_off", "passed"]);
  *  試験中・竹内さん待ち・詰まった の今は待っている間に次を作るのが正しい（12/27 W2: 柱1 の今 #1835 が試験中の間に #1941 を作る）＝赤にしない。
  *  作り中の今（別の人）は並びが合っている＝赤にしない */
 const LEFT_BEHIND: ReadonlySet<string> = new Set(["todo", "built_off", "passed"]);
+// built_off の正本は scripts/work-items.ts（台帳の段の日本語の言い方の違いだけ・2027-01-02 #2252）
 const STAGE_JA: Readonly<Record<string, string>> = { todo: "未着手", building: "作り中", built_off: "作った・off", testing: "試験中", passed: "試験通過", waiting_owner: "竹内さん待ち", blocked: "詰まった", on: "on", done: "済み", dropped: "やめた" };
 const NO_OWNER = "持ち主なし";
 const who = (o: string | null | undefined) => (o ?? "").trim() || NO_OWNER;

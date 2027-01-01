@@ -435,6 +435,7 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       const aside = [mb.decided ? `竹内さんの決定で正解が変わった ${mb.decided}` : "", mb.minority ? `竹内さんが少数側 ${mb.minority}` : "", mb.split ? `竹内さんご自身が割れている ${mb.split}` : "", mb.timed ? `時刻で送る物 ${mb.timed}` : "", mb.fixed_since ? `今は直っている前の番 ${mb.fixed_since}` : "", mb.two_stage_draft ? `ブレインも2段の約束を書いていた ${mb.two_stage_draft}` : "", mb.staff_only ? `スタッフだけが知る結果 ${mb.staff_only}` : ""].filter(Boolean);
       // 見込みは作業ごとに1行（部品に割った作業も元の作業として1回だけ）
       const uniq = [...new Map(its.filter((i) => i.forecast_low != null).map((i) => [i.id, i])).values()].sort((a, b) => (b.forecast_high ?? 0) - (a.forecast_high ?? 0));
+      // built_off の正本は scripts/work-items.ts（台帳の段の日本語・2027-01-02 #2252）
       const STAGE_JA: Record<string, string> = { todo: "まだ", building: "作っている", built_off: "作った（off）", testing: "試験中", passed: "試験を通った", on: "本番 on", waiting_owner: "竹内さん待ち", blocked: "止まっている" };
       const rng = (i: ForecastItem) => (i.forecast_low === i.forecast_high ? `${i.forecast_low}%` : `${i.forecast_low}〜${i.forecast_high}%`);
       lines.push(`### ${def.label.replace(/（.*$/, "")}${def.primary ? "（主の数）" : ""}`,

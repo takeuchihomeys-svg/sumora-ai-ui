@@ -503,6 +503,7 @@ export function backdataCheckOf(o: { rows: ReadonlyArray<CheckRow>; ownerTurns: 
   for (const r of filledRows) {
     const deals = o.deals.get(r.conversation_id);
     // 結末は埋めた時と同じ番の時刻で数え直す（outcome.at・無い古い行は turn_at＝お客様の束の最初）
+    // turn_at の正本は app/lib/conductor-turn-vectors.ts の TurnVectorRow（同じ列・2027-01-02 #2252）
     const oAt = r.outcome && typeof r.outcome === "object" ? (r.outcome as { at?: unknown }).at : undefined;
     const tMs = msOf(typeof oAt === "string" ? oAt : null) ?? msOf(r.turn_at);
     if (tMs === null) continue;

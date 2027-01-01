@@ -78,6 +78,7 @@ export type StaffPress = { aix_type: string | null; check_pattern: string | null
 /** 竹内さんの AIX の番（conductor_turn_vectors の1行・aix_pickers.key が鍵） */
 export type OwnerTurn = {
   /** turn_at＝その番のお客様の発言（続けて送った最初の通）の時刻・sent_at＝竹内さんの送信（source_key の通）の時刻 */
+  // turn_at の正本は app/lib/conductor-turn-vectors.ts の TurnVectorRow（同じ列・2027-01-02 #2252）
   source_key: string; conversation_id: string; turn_at: string; sent_at: string | null; key: string | null;
   route_node: string | null; route_branch: string | null; route_substate: string | null;
   next_customer_kind: string | null; next_at: string | null; outcome_stage: string | null;

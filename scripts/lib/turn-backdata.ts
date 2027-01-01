@@ -5,6 +5,7 @@
 //   本文は書かない（列は鍵と札だけ）」・列の意味は migrate-schema 553fad1ca と aeb956917 の注）:
 //   理解の書面 ① 形: 順に行う手（行ごとに 地図の位置 → その番の中身と手元の印 → 竹内さんの一手 → 次に起きた事 → 結末 → 向き を並べて1行にする）。分かれ道・合流は無い。
 //   ② 前提: 入口＝表の行（source_key＝竹内さんの送信 msg:<id>・turn_at＝その前のお客様の塊の最初の時刻）と、竹内さんの全部の記録の表の写し（会話は頭8字・番の時刻）。
+//      （turn_at の正本は app/lib/conductor-turn-vectors.ts の TurnVectorRow・同じ列・2027-01-02 #2252）
 //      行と番は tableTurnLinksOf で結ぶ（#1996 から送信の時刻 ±2分の番・正本は rag-vector-compare.rowTurnLinksOf・前は #1726 の A1/A2 と同じお客様の通からの結び方）。結べない行は地図の列（駅・分かれ道・意図・一手）を空のまま＝DB から分かる列だけ。
 //      例外: 最初の番（前の番なし＝向きは「最初」）・最後の番（次の番なし＝next_act は空）・窓が閉じていない番（次の通は null・結末は open）・申込以降の番（駅なし）。
 //   ③ 入れ物: 列は全部 NULL 可・今の読み（match_conductor_turns・match_conductor_focus）は変えない＝書くだけ。版（backdata_src）が同じ行は埋め直さない。

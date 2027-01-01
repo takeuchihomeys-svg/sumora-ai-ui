@@ -77,6 +77,7 @@ export function countBetween(xs: ReadonlyArray<number>, lo: number, hi: number):
 export const turnKeyMs = (conv: string, atMs: number) => `${conv}|${atMs}`;
 
 // ─── 表の行と番を結ぶ（表の turn_at＝竹内さんの送信の直前のお客様の通の塊の最初の時刻・conductor-turn-vectors-server 107行）───────────
+// turn_at の正本は app/lib/conductor-turn-vectors.ts の TurnVectorRow（同じ列・2027-01-02 #2252）
 // #1996 から表の行の結びの正本は rowTurnLinksOf（送信の時刻 ±2分・下）。ここは、その中の送信の時刻が無い行と、お客様の通の時刻しか無い比べ（#1726 の比べ・上書きの数え直し・道の比べ）だけ
 /** 行（会話の頭8字・お客様の塊の時刻）→ その後の最初の竹内さんの番（maxDays まで）。同じ番に2行なら近い方（時刻の遅い方）。返すのは 番の鍵→行の番号 */
 export function matchRowsToTurns(rows: ReadonlyArray<{ conv: string; atMs: number }>, turns: ReadonlyArray<{ conv: string; at: string }>, maxDays = 7): { byTurn: Map<string, number>; noConv: number; outside: number } {

@@ -187,6 +187,7 @@ export type BothSkip = "no_decision" | "no_plan" | "plan_route_mismatch" | "no_s
 // 2027-01-01 作業員W1（台帳 #2248・KB 76e13454）: 01/01 22時台に朝の行の「no_plan 170」を、コードを読まずに「地図の木の計画が無い」と報告した
 //   （plan＝two_message_plan_digest の tm・返信と AIX の組）。札の字だけを出すと読み違える＝朝の行に定義を並べ、言葉の正本引き（scripts/term.ts）もこの表を引く。
 /** 数えない理由の定義（正本・朝の行と scripts/term.ts が読む） */
+// no_decision の別の意味: 組の当たりで数えない理由（見張りの行の decision_id が空）。外れの層の no_decision（app/lib/miss-layer.ts の判断が届かない）ではない・2027-01-02 #2252
 export const BOTH_SKIP_JA: Readonly<Record<BothSkip, string>> = {
   no_decision: "見張りの行に判断の id が無い",
   no_plan: "判断の記録（brain_decision_logs.digest）に返信と AIX の組（tm）が無い・11/17 まで（古い判断）",

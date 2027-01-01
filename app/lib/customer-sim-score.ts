@@ -43,6 +43,7 @@ export const SIM_FIX_KINDS: ReadonlySet<string> = new Set([
 export const SIM_STATE_KINDS: ReadonlySet<string> = new Set(["stage_mismatch", "state_conflict"]);
 
 export type SimStopKind = "needs_material" | "no_decision" | "dry" | "other";
+// no_decision の別の意味: お客様役の模擬の回の止まりの種類（plan か note に「判断が来ない」）。外れの層の no_decision（app/lib/miss-layer.ts）ではない・2027-01-02 #2252
 export const SIM_STOP_JA: Record<SimStopKind, string> = {
   needs_material: "材料が要る（画面で送る）", no_decision: "判断が来ない", dry: "送る直前で止めた（--no-send/--dry）", other: "その他",
 };

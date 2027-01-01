@@ -40,6 +40,7 @@ export type Status = "in" | "partial" | "built_off" | "in_ledger" | "principle" 
 /** offHint＝スイッチの近くの文が「off／止める…と決め」等（決めの向きが off かも・止めたままの日数の数から外す）／partialOk＝「一部でよい」の決め */
 export type Verdict = { key: string; status: Status; why: string; switches: string[]; ledger: number[]; offHint?: boolean; partialOk?: boolean };
 
+// built_off の別の意味: 竹内さんの決めの反映の状態（名前の出たスイッチが全部 off か、台帳の行が built_off・testing・passed）。台帳の段の built_off（scripts/work-items.ts）ではない・2027-01-02 #2252
 export const STATUS_JA: Record<Status, string> = {
   in: "入っている", partial: "一部だけ（pct）", built_off: "作ったが止めたまま", in_ledger: "台帳にあるが作りかけ", principle: "考え方・運用", unsure: "迷う（指示文の中かも）", not_built: "作っていない",
 };
