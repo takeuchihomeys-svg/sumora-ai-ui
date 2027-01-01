@@ -36,7 +36,7 @@ import { nullGroupsOf, nullGroupsSourceLine, type NullGroup, type NullRow } from
 import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/exam-openai-spare";
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
-import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
+import { REALMISS_GATE_HOLD_CODE, tablePriorityArg, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
 import { FIXED_TAG } from "./lib/realmiss-table"; // 2027-01-01 W2（#2225）: 直した印の外れは回さず先に流す
@@ -870,7 +870,8 @@ async function bisect(onLabel: string, levels: number) {
 /** 2026-12-30 W2（#1918 (b)）: 積む2行の組ごとの上限は realmiss-plan.queueCapArgsOf（比のある組み方は main 1 : 全部 on 比・前の版と --cap-usd の手の上書きは2組同じ） */
 function tableAddArgv(o: { cwd: string; owner: string; cap: { main: string; on: string }; planArgs: string; alsoArg: string; followMain: boolean; env?: string[]; notify?: string }): Array<{ group: "main" | "on"; label: string; argv: string[] }> {
   const d = mmdd();
-  const base = (cap: string) => ["scripts/exam-conductor.ts", "--add", "--runner=cmd", `--owner=${o.owner}`, ...(o.notify ? [`--notify=${o.notify}`] : []), "--night", ...(o.followMain ? ["--follow-main"] : []), `--cwd=${o.cwd}`, `--cap-usd=${cap}`, ...(o.env?.length ? [`--env=${o.env.join(",")}`] : [])];
+  // 2027-01-02 作業員W2（#2253・#1649・統括役の決め）: 2組とも同じ priority（realmiss-auto.REALMISS_TABLE_PRIORITY＝0・既定の 5 は毎晩負けて流れなかった）
+  const base = (cap: string) => ["scripts/exam-conductor.ts", "--add", "--runner=cmd", `--owner=${o.owner}`, ...(o.notify ? [`--notify=${o.notify}`] : []), "--night", tablePriorityArg(), ...(o.followMain ? ["--follow-main"] : []), `--cwd=${o.cwd}`, `--cap-usd=${cap}`, ...(o.env?.length ? [`--env=${o.env.join(",")}`] : [])];
   return [
     { group: "main", label: `rt-main-${d}`, argv: [...base(o.cap.main), `--label=rt-main-${d}`, `--cmd=scripts/realmiss-table-run.ts --group=main --label=rt-main-${d} ${o.planArgs}${o.alsoArg}`] },
     { group: "on", label: `rt-on-${d}`, argv: [...base(o.cap.on), `--label=rt-on-${d}`, `--cmd=scripts/realmiss-table-run.ts --group=on --label=rt-on-${d} --main=rt-main-${d} ${o.planArgs}${o.alsoArg}`] },

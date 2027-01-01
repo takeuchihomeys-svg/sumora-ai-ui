@@ -139,6 +139,16 @@ export const REALMISS_PAIR_MIN_USD = 1;
 export const REALMISS_AUTO_JOB_MIN_USD = 0.2;
 /** 列から戻した main のファイルの名の後ろ（人が積んだ印と表の取り分の数えに入れない＝同じ晩のうちに積み直せる） */
 export const PAIR_UNDO_SUFFIX = ".pair-undo";
+/**
+ * 2027-01-02 作業員W2（台帳 #2253・#1649・統括役 01/02 7時台の決め「イ＋カ」）: 係が毎晩積む本物の外れの表の2組（rt-main・rt-on）の priority。
+ *   係の並びは priority の小さい方が先（exam-conductor-core.compareJobs・6時間ごとに −1・夜の基準の 9 はいちばん後）。
+ *   01/01 の晩は既定の 5 のまま積み、後から priority 1 で積まれた依頼4本と、朝から待って年を取った依頼に毎回負けて一度も流れなかった（【線】の7晩が1晩ずれた）。
+ *   0＝費用0の晩の仕事（22:07〜01時台）の後の試験の1本目に、main→on の順で続けて流れる（2組は同じ値・同じ大きさ・積んだ順＝main が先）。
+ *   続けて流れる事が、対の後ろ（rt-on）を前の組（rt-main）と同じ版で流す守り（exam-worktree-sync.decidePairPin・EXAM_PAIR_PIN）の前提。値はここ1か所
+ */
+export const REALMISS_TABLE_PRIORITY = 0;
+/** 2組を積む exam-conductor --add の priority の引数（realmiss-table-run.tableAddArgv が2組とも同じ物を使う） */
+export const tablePriorityArg = (p: number = REALMISS_TABLE_PRIORITY): string => `--priority=${p}`;
 /** --add の関所は依頼を1本ずつ足して比べる（足す順が違うと小数の誤差で $0.000…1 越えて断られる）＝半セント未満しか余らない時は入らないとみなし、縮める時は1セント残す */
 const FIT_SLACK_USD = 0.005, FIT_HEADROOM_USD = 0.01;
 /** セント未満を切り捨てる（0.15−0.01＝0.1399…9 を $0.13 にしない程度の小さな足し・残す1セントよりずっと小さい） */
