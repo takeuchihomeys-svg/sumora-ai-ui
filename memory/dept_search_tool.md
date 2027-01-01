@@ -6,6 +6,13 @@
 
 ---
 
+## 2027-01-01 手順書の作り方: 沿線名（〜線）を「値」として手順から外す（未分類の警告を止める・PLAYBOOK_BUILD_V 45→46）
+- **症状**: 竹内さん「ああ沿線や駅把握できていないのはサーバー側学習して強化されるようになっているのではないのか」。手順書の点検（playbook の gap 監査）で、沿線名（「大阪市高速軌道中央線」「大阪環状線」「大阪モノレール彩都線」など `label.one_line`）が「欄の名前が分からないもの・地名か欄かを人が確かめる（未分類）」として警告に出ていた。
+- **根本原因**: `isPlaybookValue`（手順から外す値の判定）が「区市郡町村で終わる」「数字・単位」「間取り」しか値と見ておらず、「〜線」で終わる沿線名を値と認識していなかった。沿線名は「このお客様が探す沿線」という検索の中身（値）であって、押す手順（欄）ではない。よって未分類は誤検知（値の漏れ）だった。
+- **直し（`app/lib/action-playbook.ts`）**: ① `isPlaybookValue` に「〜線で終わる物は値」を追加（ただし「駅の設定へ進む」「沿線・駅絞り込み＋」など欄の語を含む物は当てない）。② `buildPlaybook` の `cleanPoints` で、`label.one_line`／`one_station`／`one_city` は押す位置の集約元（`route_id[]`／`station_id[]`／`city_code[]` の aim を label からまとめる）なので、値でも残す（`isAggSource`）。③ `PLAYBOOK_BUILD_V` 45→46。
+- **試験**: `action-playbook.test.ts` に沿線名が値になる事・駅名（中津駅）や欄の語（駅の設定へ進む）は値にならない事を追加。`playbook-and-motion-hardening.test.ts`（route_id[]/station_id[] が label から aim を得る）含め playbook 試験すべて緑。`npx tsc --noEmit` 0。
+- **反映**: main に push（3a50b0afc）。`PLAYBOOK_BUILD_V=46` で Vercel の `refreshPlaybookIfStale` が次回の束の読みで作り直す（自動）。拡張の版（2.8.400）は変わらない。実機・本番の手順書の作り直しは未確認（`scripts/check-playbook-sync.ts` で見る）。
+
 ## 2027-01-01 拡張 2.8.400（パネルの「いま」を「物件取得最中」→「物件送付中」に＝送付中と分かるように）
 - **症状**: 竹内さん「てかこれちゃんと送付したってこと把握してるんかな？送付したっていうところ。そこの部分も多分弱いんかもしれん。物件送付中とかって分かってないような気がする。送付してるとかって。すごく完了してた方」。パネルの list 段（PDFを押して送付する段）の「いま」が「物件取得最中」で、送付しているのか資料を取っているのかが画面で分からなかった。
 - **根本原因**: 流れの地図（`loop-flow-map.ts`）の list 段の `panel.now` が「物件取得最中」で、送付を表す言葉が無かった。また、リセット暴走を止める門（`background.js` `_bulkPhaseLooksPostSearch`／`bulk-dl.js` `_isPostSearchFlowNow` など）が「物件取得」に依存しており、言葉を変えると門が効かなくなる（波及を塞ぐ必要がある）。
