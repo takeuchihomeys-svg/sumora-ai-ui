@@ -135,11 +135,17 @@ export function solveRunCostOf(items: ReadonlyArray<Pick<SolveRunItem, "draft">>
  *   2026-12-27（#1698・統括役 08:5x の決め ②）: env に写しの日 EXAM_DB_SNAPSHOT_DAY=<晩>。写しの日は JST 4時で変わる＝12/26 の晩は本の回・pair が 12-26、
  *   r1・r2（05:35〜）が 12-27 で流れた。晩の全部の回と下ごしらえを同じ写しの日にする（下ごしらえで作った頼みの日と流す回の日をずらさない）
  */
+/**
+ * 積む1行の並び（係の --priority・小さいほど先・既定 5）。2027-01-02 作業員W2（#2249 ⑤・統括役 01/02 0時台）: 毎晩の OpenAI の2つ目の目（night-oa・8）と夜の基準（night-base・9）の後ろ。
+ *   既定の 5 だと大きい解き直しの回が毎晩の回より先に流れ、先に $30 前後を使うと毎晩の回が自分の上限 $10 を越えたと見て回の頭で止まる恐れ（01/01 の晩の8本は統括役が手で 10 にした）。
+ *   係は待った時間で並びを下げる（6時間ごとに 1・exam-conductor-core の effectivePriority）＝毎晩の回より6時間以上前に積むと同じ並びになる（晩に積む物）
+ */
+export const SOLVE_QUEUE_PRIORITY = 10;
 export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider" | "night">, o: { cwd: string; capUsd: number; owner?: string; carryEnv?: Readonly<Record<string, string>> }): string {
   const inner = solveExamArgsOf(run).join(" ").replace(/"/g, '\\"');
   const carry = rowProviderOf(run) === "openai" ? (o.carryEnv ?? {}) : {};
   const env = Object.entries({ ...solveNightEnvOf(rowProviderOf(run)), EXAM_DB_SNAPSHOT_DAY: run.night, ...carry }).map(([k, v]) => `${k}=${v}`).join(",");
-  return `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --night --runner=cmd --label=${run.label} --owner=${o.owner ?? "作業員W2"} --cwd="${o.cwd}" --cap-usd=${o.capUsd} --env=${env} --cmd="${inner}"`;
+  return `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --night --runner=cmd --label=${run.label} --owner=${o.owner ?? "作業員W2"} --cwd="${o.cwd}" --cap-usd=${o.capUsd} --priority=${SOLVE_QUEUE_PRIORITY} --env=${env} --cmd="${inner}"`;
 }
 
 /**

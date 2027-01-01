@@ -20,6 +20,9 @@ import { solveBlockedOf, solveBlockedOfLog, solveBlockedTagsOf } from "../full-r
 import { installBlockedRecord, writeBlockedRecord, TEST_BLOCKED_KEY } from "../exam-blocked-record"; // brain-exam の書き手 → --collect の読み手の約束を1つの試験で
 import { tmpdir } from "node:os";
 import { solveGoldShapeOf, solveGoldShapesOf, solveItemShapeOf, type SolveGoldShape } from "../full-record-solve-both"; // 2027-01-02 作業員W2（#2247 ②）
+import { SOLVE_QUEUE_PRIORITY } from "../full-record-solve-night"; // 2027-01-02 作業員W2（#2249 ⑤）: 積む1行の並び
+import { nightOpenaiEyeJob } from "../exam-night-openai-eye";
+import { nightBaseJobDue } from "../exam-base-pin";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -146,7 +149,16 @@ t("係の下ごしらえが解く回を拾う（構造・#1698 ①）: 積む1�
 });
 t("係の順番待ちの1行: 夜だけ・cmd・上限つき・DeepSeek だけの env・中の台本は scripts/ の .ts から始まる", () => {
   const c = solveQueueCmdOf(RUN, { cwd: "C:/wt/x", capUsd: 4.9 });
-  for (const x of ["--add", "--night", "--runner=cmd", "--cap-usd=4.9", "LLM_TEST_MODE=deepseek-all", "EXAM_OPENAI_SPARE=off", `--label=${RUN.label}`]) assert.ok(c.includes(x), x);
+  for (const x of ["--add", "--night", "--runner=cmd", "--cap-usd=4.9", "LLM_TEST_MODE=deepseek-all", "EXAM_OPENAI_SPARE=off", `--label=${RUN.label}`, "--priority=10"]) assert.ok(c.includes(x), x);
+  // 2027-01-02 作業員W2（#2249 ⑤）: 並びは毎晩の回（night-oa・night-base）の後ろ＝毎晩の回を作る関数が付ける並びより大きい（数を写さず、作る関数の答えと比べる）
+  const oaJob = nightOpenaiEyeJob({ id: "1", env: {} }, "2027-01-02", ["q001"], {}).job as { priority?: number } | null;
+  const baseJob = nightBaseJobDue(null, new Date("2027-01-02T12:30:00.000Z"), { cwd: "C:/wt/x" }).job as { priority?: number } | null; // JST 21:30
+  assert.ok(oaJob && typeof oaJob.priority === "number" && baseJob && typeof baseJob.priority === "number", "毎晩の回の並びが読める");
+  assert.ok(SOLVE_QUEUE_PRIORITY > oaJob!.priority! && SOLVE_QUEUE_PRIORITY > baseJob!.priority!, `積む1行 ${SOLVE_QUEUE_PRIORITY}・night-oa ${oaJob!.priority}・night-base ${baseJob!.priority}`);
+  assert.ok(new RegExp(`--priority=${SOLVE_QUEUE_PRIORITY}( |$)`).test(c) && (c.match(/--priority=/g) ?? []).length === 1, "積む1行の並びは1つ");
+  assert.ok(solveQueueCmdOf({ ...RUN, provider: "openai" as const, label: solveLabelOf(NIGHT, "openai") }, { cwd: "C:/wt/x", capUsd: 4 }).includes(`--priority=${SOLVE_QUEUE_PRIORITY}`), "OpenAI の回も同じ並び");
+  const cond = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  assert.ok(/if \(arg\("priority"\)\) \(base as Record<string, unknown>\)\.priority = Number\(arg\("priority"\)\);/.test(cond), "係が --priority を依頼に写す");
   // 2026-12-27（#1698・統括役 08:5x の決め ②）: 写しの日は晩（JST 4時をまたいでも同じ日・下ごしらえも同じ env）
   const env = /--env=(\S+)/.exec(c)?.[1] ?? "";
   assert.ok(env.split(",").includes(`EXAM_DB_SNAPSHOT_DAY=${RUN.night}`), env);
