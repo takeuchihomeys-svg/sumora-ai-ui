@@ -57,6 +57,9 @@ export const SWITCH_PREREQ: Record<string, { needs: Record<string, string>; why:
   // 2026-12-09 作業員C（統括役の了承・memory/pref_map_consumers_plan_1209.md）: ブレインへの頼みの1行は PREF_MAP_BRAIN も on の時だけ（ブレインの試験で効くのはこの1行だけ）
   PREF_MAP_MOVE_IN: { needs: { PREF_MAP_BRAIN: "on" }, why: "pref-map-move-in-brain.ts:16 prefMapMoveInCallLine は prefMapMoveInOn(env) && prefMapBrainOn(env) の時だけ" },
   PREF_MAP_AREA_UNREAD: { needs: { PREF_MAP_BRAIN: "on" }, why: "pref-map-move-in-brain.ts:27 prefMapAreaUnreadCallLine は prefMapAreaUnreadBrainOn(env) && prefMapBrainOn(env) の時だけ" },
+  // 2027-01-02 作業員W1（統括役の頼み・scripts/lib/retired-live.ts）: 親が退役（台帳 dropped・本番 off）で、子だけが全部 on の組に入っていた2組（01/01 の組）。コードの線で確かめた
+  TSUNAGI_VIEWING_LINE: { needs: { TSUNAGI_ONE_PLACE: "on" }, why: "tsunagi-one-place.ts:22 noViewingByDecision は TSUNAGI_ONE_PLACE が off なら fallback を返す＝reply-direction-keep.ts:44 の withViewingInviteFact に届かない（親は #235 dropped）" },
+  BRAIN_DEEP_RECHECK_MULTI_ASK: { needs: { BRAIN_DEEP_RECHECK: "on" }, why: "brain-depth.ts:108 の1文は読み直しの材料（deepRecheckMaterial）の中だけで、読み直しは brain-core.ts:1979 deepRecheckOn() の時だけ（親は #87 dropped）" },
 };
 
 /** 2026-12-09 作業員C（統括役の頼み）: 親子の表の名前（SWITCH_PREREQ と同じ物・表は1つにまとめる＝ずれて抜けないように） */
