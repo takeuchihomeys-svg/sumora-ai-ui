@@ -404,22 +404,38 @@ export function watchIdOfSpec(s: { watch?: unknown; why?: unknown }): number | n
  * 表の番ごとに、もう試験にある問題の id を当てる（同じ id を2つの番に当てない）。
  *   ①この作りの問題で同じ見張りの番（watch）から作った物 ②無ければ同じ会話・10分以内で一番近い物（他の番から作ったこの作りの問題・もう当てた id は使わない）
  *   並びの先（外れ→守りの順）が先に取る
+ *   2027-01-02 作業員W1（#2256 の子・統括役の決め #2254「使い回しも切れの一致を見るように直す」）: o.refuse が訳を返した候補は使い回さない
+ *     （自分の問題なら近い問題へ・近い問題なら次に近い問題へ・無ければ null＝新しく作る側）。訳は o.onRefuse へ（数える）。o が無ければ今までと同じ。
+ *     決め（切れの一致・資料の読み・自分の問題は断らない）は scripts/lib/realmiss-reuse-check.ts
  */
+export type ReuseRefuse<T> = (it: T, s: { id: string; conv: string; at: string }, own: boolean) => string | null;
 export function assignExisting<T extends { watchId: number; conv: string; ats: ReadonlyArray<string> }>(
   items: ReadonlyArray<T>, spec: ReadonlyArray<{ id: string; conv: string; at: string; watch?: unknown; why?: unknown }>, isMine: (s: { id: string }) => boolean, windowMs = 10 * 60_000,
+  o: { refuse?: ReuseRefuse<T>; onRefuse?: (r: { index: number; id: string; own: boolean; why: string }) => void } = {},
 ): Array<{ id: string; mine: boolean } | null> {
   const mineByWatch = new Map<number, string>();
   for (const s of spec) { if (!isMine(s)) continue; const w = watchIdOfSpec(s); if (w !== null && !mineByWatch.has(w)) mineByWatch.set(w, s.id); }
+  const specById = new Map(spec.map((s) => [s.id, s]));
   const watchesInTable = new Set(items.map((x) => x.watchId));
   const claimed = new Set<string>();
-  return items.map((it) => {
+  return items.map((it, index) => {
+    const refused = new Set<string>();
+    const refuseWhy = (id: string, own: boolean): string | null => {
+      const s = specById.get(id);
+      const why = o.refuse && s ? o.refuse(it, s, own) : null;
+      if (why) { refused.add(id); o.onRefuse?.({ index, id, own, why }); }
+      return why;
+    };
     const own = mineByWatch.get(it.watchId);
-    if (own && !claimed.has(own)) { claimed.add(own); return { id: own, mine: true }; }
+    if (own && !claimed.has(own) && !refuseWhy(own, true)) { claimed.add(own); return { id: own, mine: true }; }
     const pool = spec.filter((s) => !claimed.has(s.id) && !(isMine(s) && (() => { const w = watchIdOfSpec(s); return w !== null && w !== it.watchId && watchesInTable.has(w); })()));
-    const near = existingIdNear(pool, it.conv, it.ats, windowMs);
-    if (!near) return null;
-    claimed.add(near.id);
-    return { id: near.id, mine: isMine({ id: near.id }) };
+    for (;;) {
+      const near = existingIdNear(pool.filter((s) => !refused.has(s.id)), it.conv, it.ats, windowMs);
+      if (!near) return null;
+      if (refuseWhy(near.id, near.id === own)) continue;
+      claimed.add(near.id);
+      return { id: near.id, mine: isMine({ id: near.id }) };
+    }
   });
 }
 /** 試験にもうある番（同じ会話・10分以内）→ その id（無ければ null） */
