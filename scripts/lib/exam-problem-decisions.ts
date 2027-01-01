@@ -51,13 +51,40 @@ export function goldHas(list: readonly string[] | null | undefined, m: string): 
   const l = [...(list ?? [])];
   return hasMove(l, m) || hasMove(l.map(base), base(m));
 }
-/** その問題がこの一手を試しているか（allow＝正解に入る／forbid＝言ってはいけないに入る） */
-export function testsMove(p: DecisionGold, move: string, polarity: Polarity): boolean {
-  return polarity === "allow" ? goldHas([...(p.accept ?? []), ...(p.acceptStrict ?? [])], move) : goldHas(p.mustNot, move);
+// 2027-01-02 作業員W1（台帳 #2257・#2168 の子・統括役 01/02「ア」）: 門をピッカーまで比べる。
+//   goldHas はピッカーを畳む（base）ので、ピッカーだけ違う「許す」と「禁じる」が正解と食い違うと断られていた
+//   （#2168 の q891＝about_move_in を許して mgmt_move_in を禁じる・q892＝物件確認した を許して about／mgmt のピッカーを禁じる、で2回）。
+//   当て方は採点（brain-exam-score.codeMatches）と同じ向き: ピッカーの無い符号はどのピッカーにも当たる・ピッカーつきの符号はそのピッカーだけ。
+//   goldCovers＝並びのどれかが一手を全部含む／goldOverlaps＝どれかと重なる（片方がもう片方を含む）。ピッカー違いは重ならない。
+//   goldHas（畳む当て方）は今まで通り残す（ほかの読み手の形を変えない）
+const pickerOf = (m: string): string | null => /^AIX:[a-z_]+\/([a-z_]+)$/.exec(m)?.[1] ?? null;
+/** x が一手 m を全部含むか（同じ符号・同じ族・「2段」は 2段:* を含む・ピッカーの無い AIX はそのピッカーつきを含む） */
+function moveCovers(x: string, m: string): boolean {
+  if (hasMove([x], m)) return true;
+  return pickerOf(x) === null && pickerOf(m) !== null && hasMove([x], base(m));
 }
-/** 正解と食い違うか（decision-exam-align.alignConflicts と同じ決まり: 許す一手を mustNot に持つ／禁じる一手を accept に持ち mustNot に無い） */
+export function goldCovers(list: readonly string[] | null | undefined, m: string): boolean {
+  return (list ?? []).some((x) => moveCovers(x, m));
+}
+export function goldOverlaps(list: readonly string[] | null | undefined, m: string): boolean {
+  return (list ?? []).some((x) => moveCovers(x, m) || moveCovers(m, x));
+}
+/** その問題がこの一手を試しているか（allow＝正解に重なる／forbid＝言ってはいけないに重なる・ピッカーまで比べる） */
+export function testsMove(p: DecisionGold, move: string, polarity: Polarity): boolean {
+  return polarity === "allow" ? goldOverlaps([...(p.accept ?? []), ...(p.acceptStrict ?? [])], move) : goldOverlaps(p.mustNot, move);
+}
+/**
+ * 正解と食い違うか（decision-exam-align.alignConflicts と同じ決まりをピッカーまで）:
+ *   許す一手を mustNot が全部含む（ピッカーつきの mustNot はそのピッカーだけを禁じる＝ピッカーの無い許す一手とは食い違わない）／
+ *   禁じる一手と重なる accept があり、重なる所（狭い方）を mustNot が含まない
+ */
 export function conflictsGold(p: DecisionGold, move: string, polarity: Polarity): boolean {
-  return polarity === "allow" ? goldHas(p.mustNot, move) : goldHas(p.accept, move) && !goldHas(p.mustNot, move);
+  if (polarity === "allow") return goldCovers(p.mustNot, move);
+  return (p.accept ?? []).some((x) => {
+    if (!(moveCovers(x, move) || moveCovers(move, x))) return false;
+    const narrow = moveCovers(x, move) ? move : x;
+    return !goldCovers(p.mustNot, narrow);
+  });
 }
 
 export type DecisionCheck = { ok: boolean; why: string[] };

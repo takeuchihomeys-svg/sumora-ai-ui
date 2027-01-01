@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   parseDecisionArg, checkProblemDecisions, explicitKbIdsOf, deriveDecisions, planProblem, namedProblemsOf, countPlan, alignByField, toField,
-  decisionsGateOn, goldHas, NEAR_MIN_SIM, type ProblemDecision, type DecisionGold,
+  decisionsGateOn, goldHas, goldCovers, goldOverlaps, NEAR_MIN_SIM, type ProblemDecision, type DecisionGold,
   retiredReviews, retiredAutoLinks, retiredMorningLine, planRetiredLedger, retiredLedgerTitle, RETIRED_LEDGER_PREFIX,
   retiredCitations, reviewedPairsOf, reviewedRetiredCount,
   retiredDatedQuotes, goldTextsOf, DATED_WINDOW, DATED_MIN_LEN,
@@ -41,6 +41,27 @@ t("退役した決め・現行の決めに無い決めは断る", () => {
   return !a.ok && /退役/.test(a.why.join()) && !b.ok && /現行の決め/.test(b.why.join());
 });
 t("同じ行が2つは断る", () => !checkProblemDecisions({ ...gold, decisions: [ent("aaaaaaaa", "2段:check", "forbid"), ent("aaaaaaaa", "2段:check", "forbid")] }, { current: cur }).ok);
+
+// ── ピッカーまで比べる（2027-01-02 W1・台帳 #2257: #2168 の q891・q892 の形を作った例で） ──
+t("ピッカーだけ違う「許す」と「禁じる」は食い違わない（q891 の形）", () => checkProblemDecisions({ id: "q901", accept: ["AIX:property_check_result/about_move_in"], mustNot: ["返信", "2段:check", "AIX:property_check_result/mgmt_move_in"], decisions: [ent("aaaaaaaa", "AIX:property_check_result/about_move_in", "allow")] }, { current: cur }).ok);
+t("ピッカーの無い「許す」と、ピッカーつきの「禁じる」は食い違わない（q892 の形）", () => checkProblemDecisions({ id: "q902", accept: ["2段:check", "AIX:property_check_result"], mustNot: ["返信", "AIX:property_check_result/about_move_in", "AIX:property_check_result/mgmt_move_in"], decisions: [ent("aaaaaaaa", "AIX:property_check_result", "allow"), ent("bbbbbbbb", "AIX:property_check_result/about_move_in", "forbid")] }, { current: cur }).ok);
+t("同じピッカーを許して禁じる・ピッカーの無い禁じるがピッカーつきの許すを含む＝今まで通り食い違う", () => {
+  const a = checkProblemDecisions({ id: "q903", accept: ["2段:check"], mustNot: ["AIX:property_check_result/about_move_in"], decisions: [ent("aaaaaaaa", "AIX:property_check_result/about_move_in", "allow")] }, { current: cur });
+  const b = checkProblemDecisions({ id: "q904", accept: ["2段:check"], mustNot: ["AIX:property_check_result"], decisions: [ent("aaaaaaaa", "AIX:property_check_result/about_move_in", "allow")] }, { current: cur });
+  return !a.ok && /食い違う/.test(a.why.join()) && !b.ok && /食い違う/.test(b.why.join());
+});
+t("禁じる一手: ピッカー違いの正解とは食い違わない・重なる所を言ってはいけないが含めば通す・含まなければ食い違う", () => {
+  const other = checkProblemDecisions({ id: "q905", accept: ["AIX:property_check_result/mgmt_parking"], mustNot: ["AIX:property_check_result/about_move_in"], decisions: [ent("aaaaaaaa", "AIX:property_check_result/about_move_in", "forbid")] }, { current: cur });
+  const held = checkProblemDecisions({ id: "q906", accept: ["AIX:property_check_result"], mustNot: ["AIX:property_check_result/about_move_in"], decisions: [ent("aaaaaaaa", "AIX:property_check_result/about_move_in", "forbid")] }, { current: cur });
+  const wide = checkProblemDecisions({ id: "q907", accept: ["AIX:property_check_result/about_move_in"], mustNot: ["返信"], decisions: [ent("aaaaaaaa", "AIX:property_check_result", "forbid")] }, { current: cur });
+  return other.ok && held.ok && !wide.ok && /食い違う/.test(wide.why.join());
+});
+t("ピッカー違いは試していない扱い（正解にも言ってはいけないにも重ならない）", () => { const r = checkProblemDecisions({ id: "q908", accept: ["AIX:property_check_result/mgmt_parking"], mustNot: ["返信"], decisions: [ent("aaaaaaaa", "AIX:property_check_result/about_move_in", "allow")] }, { current: cur }); return !r.ok && /試していない/.test(r.why.join()); });
+t("重なりの当て方: 2段 は 2段:* を含む・族（物件の AIX）は同じ・ピッカー違いは重ならない", () =>
+  goldCovers(["2段"], "2段:check") && !goldCovers(["2段:check"], "2段") && goldOverlaps(["2段:check"], "2段")
+  && goldCovers(["AIX:property_send"], "AIX:property_recommendation") && goldCovers(["AIX:property_check_result"], "AIX:property_check_result/about_move_in")
+  && !goldCovers(["AIX:property_check_result/about_move_in"], "AIX:property_check_result") && goldOverlaps(["AIX:property_check_result/about_move_in"], "AIX:property_check_result")
+  && !goldOverlaps(["AIX:property_check_result/mgmt_move_in"], "AIX:property_check_result/about_move_in"));
 
 // ── 問題の中の決めの id ──
 t("欄 kb・札「決め:」・訳の中の頭8字を拾い、9桁の hash は拾わない", () => {
