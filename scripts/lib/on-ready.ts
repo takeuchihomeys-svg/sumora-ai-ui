@@ -62,6 +62,8 @@ export type OnReadyFacts = {
   inDutyTable: boolean;
   /** 受け持ち表に行が無い訳（scripts/lib/duty-table-of.ts の種類の字・#2253 の3歩目）。無ければ前の字 */
   dutyWhy?: string | null;
+  /** 試験の道具（MARK_EXEMPT の理由が「試験の道具だけ」・本番の部品でない＝候補の外・#2253 の4歩目の続き） */
+  examTool?: boolean;
   // ③ 連携
   /** 段が効かない・要確認の訳（stage-up-candidates-load.stageUpHold）。null＝関所なし */
   reachHold: string | null;
@@ -82,12 +84,13 @@ export type OnReadyFacts = {
 };
 
 /** 候補の外に出す訳（先に見る分かれ道） */
-export type OnOutWhy = "no_switch" | "already_on" | "rolling" | "stop" | "st2_drop" | "st2_bundle";
+export type OnOutWhy = "no_switch" | "already_on" | "rolling" | "stop" | "exam_tool" | "st2_drop" | "st2_bundle";
 export const ON_OUT_JA: Readonly<Record<OnOutWhy, string>> = {
   no_switch: "スイッチの名前が無い＝段で on にできない（分からない）",
   already_on: "もう on（台帳の段を直すだけ）",
   rolling: "段上げの途中（pct・見張りが見る）",
   stop: "台帳に止める理由がある",
+  exam_tool: "試験の道具（本番の部品でない）", // 2027-01-02 W2（統括役の決め 問B＝ア）: MARK_EXEMPT の理由が「試験の道具だけ」の物
   st2_drop: "第2の竹内の見立て: やめる",
   st2_bundle: "第2の竹内の見立て: 束ねる（同じスイッチの開いた行で進める）",
 };
@@ -209,11 +212,15 @@ export function goldShiftOf(after: ReadonlyArray<{ sender: string | null; create
 }
 
 /** 候補の外に出す訳（先に見る分かれ道）。null＝候補 */
-export function onOutOf(f: Pick<OnReadyFacts, "switchName" | "offKind" | "st2">): OnOutWhy | null {
+/** 関所の外の表（MARK_EXEMPT）の理由が試験の道具か（純・理由の頭の字で読む） */
+export function isExamToolExempt(reason: string | null | undefined): boolean { return /^試験の道具だけ/.test(String(reason ?? "")); }
+
+export function onOutOf(f: Pick<OnReadyFacts, "switchName" | "offKind" | "st2" | "examTool">): OnOutWhy | null {
   if (!(f.switchName ?? "").trim() || f.offKind === "no_switch") return "no_switch";
   if (f.offKind === "already_on") return "already_on";
   if (f.offKind === "rolling") return "rolling";
   if (f.offKind === "stop") return "stop";
+  if (f.examTool) return "exam_tool";
   if (f.st2?.action === "drop") return "st2_drop";
   if (f.st2?.action === "bundle") return "st2_bundle";
   return null;
@@ -316,7 +323,8 @@ export function readyExceptOf(rs: readonly OnReady[], except: OnCheckId): number
 }
 /**
  * 2027-01-02 作業員W2（#2253 の4歩目・統括役の決め 問3＝ア）: 朝の1枚（self-improve）の節と quality_daily の1行。
- *   value＝6つ全部通った数・n＝候補の数。⑥ の元（st2Source）が無い朝は ⑥ が全部「分からない」＝value は 0 になるので、⑥ を除く数も detail と行に出す。
+ *   value＝6つ全部通った数・n＝候補の数。⑥ の元（st2Source）が無い朝は ⑥ が全部「分からない」＝value は null（数えていない・0 だと「通った物が無い」と読み違える・統括役の決め 問A）。
+ *   ⑥ を除く数は detail と行に出す。
  *   st2Source は置き場の札だけ（パスを入れない＝端末の名前を DB に書かない）
  */
 export const ON_READY_METRIC = "core:on_ready";
@@ -325,14 +333,14 @@ export function onReadySheetLines(b: OnReadyBreakdown, o: OnReadyRunInfo): strin
   return [
     "### 芯: on にする前の関所（作ったまま off の行ごとの6つの点検・#2253・数えるだけ）",
     ...onReadyLines(b),
-    `  ⑥ を除く5つが通った ${o.readyExceptSt2}${o.st2Source ? `（⑥ の元: ${o.st2Source}）` : "（⑥ 第2の竹内の見立ての元が無い＝⑥ は全部「分からない」・6つとも通った は 0 になる）"}${o.timing ? "" : "・① の正解の時点は読んでいない"}`,
+    `  ⑥ を除く5つが通った ${o.readyExceptSt2}${o.st2Source ? `（⑥ の元: ${o.st2Source}）` : "（⑥ 第2の竹内の見立ての元が無い＝⑥ は全部「分からない」・6つとも通った は数えていない＝quality_daily の value は空）"}${o.timing ? "" : "・① の正解の時点は読んでいない"}`,
   ];
 }
 export function onReadyDailyRow(b: OnReadyBreakdown, o: OnReadyRunInfo & { day: string }) {
   return {
-    day: o.day, metric: ON_READY_METRIC, scope: "all", value: b.ready, n: b.candidates,
+    day: o.day, metric: ON_READY_METRIC, scope: "all", value: o.st2Source ? b.ready : null, n: b.candidates,
     source: "scripts/self-improve.ts（on にする前の関所・scripts/on-ready.ts）",
-    detail: { total: b.total, candidates: b.candidates, ready: b.ready, readyExceptSt2: o.readyExceptSt2, lackBy: b.lackBy, unknownBy: b.unknownBy, out: b.out, lackCount: b.lackCount, st2Source: o.st2Source, timing: o.timing },
+    detail: { total: b.total, candidates: b.candidates, ready: b.ready, valueNull: o.st2Source ? null : "⑥ の元が無い＝6つ全部は数えていない", readyExceptSt2: o.readyExceptSt2, lackBy: b.lackBy, unknownBy: b.unknownBy, out: b.out, lackCount: b.lackCount, st2Source: o.st2Source, timing: o.timing },
   };
 }
 
