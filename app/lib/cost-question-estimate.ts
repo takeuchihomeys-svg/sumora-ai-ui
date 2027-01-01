@@ -79,8 +79,9 @@ const OTHER_COMPANY_ESTIMATE_RE = /御見積書[\s\S]{0,60}(?:この度は|ご�
  *   最大限割引させて頂いた初期費用の御見積書とあわせてご連絡」＝物件が届いてから（feedback_estimate_needs_property）。ブレインは 1〜2/3 で AIX【見積書送る】。
  * こちらが送った物件の中から指さない費用の質問（adc4d260「送った中から1件を見積書つきで勧める」）とは別＝「他に」「別に」＋「気になっている／見たい物件がある」の形だけ。
  * この番に URL・画像・引用があれば当てない（持ち込み・指す物がある）。COST_Q_OTHER_UNSENT=on の時だけ（既定 off）
+ * 試験の網（scripts/lib/exam-switch-turns.ts）も同じ形で本番の番を探す＝写しを作らない（2027-01-02 #2253）
  */
-const OTHER_UNSENT_PROPERTY_RE = /(?:他|ほか|別)(?:に|にも|の|でも)[^。\n]{0,8}(?:気にな(?:って|る)|見たい|良さそう|いいな|検討して)[^。\n]{0,6}(?:物件|お?部屋|ところ|とこ)/;
+export const OTHER_UNSENT_PROPERTY_RE = /(?:他|ほか|別)(?:に|にも|の|でも)[^。\n]{0,8}(?:気にな(?:って|る)|見たい|良さそう|いいな|検討して)[^。\n]{0,6}(?:物件|お?部屋|ところ|とこ)/;
 export function costQOtherUnsentEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return stagedOnGlobal("COST_Q_OTHER_UNSENT", env);
 }
