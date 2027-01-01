@@ -29,6 +29,7 @@
 //   言葉の重なり（9）は direct にしない。前例の当たり外れ（owner_questions の採点）と働き方の考え（takeuchi_thoughts の work）は語の重なりで数えて足す
 import { closeAuthority, st2CertaintyOf, st2ConfidenceOf, auditSampleOf, BACKLOG_QUEUES, type CloseAction, type CloseAuthority, type St2Certainty, type St2Evidence } from "./backlog-queues";
 import { askKeywordsOf, overlapScore, ASK_STOPWORDS } from "./ask-second-takeuchi";
+import { isOwnerRequestRow } from "./stall-detectors";
 
 const D = 86_400_000;
 const msOf = (s: string | null | undefined) => { const v = s ? Date.parse(s) : NaN; return Number.isFinite(v) ? v : null; };
@@ -43,6 +44,11 @@ export const ST2_OVERLAP_MIN_WORDS = 2;
 /** 週1の選択式に出す問いの上限（#2227 の 10〜20番）と、任せた物の抜き取りの枠 */
 export const ST2_WEEKLY_MAX = 20;
 export const ST2_AUDIT_MAX = 4;
+/**
+ * 一人で動ける範囲の答え待ち（統括役 01/01 21時台）: 「動ける範囲」の e5927f92 と 09fb006e のどちらかを竹内さんが選ぶまでは、
+ * 台帳の閉じは全部選択式の下書き（act でも DB は動かさない）。答えが来たら台本の --release-act で外す（既定は止める側）
+ */
+export const ST2_HOLD_ACT_KB: ReadonlyArray<string> = ["e5927f92", "09fb006e"];
 /** 外れ1件の点（柱の列の点に足す）。根本の重み（pillar-rank の root 30）と並ぶよう、6件で根本1つ分 */
 export const ST2_MISS_PER = 5;
 /** 「同じ型は束ねる」の竹内さんの決め（束ねる見立ての段はこの行の今の段を読む） */
@@ -89,6 +95,8 @@ export type St2PlanRow = {
   certainty: St2Certainty; confidence: "高" | "中" | "低"; authority: CloseAuthority;
   /** 束の中の行（もう束ねてある・束が済んだら理由つきで閉じる） */
   already?: boolean;
+  /** 一人で動ける見立て（act・reversible_only）を、竹内さんの答えが来るまで動かさず選択式の下書きにした（ST2_HOLD_ACT_KB） */
+  held?: boolean;
   ownerRequest: boolean;
   evidence: St2EvidenceItem[];
   st2: St2Evidence;
@@ -126,9 +134,12 @@ export function switchNamesOf(t: string | null | undefined): string[] {
   return [...new Set([...(t ?? "").matchAll(/\b([A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+)\b/g)].map((m) => m[1]))];
 }
 
-/** 竹内さんの頼み（origin）か、題の頭に竹内さんの印がある行（origin が空でも竹内さんの頼み＝閉じるのは竹内さん） */
+/**
+ * 竹内さんの頼みの行（閉じるのは竹内さん）。定めは見張りと同じ1つ（stall-detectors の isOwnerRequestRow: origin owner_request・meeting・題の竹内さんの印）。
+ * 2027-01-01 作業員W1（統括役の問2 の答え）: 自前の定めだと打ち合わせ（meeting）の行を任せる側に入れていた。見張りと割れないよう1つに寄せる
+ */
 export function ownerRequestOf(r: Pick<St2LedgerRow, "origin" | "title">): boolean {
-  return r.origin === "owner_request" || /^【[^】]*竹内さん[^】]*】/.test(normTitle(r.title));
+  return isOwnerRequestRow({ origin: r.origin, title: normTitle(r.title) });
 }
 
 /** 「束: 「<型>」N 本（柱 #P の分…」の行を 型|柱 で引く表（開いた束だけ） */
@@ -282,14 +293,17 @@ export type St2Counts = {
   /** 見立て×確かさ×動ける範囲（例: "bundle|分かる|act"） */
   cross: Record<string, number>;
   already: number;
+  /** 答え待ちで止めた一人で動ける見立て（held） */
+  held: number;
 };
 export function st2Counts(rows: ReadonlyArray<St2PlanRow>): St2Counts {
   const inc = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
-  const c: St2Counts = { total: rows.length, byAction: {}, byCertainty: {}, byAuthority: {}, byBasis: {}, cross: {}, already: 0 };
+  const c: St2Counts = { total: rows.length, byAction: {}, byCertainty: {}, byAuthority: {}, byBasis: {}, cross: {}, already: 0, held: 0 };
   for (const r of rows) {
     inc(c.byAction, r.action); inc(c.byCertainty, r.certainty); inc(c.byAuthority, r.authority); inc(c.byBasis, r.basis);
     inc(c.cross, `${r.action}|${r.certainty}|${r.authority}`);
     if (r.already) c.already++;
+    if (r.held) c.held++;
   }
   return c;
 }
@@ -301,8 +315,8 @@ const LETTER: Record<Exclude<CloseAction, "ask">, string> = { keep: "ア", bundl
 export type St2QuestionDraft = {
   kind: "question"; topic: string; question: string; options: string[]; recommended: string; why: string; ai_verdict: string;
   source_kind: "st2_backlog"; source_ref: string; dedupe_key: string; priority: number;
-  /** 下書きの訳（週1の選択式・抜き取り・竹内さんの頼み） */
-  lane: "ask_batch" | "audit" | "owner_confirm"; ids: number[];
+  /** 下書きの訳（週1の選択式・抜き取り・竹内さんの頼み・答え待ちで止めた一人で動ける見立て） */
+  lane: "ask_batch" | "audit" | "owner_confirm" | "held_act"; ids: number[];
 };
 
 /**
@@ -310,10 +324,18 @@ export type St2QuestionDraft = {
  * 任せた（act）物は auditSampleOf で抜き取って「合っていたか」を聞く（第2の竹内の採点に戻す）。
  * オススメは付ける（台帳の閉じ方＝仕組み・作業の問い・KB 7349b51e）。分からない物のオススメは戻せる「残す」
  */
-export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: number; auditMax?: number; day: string }): St2QuestionDraft[] {
+export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: number; auditMax?: number; day: string; holdAct?: boolean }): St2QuestionDraft[] {
   const max = opt.max ?? ST2_WEEKLY_MAX;
   const groups = new Map<string, St2PlanRow[]>();
+  const heldGroups = new Map<string, St2PlanRow[]>();
   for (const r of rows) {
+    // 答え待ちの間は一人で動ける見立ても下書きへ（週の上限の外・抜き取りもしない＝動いていないので合っていたかを聞けない）
+    if (opt.holdAct && (r.authority === "act" || r.authority === "reversible_only")) {
+      const where = r.action === "bundle" ? r.target : r.action === "drop" ? "-" : r.parent_id;
+      const key = `held_act|${r.action}|${r.basis}|${where ?? "-"}`;
+      heldGroups.set(key, [...(heldGroups.get(key) ?? []), r]);
+      continue;
+    }
     if (r.authority !== "ask_batch" && r.authority !== "owner_confirm") continue;
     // 1問にまとめる鍵: 束ねるは先ごと・やめるは証拠の型ごと（済んだ行の出し直しは先が違っても1問）・残す／聞くは柱（親）ごと
     const where = r.action === "bundle" ? r.target : r.action === "drop" ? "-" : r.parent_id;
@@ -347,7 +369,7 @@ export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: 
       lane: r0.authority === "owner_confirm" ? "owner_confirm" : "ask_batch", ids,
     });
   }
-  const acted = rows.filter((r) => r.authority === "act").map((r) => r.id);
+  const acted = opt.holdAct ? [] : rows.filter((r) => r.authority === "act").map((r) => r.id);
   const sample = auditSampleOf(acted).slice(0, opt.auditMax ?? ST2_AUDIT_MAX);
   const audit: St2QuestionDraft[] = sample.map((id) => {
     const r = rows.find((x) => x.id === id)!;
@@ -360,18 +382,40 @@ export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: 
       source_kind: "st2_backlog", source_ref: `ledger:#${id}`, dedupe_key: `st2-ledger-audit-${id}-${opt.day}`, priority: 2, lane: "audit", ids: [id],
     };
   });
+  const held: St2QuestionDraft[] = [...heldGroups.entries()]
+    .sort((a, b) => top(b[1]) - top(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .map(([key, xs]) => {
+      const r0 = xs[0];
+      const ids = xs.map((x) => x.id).sort((a, b) => a - b);
+      const pick = r0.action === "ask" ? "ア" : LETTER[r0.action];
+      const bundleTo = r0.action === "bundle" && r0.target != null ? r0.target : r0.parent_id;
+      const reason = r0.action === "drop" && xs.length > 1 ? `${xs.map((x) => `#${x.id}→#${x.target ?? "?"}`).join("・")}（${r0.reason}）` : r0.reason;
+      return {
+        kind: "question" as const,
+        topic: `台帳の放置・一人で動ける見立て（答え待ちで止めた）・${ACTION_JA[r0.action]}`,
+        question: `台帳 #${ids.join("・#")}（${ids.length}本）は作ってから一度も進んでいません。第2の竹内の見立ては「${ACTION_JA[r0.action]}」: ${reason}。確かさ「${r0.certainty}」で統括役が一人で動ける範囲ですが、動ける範囲の決め（KB ${ST2_HOLD_ACT_KB.join(" と ")}）の答えを待って動かしていません。どうしますか？`,
+        options: [`ア: 残す（柱の順に並べ直して進める）`, `イ: 束ねる（先 #${bundleTo ?? "?"}・同じ型は1行で直す）`, `ウ: やめる（理由つきで dropped・消さない）`],
+        recommended: pick,
+        why: `放置の地図 #2233・動ける範囲の答え待ち（KB ${ST2_HOLD_ACT_KB.join("・")}）: 答えが来るまで台帳の閉じは全部選択式の下書き`,
+        ai_verdict: `予想: ${pick}（${reason}）｜自信: ${r0.confidence}｜材料: ${[...new Set(xs.flatMap((x) => x.evidence.map((e) => e.type)))].join("・")}`,
+        source_kind: "st2_backlog" as const, source_ref: `ledger:#${ids.join(",#")}`, dedupe_key: `st2-ledger-${key.replace(/[|]/g, "-")}-${opt.day}`, priority: 3,
+        lane: "held_act" as const, ids,
+      };
+    });
   const room = Math.max(0, max - audit.length);
-  return [...drafts.slice(0, room), ...audit];
+  // 答え待ちで止めた物は週の上限の外（竹内さんの週1の10〜20番を押し出さない・統括役が答えの後に当てる）
+  return [...drafts.slice(0, room), ...audit, ...held];
 }
 
 /** 台帳の行列の計画（入口の行・見立て・数・問いの下書き） */
-export function st2LedgerPlan(ctx: St2Ctx, opt: { day: string; days?: number; max?: number }): { rows: St2PlanRow[]; counts: St2Counts; questions: St2QuestionDraft[]; ownerRequestExcluded: number } {
+export function st2LedgerPlan(ctx: St2Ctx, opt: { day: string; days?: number; max?: number; holdAct?: boolean }): { rows: St2PlanRow[]; counts: St2Counts; questions: St2QuestionDraft[]; ownerRequestExcluded: number } {
   const byId = new Map(ctx.rows.map((x) => [x.id, x]));
   const bundles = bundleIndexOf(ctx.rows);
   const untouchedAll = ctx.rows.filter((r) => r.stage === "todo" && msOf(r.progress_at) == null && (msOf(r.created_at) ?? ctx.nowMs) <= ctx.nowMs - (opt.days ?? ST2_UNTOUCHED_DAYS) * D);
   const queue = st2LedgerQueueOf(ctx.rows, ctx.nowMs, opt.days);
   // 並び＝質への効き目の順（名簿 ledger の quality.order）: 点の高い順・同点は古い順
-  const rows = queue.map((r) => st2LedgerPlanRow(r, ctx, { bundles, byId })).sort((a, b) => b.order - a.order || b.ageDays - a.ageDays || a.id - b.id);
-  return { rows, counts: st2Counts(rows), questions: st2QuestionDrafts(rows, { day: opt.day, max: opt.max }), ownerRequestExcluded: untouchedAll.length - queue.length };
+  const rows = queue.map((r) => st2LedgerPlanRow(r, ctx, { bundles, byId })).sort((a, b) => b.order - a.order || b.ageDays - a.ageDays || a.id - b.id)
+    .map((r) => (opt.holdAct && (r.authority === "act" || r.authority === "reversible_only") ? { ...r, held: true } : r));
+  return { rows, counts: st2Counts(rows), questions: st2QuestionDrafts(rows, { day: opt.day, max: opt.max, holdAct: opt.holdAct }), ownerRequestExcluded: untouchedAll.length - queue.length };
 }
 

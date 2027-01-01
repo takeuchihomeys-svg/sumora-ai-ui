@@ -128,6 +128,27 @@ async function cmdList() {
   for (const r of left.slice(0, Number(arg("top", "30")) || 30)) console.log(`- #${r.id} [${STAGE_JA[r.stage as Stage] ?? r.stage}] p${r.priority ?? "-"} ${r.area ?? ""} ${r.owner ?? ""}: ${String(r.title).slice(0, 80)}${r.next_step ? ` → ${String(r.next_step).slice(0, 60)}` : ""}`);
 }
 
+/** 済んだ行と同じ題の出し直しを止めた時 true（済んだ行の next_step に1行足す・--dry は足さない）。#2235 問3 */
+async function redetectStoppedForAdd(row: { title: string; origin: string | null }, dry: boolean): Promise<boolean> {
+  const { redetectGuardOf, stopNoteOf, reopenNoteOf } = await import("./lib/redetect-guard");
+  type G = { id: number; title: string | null; stage: string; switch_name: string | null; switch_default: string | null; done_at: string | null; updated_at: string | null; next_step: string | null };
+  const doneRows = await readAllWorkItems<G>(sb() as unknown as LedgerDb, "id,title,stage,switch_name,switch_default,done_at,updated_at,next_step", (q) => q.eq("stage", "done"), "work_items --add（済んだ行の出し直し）");
+  let g = redetectGuardOf(row, doneRows);
+  if (g.kind !== "create" && (g.done.switch_name ?? "").trim()) {
+    const { data: ov, error: oe } = await sb().from("rollout_overrides").select("switch_name,stage").eq("switch_name", g.done.switch_name!.trim());
+    if (oe) throw new Error(`段の表を読めない（${oe.message}）＝済んだ行のスイッチが on か分からないので止めた`);
+    g = redetectGuardOf(row, doneRows, (ov ?? []) as Array<{ switch_name: string; stage: string }>);
+  }
+  if (g.kind === "create") return false;
+  const ts = new Date(Date.now() + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+  const note = g.kind === "reopen" ? reopenNoteOf(ts, "work-items --add", g.switchName) : stopNoteOf(ts, "work-items --add");
+  console.log(`作らなかった: ${g.why}（${g.kind === "reopen" ? "済んだ行を開いた扱いで数える" : "済んだ行に1行"}・#2235）${dry ? "（--dry: 書かない）" : ""}`);
+  if (dry) return true;
+  const { error } = await sb().from("work_items").update({ next_step: `${g.done.next_step ?? ""}\n${note}`, updated_at: new Date().toISOString() }).eq("id", g.done.id).eq("stage", "done");
+  if (error) throw new Error(`済んだ #${g.done.id} に1行足せなかった（${error.message}）`);
+  return true;
+}
+
 async function cmdAdd() {
   const title = arg("title");
   if (!title) throw new Error("--title= が要る");
@@ -152,6 +173,11 @@ async function cmdAdd() {
     if (lineRequired(row) && !(flag("no-line") && arg("note"))) throw new Error(`線が無い: 竹内さんの頼みと人が持つ弱い所の行は ${how} が要る（#2093・KB e1b48e32）。書けない時は --no-line --note=理由`);
     console.log(`⚠ 線が無い（${lineRequired(row) ? `--no-line で足す: ${arg("note")}` : "まだ始めていない弱い所の行＝始める時に --stage=<id> building --line=<線> で書く"}）`);
   } else if (pl.has) console.log(pl.terms.length ? `線: 数で読める項 ${pl.terms.map((x) => x.raw).join("／")}` : "線: 文の線（数で読める項なし＝閉じる時は本番の数の根拠で見る）");
+  // 2027-01-01 作業員W1（#2235 問3・統括役の選択 ア）: 済んだ行と同じ題の出し直しは作らない（済んだ行に1行）。済んだ行のスイッチが本番で on でない時は
+  //   作らずに、済んだ行を開いた扱い（ledger-flow-balance が開いた行に数える）。竹内さんの頼みの行は止めない。同じ題でも別の仕事と分かっている時だけ --redetect-ok --note=理由
+  if (!(flag("redetect-ok") && arg("note"))) {
+    if (await redetectStoppedForAdd(row, flag("dry"))) return;
+  } else console.log(`同じ題の済んだ行があっても作る（--redetect-ok: ${arg("note")}）`);
   if (flag("dry")) { console.log(JSON.stringify(row)); return; }
   const { data, error } = await sb().from("work_items").insert(row).select("id").single();
   if (error) throw new Error(error.message);

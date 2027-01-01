@@ -319,7 +319,9 @@ export function rootsToPlace<T extends { id: number; parent_id: number | null; s
   });
 }
 
-export type IntakeRun = { floating: number; placed: number; toBundle: number; toPillar: number; unsure: number; left: number; tokens: number; ids: number[]; error?: string; dry?: boolean };
+export type IntakeRun = { floating: number; placed: number; toBundle: number; toPillar: number; unsure: number; left: number; tokens: number; ids: number[]; error?: string; dry?: boolean;
+  /** 2027-01-01 作業員W1（#2235 問3）: 済んだ行と同じ題の出し直しを入口で止めた数（理由つき dropped）と、うち済んだ行のスイッチが本番で on でない＝開いた扱いにした数 */
+  redetectStopped?: number; redetectReopened?: number };
 
 /** 自動の入口の1行（流れの点検・朝の自己改善の記録に出す） */
 export function intakeLine(r: IntakeRun): string {
@@ -327,6 +329,7 @@ export function intakeLine(r: IntakeRun): string {
   if (!r.floating) return "- 柱の自動の入口: 柱の外の開いた行 0（埋め込みなし）";
   return `- 柱の自動の入口: 柱の外 ${r.floating}本 → 柱の列へ ${r.placed}本（束へ ${r.toBundle}・柱へ ${r.toPillar}・うち迷い ${r.unsure}）`
     + (r.left ? `・置けなかった ${r.left}本（6時間を過ぎると点検が赤）` : "")
+    + (r.redetectStopped ? `・済んだ行と同じ題の出し直しを止めた ${r.redetectStopped}本${r.redetectReopened ? `（うちスイッチが本番で on でない＝済んだ行を開いた扱い ${r.redetectReopened}）` : ""}` : "")
     + (r.error ? `・${r.error}` : "")
     + (r.dry ? "（試し・書いていない）" : "")
     + (r.tokens ? `｜埋め込み ${r.tokens} 語` : "");

@@ -11,7 +11,8 @@
 //   スイッチ名がコードにあるかは git grep（app/）
 // 並び（名簿 ledger の quality.order）: pillar-rank の rankScore ＋ その行の根が説明する外れの件数（題か次の一手に弱い所の key・外れの根の鍵がある物）
 // 出す物: 行ごとの見立て（題は書かない＝id と証拠の型と先の #id だけ）・見立て×確かさ×動ける範囲の数・問いの下書き・見つけた穴
-// 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20] [--no-records（昼の下見）]
+// 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20] [--no-records（昼の下見）] [--release-act]
+//   --release-act: 一人で動ける見立て（act・reversible_only）を下書きから外す。既定は止める（動ける範囲の決め e5927f92 と 09fb006e の竹内さんの答え待ち・統括役 01/01 21時台）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -26,6 +27,8 @@ const DAYS = Math.max(1, Number(arg("days", String(ST2_UNTOUCHED_DAYS))) || ST2_
 const MAX = Math.max(1, Math.min(40, Number(arg("max", "20")) || 20));
 /** 竹内さんの言葉（約 2,000行の本文）を読まない（昼の下見用・言葉の重なりの証拠が出ない） */
 const NO_RECORDS = process.argv.includes("--no-records");
+/** 答えが来るまでは一人で動ける見立ても選択式の下書きにする（既定＝止める・--release-act で外す） */
+const HOLD_ACT = !process.argv.includes("--release-act");
 
 async function readAll<T>(sb: SupabaseClient, table: string, cols: string, build?: (q: any) => any): Promise<T[]> {
   const out: T[] = [];
@@ -99,7 +102,7 @@ async function main() {
   const rankCtx = rankCtxOf(wi, kbRows.map((k) => ({ id: k.id, priority: k.priority, title: k.title })));
   const rankOf = (r: St2LedgerRow) => rankScore({ title: r.title ?? "", origin: r.origin, created_at: r.created_at, stage: r.stage, kb_ids: r.kb_ids ?? [] }, nowMs, rankCtx);
 
-  const plan = st2LedgerPlan({ rows: wi, kb, records, thoughts, track, switchInCode: switchInCodeOf(), rankOf, missOf, nowMs }, { day, days: DAYS, max: MAX });
+  const plan = st2LedgerPlan({ rows: wi, kb, records, thoughts, track, switchInCode: switchInCodeOf(), rankOf, missOf, nowMs }, { day, days: DAYS, max: MAX, holdAct: HOLD_ACT });
   const byId = new Map(wi.map((r) => [r.id, r]));
 
   // 見つけた穴（数えて1行ずつ・題は書かない）
@@ -125,7 +128,7 @@ async function main() {
   const kbMixed = wi.filter((r) => (r.kb_ids ?? []).some((k) => k.length > 8)).length;
   if (kbMixed) gaps.push(`kb_ids に 8字と36字の id が混ざる（36字の行 ${kbMixed} 本・id8 にそろえて読んだ）`);
 
-  const slim = (r: St2PlanRow) => ({ id: r.id, parent_id: r.parent_id, ageDays: r.ageDays, order: r.order, rank: r.rank, miss: r.miss, action: r.action, target: r.target, basis: r.basis, reason: r.reason, certainty: r.certainty, confidence: r.confidence, authority: r.authority, already: r.already ?? false, ownerRequest: r.ownerRequest, evidence: r.evidence });
+  const slim = (r: St2PlanRow) => ({ id: r.id, parent_id: r.parent_id, ageDays: r.ageDays, order: r.order, rank: r.rank, miss: r.miss, action: r.action, target: r.target, basis: r.basis, reason: r.reason, certainty: r.certainty, confidence: r.confidence, authority: r.authority, already: r.already ?? false, held: r.held ?? false, ownerRequest: r.ownerRequest, evidence: r.evidence });
   const withMiss = plan.rows.filter((r) => r.miss > 0).length;
   gaps.push(`質への効き目の順: 外れの件数（弱い所の表・外れの根）につながる行 ${withMiss}/${plan.rows.length} 本（台帳の行に弱い所や外れの根への印の欄が無く、題の語でしか当てられない）`);
   const out = { generatedAt: new Date(nowMs).toISOString(), queue: QUEUE, days: DAYS, readRows: { work_items: wi.length, kb: kbRows.length, records: records.length, thoughts: thoughts.length, track: track.length, weaknesses: weak.length, rootKeys: rootByKey.size }, ownerRequestExcluded: plan.ownerRequestExcluded, counts: plan.counts, rows: plan.rows.map(slim), questions: plan.questions, gaps };
@@ -139,7 +142,7 @@ async function main() {
   for (const [k, v] of Object.entries(plan.counts.cross).sort((a, b) => b[1] - a[1])) console.log(`  ${k}: ${v}`);
   console.log("質への効き目の順（上から10本）:");
   for (const r of plan.rows.slice(0, 10)) console.log(`  #${r.id} 点 ${r.order}（柱の列 ${r.rank}・外れ ${r.miss}） ${r.action}${r.target != null ? `→#${r.target}` : ""} ${r.certainty} ${r.authority}｜${r.basis}`);
-  console.log(`問いの下書き ${plan.questions.length} 問（週1の選択式 ${plan.questions.filter((q) => q.lane === "ask_batch").length}・抜き取り ${plan.questions.filter((q) => q.lane === "audit").length}・竹内さんの頼み ${plan.questions.filter((q) => q.lane === "owner_confirm").length}）`);
+  console.log(`問いの下書き ${plan.questions.length} 問（週1の選択式 ${plan.questions.filter((q) => q.lane === "ask_batch").length}・抜き取り ${plan.questions.filter((q) => q.lane === "audit").length}・竹内さんの頼み ${plan.questions.filter((q) => q.lane === "owner_confirm").length}）＋答え待ちで止めた一人で動ける見立て ${plan.questions.filter((q) => q.lane === "held_act").length} 問（${plan.counts.held} 本・週の上限の外）`);
   console.log("見つけた穴:");
   for (const g of gaps) console.log(`  ・${g}`);
   if (OUT) console.log(`計画: ${OUT}`);

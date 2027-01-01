@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import {
   titleHeadOf, kbRefsOf, switchNamesOf, ownerRequestOf, bundleIndexOf, st2LedgerQueueOf, st2LedgerPlanRow, st2LedgerPlan, st2Counts, st2QuestionDrafts, overlapHits,
-  ST2_BUNDLE_RULE_KB, ST2_UNTOUCHED_DAYS, ST2_WEEKLY_MAX, ST2_MISS_PER,
+  ST2_BUNDLE_RULE_KB, ST2_UNTOUCHED_DAYS, ST2_WEEKLY_MAX, ST2_MISS_PER, ST2_HOLD_ACT_KB,
   type St2Ctx, type St2Kb, type St2LedgerRow, type St2PlanRow,
 } from "../backlog-st2";
 import { ST2_SURE_MIN_N } from "../backlog-queues";
@@ -45,8 +45,11 @@ t("題のスイッチ名: 大文字と _ の続きだけ（AIX・q179・sha は�
   assert.deepEqual(switchNamesOf("AIX の q179 を直す"), []);
 });
 
-t("竹内さんの頼み: origin か、題の頭の【…竹内さん…】（#807・#808 は origin が空でも竹内さんの頼み）", () => {
+t("竹内さんの頼み: 見張り（isOwnerRequestRow）と同じ定め＝origin owner_request・meeting・題の竹内さんの印（#807・#808 は origin が空でも竹内さんの頼み）", () => {
   assert.equal(ownerRequestOf({ origin: "owner_request", title: "x" }), true);
+  assert.equal(ownerRequestOf({ origin: "meeting", title: "決めたのに入っていない: 作った文" }), true, "打ち合わせの行も竹内さんが閉じる");
+  assert.equal(ownerRequestOf({ origin: "found_gap", title: "作った文（竹内さん 12/26 夜）" }), true, "題の（竹内さん 月/日）も印");
+  assert.equal(ownerRequestOf({ origin: "found_gap", title: "作った文（竹内さん　12/26 夜）" }), true, "全角の空白は NFKC でそろえる");
   assert.equal(ownerRequestOf({ origin: null, title: "【11/27 竹内さん・地図の次の土台】時間の地図" }), true);
   assert.equal(ownerRequestOf({ origin: "found_gap", title: "【抜けの棚卸し】KB c50f8b12: x" }), false);
   assert.equal(ownerRequestOf({ origin: "found_gap", title: "竹内さんの一手と 0/7（中の語は印にしない）" }), false);
@@ -123,7 +126,8 @@ t("スイッチ: on の行（#654→#467）はやめる・作り中（#888→#12
   ]);
   const a = planOf(654, c), b = planOf(888, c), d = planOf(234, c);
   assert.deepEqual([a.action, a.basis, a.target, a.certainty, a.authority], ["drop", "switch_closed", 467, "仮説", "ask_batch"]);
-  assert.deepEqual([b.action, b.basis, b.target, b.certainty, b.authority], ["bundle", "switch_open", 1220, "仮説", "reversible_only"]);
+  // #888 は打ち合わせ（meeting）の行＝竹内さんが閉じる（見張りの isOwnerRequestRow と同じ定め・統括役の問2）。見立てと確かさは変わらない
+  assert.deepEqual([b.action, b.basis, b.target, b.certainty, b.authority, b.ownerRequest], ["bundle", "switch_open", 1220, "仮説", "owner_confirm", true]);
   assert.deepEqual([d.action, d.basis, d.target, d.authority], ["drop", "switch_dropped", 407, "ask_batch"]);
   assert.match(d.reason, /訳なし/);
 });
@@ -131,7 +135,10 @@ t("スイッチ: on の行（#654→#467）はやめる・作り中（#888→#12
 t("スイッチがコードにも台帳にも無い（#897）→ 分からない＝聞く。コードにある物は聞かない", () => {
   const rows = [row({ id: 897, origin: "meeting", parent_id: 1778, title: "作業場所の途中: 書き方（WRITER_STAFF_STYLE_TIME・writer-style）" })];
   const p = planOf(897, ctxOf(rows, { switchInCode: () => false }));
-  assert.deepEqual([p.action, p.basis, p.authority], ["ask", "switch_absent", "ask_batch"]);
+  // 打ち合わせ（meeting）の行なので竹内さんが閉じる（owner_confirm）。同じ形の頼みでない行は週1の選択式（ask_batch）
+  assert.deepEqual([p.action, p.basis, p.authority], ["ask", "switch_absent", "owner_confirm"]);
+  const gap = [row({ id: 897, origin: "found_gap", parent_id: 1778, title: "作業場所の途中: 書き方（WRITER_STAFF_STYLE_TIME・writer-style）" })];
+  assert.equal(planOf(897, ctxOf(gap, { switchInCode: () => false })).authority, "ask_batch");
   assert.notEqual(planOf(897, ctxOf(rows, { switchInCode: () => true })).basis, "switch_absent");
   assert.notEqual(planOf(897, ctxOf(rows)).basis, "switch_absent", "コードを見ない時は出さない");
 });
@@ -173,9 +180,12 @@ t("同じ親・同じ型（#689〜#697「統括の受け持ち」）: ほかは�
 });
 
 t("今も有効な決め（#979 は KB d2f73ddf P1）→ 残す・分かる。決めが全部退役 → やめる（上書き済み）・新しい決めの段で分かる", () => {
-  const rows = [row({ id: 979, origin: "meeting", parent_id: 1778, title: "決めたのに入っていない: 作った文", kb_ids: ["d2f73ddf"] })];
+  // 証拠の形を見る試験なので origin は竹内さんの頼みでない物にする（打ち合わせの行は下で owner_confirm を確かめる）
+  const rows = [row({ id: 979, origin: "found_gap", parent_id: 1778, title: "決めたのに入っていない: 作った文", kb_ids: ["d2f73ddf"] })];
   const p = planOf(979, ctxOf(rows));
   assert.deepEqual([p.action, p.basis, p.certainty, p.authority], ["keep", "kb_current", "分かる", "act"]);
+  const m = planOf(979, ctxOf([{ ...rows[0], origin: "meeting" }]));
+  assert.deepEqual([m.action, m.certainty, m.authority], ["keep", "分かる", "owner_confirm"], "打ち合わせの行は見立てが同じでも竹内さんが閉じる");
   const kb = kbMap([...KB_BASE.filter((k) => k.id8 !== "d2f73ddf"), { id8: "d2f73ddf", priority: 1, current: false, retiredBy: "aaaaaaaa-0000" }, { id8: "aaaaaaaa", priority: 1, current: true }]);
   const q = planOf(979, { ...ctxOf(rows), kb });
   assert.deepEqual([q.action, q.basis, q.certainty, q.authority], ["drop", "kb_retired", "分かる", "act"]);
@@ -268,11 +278,13 @@ t("問いの下書き: 同じ見立て・同じ証拠・同じ先を1問に・�
     row({ id: 724, parent_id: 1783, title: "試験の削りの案（差なし）" }),
     row({ id: 808, origin: null, parent_id: 1780, title: "【11/27 竹内さん・地図の次の土台】時間の地図" }),
     row({ id: 979, origin: "meeting", parent_id: 1778, title: "決めたのに入っていない: 作った文", kb_ids: ["d2f73ddf"] }),
+    row({ id: 863, origin: "found_gap", parent_id: 1778, title: "決めの写しが来ない: 作った文", kb_ids: ["f64e0f5d"] }),
   ];
   const plan = st2LedgerPlan(ctxOf(rows), { day: "2027-01-01" });
   const qs = plan.questions;
+  assert.deepEqual(qs.filter((q) => q.lane === "owner_confirm").map((q) => q.ids), [[808], [979]], "竹内さんの頼み（印・打ち合わせ）が先");
   assert.equal(qs[0].lane, "owner_confirm");
-  assert.deepEqual(qs[0].ids, [808]);
+  assert.equal(plan.rows.find((r) => r.id === 979)!.authority, "owner_confirm", "打ち合わせの行は任せない");
   const none = qs.find((q) => q.ids.includes(400))!;
   assert.deepEqual(none.ids, [400, 724], "材料なしの同じ柱は1問");
   assert.equal(none.recommended, "ア");
@@ -282,9 +294,48 @@ t("問いの下書き: 同じ見立て・同じ証拠・同じ先を1問に・�
   assert.equal(drop.source_kind, "st2_backlog");
   for (const q of qs) assert.ok(!q.question.includes("値の来る所") && !q.question.includes("時間の地図"), "題を問いに書かない");
   const audit = qs.filter((q) => q.lane === "audit");
-  assert.deepEqual(audit.map((q) => q.ids[0]), [979], "任せた物は抜き取りで聞く");
+  assert.deepEqual(audit.map((q) => q.ids[0]), [863], "任せた物は抜き取りで聞く");
+  assert.equal(qs.filter((q) => q.lane === "held_act").length, 0, "止めない時は held_act を出さない");
   const many: St2PlanRow[] = Array.from({ length: 30 }, (_, i) => ({ id: 3000 + i, parent_id: 5000 + i, action: "ask", target: null, reason: "材料なし", basis: "none", certainty: "分からない", confidence: "低", authority: "ask_batch", ownerRequest: false, evidence: [{ type: "none", ref: "-" }], ageDays: 20, st2: {} } as St2PlanRow));
   assert.equal(st2QuestionDrafts(many, { day: "2027-01-01" }).length, ST2_WEEKLY_MAX);
+});
+
+t("答え待ちで止める（holdAct）: 一人で動ける見立ても選択式の下書き（held_act）・週の上限の外・抜き取りしない・行に held・竹内さんの頼みと聞く物は今まで通り", () => {
+  const title = "連携の地図の段 next: 値の来る所が決まっていない行 2";
+  const rows = [
+    row({ id: 487, stage: "done", title, updated_at: at("11-22T08:04"), created_at: at("11-21T16:17") }),
+    row({ id: 651, title, parent_id: 1778 }),
+    row({ id: 400, parent_id: 1783, title: "手元の main を最新に合わせる" }),
+    row({ id: 863, origin: "found_gap", parent_id: 1778, title: "決めの写しが来ない: 作った文", kb_ids: ["f64e0f5d"] }),
+    row({ id: 864, origin: "found_gap", parent_id: 1778, title: "決めの写しが遅い: 作った文", kb_ids: ["f64e0f5d"] }),
+    row({ id: 808, origin: null, parent_id: 1780, title: "【11/27 竹内さん・地図の次の土台】時間の地図" }),
+    row({ id: 1870, title: "束: 「数え方を実物で照らしていない」8 本（柱 #1785 の分）" }),
+    row({ id: 906, title: "数え方を実物で照らしていない: 作った文", parent_id: 1870 }),
+    row({ id: 907, title: "数え方を実物で照らしていない: 作った別の文", parent_id: 1870 }),
+  ];
+  const free = st2LedgerPlan(ctxOf(rows), { day: "2027-01-01" });
+  const held = st2LedgerPlan(ctxOf(rows), { day: "2027-01-01", holdAct: true });
+  const acts = free.rows.filter((r) => r.authority === "act" || r.authority === "reversible_only").map((r) => r.id).sort((a, b) => a - b);
+  assert.ok(acts.length >= 3, "任せる見立てがある入力");
+  assert.deepEqual(held.rows.filter((r) => r.held).map((r) => r.id).sort((a, b) => a - b), acts, "任せる見立ての行だけに held");
+  assert.deepEqual(held.rows.map((r) => [r.id, r.action, r.authority]), free.rows.map((r) => [r.id, r.action, r.authority]), "見立てと動ける範囲は変えない（止めるのは動きだけ）");
+  assert.equal(held.counts.held, acts.length);
+  const hq = held.questions.filter((q) => q.lane === "held_act");
+  assert.deepEqual(hq.flatMap((q) => q.ids).sort((a, b) => a - b), acts, "止めた行は全部どれかの下書きに入る");
+  assert.deepEqual(hq.find((q) => q.ids.includes(906))!.ids, [906, 907], "同じ束の中は1問");
+  for (const q of hq) {
+    assert.match(q.why, new RegExp(ST2_HOLD_ACT_KB.join("・")));
+    assert.ok(["ア", "イ", "ウ"].includes(q.recommended));
+    assert.ok(!q.question.includes("作った"), "題を問いに書かない");
+  }
+  assert.equal(held.questions.filter((q) => q.lane === "audit").length, 0, "動いていないので抜き取りしない");
+  const others = (qs: typeof held.questions) => qs.filter((q) => q.lane === "ask_batch" || q.lane === "owner_confirm").map((q) => q.dedupe_key);
+  assert.deepEqual(others(held.questions), others(free.questions), "聞く物と竹内さんの頼みは今まで通り");
+  const many: St2PlanRow[] = Array.from({ length: 30 }, (_, i) => ({ id: 3000 + i, parent_id: 5000 + i, action: "ask", target: null, reason: "材料なし", basis: "none", certainty: "分からない", confidence: "低", authority: "ask_batch", ownerRequest: false, evidence: [{ type: "none", ref: "-" }], ageDays: 20, st2: {} } as St2PlanRow));
+  const manyAct: St2PlanRow[] = Array.from({ length: 5 }, (_, i) => ({ id: 4000 + i, parent_id: 6000 + i, action: "keep", target: null, reason: "決め", basis: "kb_current", certainty: "分かる", confidence: "高", authority: "act", ownerRequest: false, evidence: [{ type: "kb_current", ref: "f64e0f5d" }], ageDays: 20, st2: {} } as St2PlanRow));
+  const qm = st2QuestionDrafts([...many, ...manyAct], { day: "2027-01-01", holdAct: true });
+  assert.equal(qm.filter((q) => q.lane !== "held_act").length, ST2_WEEKLY_MAX, "週の上限は聞く物だけで数える");
+  assert.equal(qm.filter((q) => q.lane === "held_act").length, 5, "止めた物は上限の外");
 });
 
 t("並び＝質への効き目の順: 柱の列の点＋外れの件数×ST2_MISS_PER・高い順・同点は古い順。外れは証拠にも残す", () => {

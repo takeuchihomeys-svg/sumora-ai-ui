@@ -11,6 +11,7 @@
 //   ③ 入れ物: 流れの点検の行（FlowRow）2つ。赤の時は新しい台帳の行を作らず #2233 に結ぶ（ledgerItem）
 //   ④ 言い直し: 行を作っても閉じなければ未着手が毎日増える。作る速さと閉じる速さを毎回見せ、一度も進まない未着手を持ち主ごとに出して、束ねる・始める・理由つき dropped のどれかに入れさせる
 import type { PillarLedgerRow } from "./pillar-intake";
+import { isReopenedDone } from "./redetect-guard";
 
 const D = 86_400_000;
 const JST = 9 * 3_600_000;
@@ -20,13 +21,15 @@ export const UNTOUCHED_TODO_DAYS = 14;
 const jstDay = (ms: number) => new Date(ms + JST).toISOString().slice(0, 10);
 const ms = (s: string | null | undefined) => { const v = s ? Date.parse(s) : NaN; return Number.isFinite(v) ? v : null; };
 
-export type FlowBalanceRow = Pick<PillarLedgerRow, "id" | "stage" | "created_at" | "done_at" | "updated_at" | "progress_at">;
+export type FlowBalanceRow = Pick<PillarLedgerRow, "id" | "stage" | "created_at" | "done_at" | "updated_at" | "progress_at"> & Partial<Pick<PillarLedgerRow, "next_step">>;
 export type FlowBalance = {
   days: number;
   /** 昨日までの days 日（JST の日・今日は途中なので入れない） */
   created: number; closed: number; done: number; dropped: number;
-  /** 今開いている行（done・dropped でない） */
+  /** 今開いている行（done・dropped でない）＋済んだのに開いた扱いの行（reopened） */
   open: number;
+  /** 2027-01-01 作業員W1（#2235 問3）: 済んだのに同じ題の出し直しが来て、スイッチが本番で on でない＝開いた扱いの行（redetect-guard の印） */
+  reopened: number;
   /** 古い日から順 */
   perDay: Array<{ day: string; created: number; closed: number }>;
   /** 昨日から遡って「作った > 閉じた」が続いた日数 */
@@ -46,9 +49,10 @@ export function ledgerFlowBalance(rows: ReadonlyArray<FlowBalanceRow>, nowMs: nu
   for (let i = days; i >= 1; i--) dayList.push(jstDay(nowMs - i * D));
   const inWin = new Set(dayList);
   const per = new Map(dayList.map((d) => [d, { day: d, created: 0, closed: 0 }]));
-  let done = 0, dropped = 0, open = 0;
+  let done = 0, dropped = 0, open = 0, reopened = 0;
   for (const r of rows) {
     if (r.stage !== "done" && r.stage !== "dropped") open++;
+    else if (isReopenedDone(r)) { open++; reopened++; }
     const c = ms(r.created_at);
     if (c != null) { const d = jstDay(c); if (inWin.has(d) && d !== today) per.get(d)!.created++; }
     const z = closedAtOf(r);
@@ -61,21 +65,41 @@ export function ledgerFlowBalance(rows: ReadonlyArray<FlowBalanceRow>, nowMs: nu
   let overRun = 0;
   for (let i = perDay.length - 1; i >= 0; i--) { if (perDay[i].created > perDay[i].closed) overRun++; else break; }
   const created = perDay.reduce((s, x) => s + x.created, 0);
-  return { days, created, closed: done + dropped, done, dropped, open, perDay, overRun };
+  return { days, created, closed: done + dropped, done, dropped, open, reopened, perDay, overRun };
 }
 
-export type UntouchedTodo = { id: number; title: string; owner: string | null; origin: string | null; ageDays: number };
+/** bundled＝束1本に数えた束の中の行の数（束の行の時だけ） */
+export type UntouchedTodo = { id: number; title: string; owner: string | null; origin: string | null; ageDays: number; bundled?: number };
+type UntouchedRow = Pick<PillarLedgerRow, "id" | "stage" | "title" | "owner" | "origin" | "created_at" | "progress_at"> & Partial<Pick<PillarLedgerRow, "parent_id">>;
+/** 束の行（「束: 」で始まる題・作り中の段） */
+const isOpenBundle = (r: UntouchedRow | undefined): r is UntouchedRow => !!r && /^束[:：]\s/.test((r.title ?? "").trim()) && !["on", "passed", "done", "dropped"].includes(r.stage);
 
-/** 一度も進んでいない未着手（todo・progress_at が無い・作って days 日を越えた）。古い順 */
-export function untouchedTodos(rows: ReadonlyArray<Pick<PillarLedgerRow, "id" | "stage" | "title" | "owner" | "origin" | "created_at" | "progress_at">>, nowMs: number, days = UNTOUCHED_TODO_DAYS): UntouchedTodo[] {
-  const out: UntouchedTodo[] = [];
+/**
+ * 一度も進んでいない未着手（todo・progress_at が無い・作って days 日を越えた）。古い順。
+ * 2027-01-01 作業員W1（#2235 問2・統括役の選択 ア）: 束の中の行は束1本として数える（止まった 141本のうち 61本が束 16本の中＝束の数え直しで二重に見えていた）。
+ *   束そのものが進んでいなければ、束1本として残す（束が 14日に満たなくても、中の一番古い行の日数で出す＝隠さない）。束が進んだ（progress_at）なら中の行は数えない
+ */
+export function untouchedTodos(rows: ReadonlyArray<UntouchedRow>, nowMs: number, days = UNTOUCHED_TODO_DAYS): UntouchedTodo[] {
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  const out = new Map<number, UntouchedTodo>();
   for (const r of rows) {
     if (r.stage !== "todo" || ms(r.progress_at) != null) continue;
     const c = ms(r.created_at);
     if (c == null || nowMs - c < days * D) continue;
-    out.push({ id: Number(r.id), title: r.title ?? "", owner: r.owner ?? null, origin: r.origin ?? null, ageDays: Math.floor((nowMs - c) / D) });
+    const age = Math.floor((nowMs - c) / D);
+    const parent = r.parent_id != null ? byId.get(Number(r.parent_id)) : undefined;
+    if (isOpenBundle(parent)) {
+      if (ms(parent.progress_at) != null) continue;
+      const bid = Number(parent.id);
+      const cur = out.get(bid) ?? { id: bid, title: parent.title ?? "", owner: parent.owner ?? null, origin: parent.origin ?? null, ageDays: 0, bundled: 0 };
+      out.set(bid, { ...cur, ageDays: Math.max(cur.ageDays, age), bundled: (cur.bundled ?? 0) + 1 });
+      continue;
+    }
+    const id = Number(r.id);
+    const cur = out.get(id);
+    out.set(id, cur ? { ...cur, ageDays: Math.max(cur.ageDays, age) } : { id, title: r.title ?? "", owner: r.owner ?? null, origin: r.origin ?? null, ageDays: age });
   }
-  return out.sort((a, b) => b.ageDays - a.ageDays || a.id - b.id);
+  return [...out.values()].sort((a, b) => b.ageDays - a.ageDays || a.id - b.id);
 }
 
 /** 持ち主ごとの数（多い順・持ち主の無い行は「持ち主なし」） */
@@ -88,7 +112,7 @@ export function untouchedByOwner(xs: ReadonlyArray<UntouchedTodo>): Array<{ owne
 /** 流れの点検の判定（ok＝昨日までの7日で閉じた ≥ 作った） */
 export function flowBalanceVerdict(b: FlowBalance | null | undefined): { state: "ok" | "bad" | "unknown"; why: string } {
   if (!b) return { state: "unknown", why: "台帳を読めなかった" };
-  const tally = `昨日までの${b.days}日: 作った ${b.created}・閉じた ${b.closed}（done ${b.done}・dropped ${b.dropped}）・今開いている ${b.open}`;
+  const tally = `昨日までの${b.days}日: 作った ${b.created}・閉じた ${b.closed}（done ${b.done}・dropped ${b.dropped}）・今開いている ${b.open}${b.reopened ? `（うち済んだのに開いた扱い ${b.reopened}）` : ""}`;
   if (b.closed >= b.created) return { state: "ok", why: `${tally}＝開いた行が増えていない` };
   const ratio = b.closed ? Math.round((b.created / b.closed) * 10) / 10 : null;
   return { state: "bad", why: `${tally}＝作る速さが閉じる速さの${ratio != null ? `${ratio}倍` : "上（閉じた 0）"}・作った > 閉じた が ${b.overRun}日続いている＝未着手が毎日増える` };
@@ -100,5 +124,7 @@ export function untouchedVerdict(xs: ReadonlyArray<UntouchedTodo> | null | undef
   const by = untouchedByOwner(xs).slice(0, 5).map((o) => `${o.owner} ${o.n}`).join("・");
   const req = xs.filter((x) => x.origin === "owner_request").length;
   const oldest = xs.slice(0, 3).map((x) => `#${x.id}（${x.ageDays}日）`).join("・");
-  return { state: "bad", why: `一度も進まないまま${days}日を越えた未着手 ${xs.length}本（${by}${req ? `・うち竹内さんの頼み ${req}本` : ""}・古い順 ${oldest}）` };
+  const inB = xs.filter((x) => x.bundled).reduce((s, x) => s + (x.bundled ?? 0), 0);
+  const nb = xs.filter((x) => x.bundled).length;
+  return { state: "bad", why: `一度も進まないまま${days}日を越えた未着手 ${xs.length}本（${by}${req ? `・うち竹内さんの頼み ${req}本` : ""}${nb ? `・うち束 ${nb}本＝中の行 ${inB}本を束1本に数えた` : ""}・古い順 ${oldest}）` };
 }

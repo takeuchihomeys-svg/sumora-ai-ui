@@ -85,4 +85,32 @@ t("持ち主ごと: 多い順・持ち主の無い行は「持ち主なし」", 
   assert.deepEqual(untouchedByOwner(xs), [{ owner: "持ち主なし", n: 2 }, { owner: "統括役", n: 2 }, { owner: "作業員W1", n: 1 }]);
 });
 
+t("未着手: 束の中の行は束1本に数える（#2235 問2）・束が14日に満たなくても中の一番古い日数で残す・束が進めば中は数えない・束でない親はそのまま", () => {
+  const b = { ...row({ stage: "todo", created: 6, title: "束: 「地図の穴」14 本（柱 #1779 の分）", owner: "統括役" }), id: 1854 };
+  const kids = [20, 30, 40].map((d, i) => ({ ...row({ stage: "todo", created: d, owner: "統括役" }), id: 701 + i, parent_id: 1854 }));
+  const pillar = { ...row({ stage: "building", created: 40, title: "【絶対・柱3】作った題" }), id: 1778 };
+  const direct = { ...row({ stage: "todo", created: 25, owner: "作業員W1" }), id: 689, parent_id: 1778 };
+  const xs = untouchedTodos([b, ...kids, pillar, direct], NOW);
+  assert.deepEqual(xs.map((x) => [x.id, x.ageDays, x.bundled ?? 0]), [[1854, 40, 3], [689, 25, 0]]);
+  assert.match(untouchedVerdict(xs).why, /うち束 1本＝中の行 3本を束1本に数えた/);
+  const moved = { ...b, progress_at: at(1) };
+  assert.deepEqual(untouchedTodos([moved, ...kids, direct], NOW).map((x) => x.id), [689], "束が進んだら中は数えない");
+  const doneB = { ...b, stage: "done" };
+  assert.deepEqual(untouchedTodos([doneB, ...kids], NOW).map((x) => x.id), [703, 702, 701], "済んだ束の中は1本ずつ（束ではない）");
+  const oldB = { ...b, created_at: at(50) };
+  assert.deepEqual(untouchedTodos([oldB, ...kids], NOW).map((x) => [x.id, x.ageDays, x.bundled]), [[1854, 50, 3]], "束自身も古ければ二重にしない");
+});
+
+t("流入と流出: 済んだのに開いた扱いの行（出し直し・スイッチが on でない＝redetect-guard の印）は開いた行に数える（#2235 問3）", () => {
+  const rows = [
+    { ...row({ stage: "done", created: 30, done: 20 }), next_step: "前\n[01/01 20:40 入口] 出し直しが来た・スイッチが本番で on でない＝反映の抜け（開いた扱いで数える）: スイッチ X" },
+    { ...row({ stage: "done", created: 30, done: 20 }), next_step: "[01/01 20:40 入口] 同じ題の出し直しを止めた（work-items --add・#2235）" },
+    row({ stage: "todo", created: 3 }),
+  ];
+  const b = ledgerFlowBalance(rows, NOW);
+  assert.equal(b.open, 2);
+  assert.equal(b.reopened, 1);
+  assert.match(flowBalanceVerdict(b).why, /うち済んだのに開いた扱い 1/);
+});
+
 console.log(`ok ${ok}`);

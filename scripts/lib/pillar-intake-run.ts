@@ -19,8 +19,10 @@ import {
   isPillarTitle, nextOrders, openBundles, pickPillarBalanced, pillarMembership, placeFloating, rootsToPlace,
   type IntakeRun, type Neighbor, type PillarPick,
 } from "./pillar-intake";
+import { redetectGuardOf, redetectDropReasonOf, stopNoteOf, reopenNoteOf, type StageRow } from "./redetect-guard";
 
-type Row = { id: number; title: string; area: string | null; origin: string | null; stage: string; parent_id: number | null; pillar_order: number | null; created_at: string; next_step: string | null };
+type Row = { id: number; title: string; area: string | null; origin: string | null; stage: string; parent_id: number | null; pillar_order: number | null; created_at: string; next_step: string | null;
+  switch_name: string | null; switch_default: string | null; done_at: string | null; updated_at: string | null };
 
 const OPEN = (s: string) => !["on", "done", "dropped"].includes(s);
 const REF_DAYS = 120;
@@ -32,7 +34,7 @@ export async function intakeFloating(sb: SupabaseClient, opts: { dry?: boolean }
   const run = empty();
   if (opts.dry) run.dry = true;
   const { data, error } = await fetchAllRowsResult<Row>(
-    (a, b) => sb.from("work_items").select("id,title,area,origin,stage,parent_id,pillar_order,created_at,next_step").order("id").range(a, b),
+    (a, b) => sb.from("work_items").select("id,title,area,origin,stage,parent_id,pillar_order,created_at,next_step,switch_name,switch_default,done_at,updated_at").order("id").range(a, b),
     { label: "pillar-intake auto" },
   );
   if (error || !data) return { ...run, error: `台帳を読めなかった（${error?.message ?? "?"}）` };
@@ -45,7 +47,47 @@ export async function intakeFloating(sb: SupabaseClient, opts: { dry?: boolean }
   const outside = rows.filter((r) => OPEN(r.stage) && !pillarIds.has(r.id) && !inside.has(r.id));
   run.floating = outside.length;
   if (!outside.length) return run;
-  const floating = rootsToPlace(outside, rows);
+  let floating = rootsToPlace(outside, rows);
+
+  // 2027-01-01 作業員W1（#2235 問3・統括役の選択 ア）: 済んだ行と同じ題の出し直しは柱に置かない＝理由つき dropped（消さない）にして、済んだ行に1行。
+  //   済んだ行のスイッチが本番で on でない時は「開いた扱い」の印（ledger-flow-balance が開いた行に数える＝反映の抜けを隠さない）。竹内さんの頼みの行は止めない
+  const doneRows = rows.filter((r) => r.stage === "done");
+  let overrides: StageRow[] | null = null;
+  const guards = new Map<number, Exclude<ReturnType<typeof redetectGuardOf>, { kind: "create" }>>();
+  for (const r of floating) {
+    let g = redetectGuardOf({ title: r.title, origin: r.origin, id: r.id }, doneRows);
+    if (g.kind !== "create" && (g.done.switch_name ?? "").trim()) {
+      if (!overrides) {
+        const { data: ov, error: oe } = await sb.from("rollout_overrides").select("switch_name,stage");
+        if (oe) { run.error = `段の表を読めない（${oe.message}）＝出し直しの行は置かずに残した`; guards.set(r.id, g); continue; }
+        overrides = (ov ?? []) as StageRow[];
+      }
+      g = redetectGuardOf({ title: r.title, origin: r.origin, id: r.id }, doneRows, overrides);
+    }
+    if (g.kind !== "create") guards.set(r.id, g);
+  }
+  if (guards.size) {
+    floating = floating.filter((r) => !guards.has(r.id));
+    const ts0 = jst();
+    for (const [id, g] of guards) {
+      const r = byId.get(id)!;
+      if (opts.dry) { run.redetectStopped = (run.redetectStopped ?? 0) + 1; if (g.kind === "reopen") run.redetectReopened = (run.redetectReopened ?? 0) + 1; continue; }
+      if (run.error?.startsWith("段の表を読めない") && g.kind === "stop" && (g.done.switch_name ?? "").trim()) continue; // スイッチの段が分からない物は動かさない
+      const tool = "pillar-intake-run";
+      const reason = redetectDropReasonOf(g, tool);
+      const { data: upd, error: ue } = await sb.from("work_items").update({ stage: "dropped", blocker: reason, next_step: `${r.next_step ?? ""}\n[${ts0} 入口] ${reason}`, updated_at: new Date().toISOString() } as never)
+        .eq("id", id).eq("stage", r.stage).select("id");
+      if (ue || !upd?.length) continue;
+      await sb.from("work_item_events").insert({ item_id: id, from_stage: r.stage, to_stage: "dropped", actor: "入口（pillar-intake-run）", note: reason } as never);
+      const note = g.kind === "reopen" ? reopenNoteOf(ts0, tool, g.switchName, `#${id}`) : stopNoteOf(ts0, tool, `#${id}`);
+      const d = byId.get(g.done.id);
+      await sb.from("work_items").update({ next_step: `${d?.next_step ?? g.done.next_step ?? ""}\n${note}`, updated_at: new Date().toISOString() } as never).eq("id", g.done.id).eq("stage", "done");
+      if (d) d.next_step = `${d.next_step ?? ""}\n${note}`;
+      run.redetectStopped = (run.redetectStopped ?? 0) + 1;
+      if (g.kind === "reopen") run.redetectReopened = (run.redetectReopened ?? 0) + 1;
+    }
+    if (!floating.length) return run;
+  }
 
   // 近さ: 柱の題と柱の中の行（開いた物と 120日以内に作った物）。柱の外の行どうしは比べない（柱の列に入っている物が正）
   const since = Date.now() - REF_DAYS * 86_400_000;
@@ -70,7 +112,7 @@ export async function intakeFloating(sb: SupabaseClient, opts: { dry?: boolean }
   }
 
   const places = placeFloating(floating, picks, openBundles(rows, inside), nextOrders(rows, pillarIds));
-  run.left = outside.length - places.length;
+  run.left = outside.length - places.length - (run.redetectStopped ?? 0); // 入口で止めた出し直しは「置けなかった」に数えない（#2235）
   if (opts.dry) {
     run.placed = places.length; run.toBundle = places.filter((p) => p.via === "bundle").length; run.toPillar = places.length - run.toBundle;
     run.unsure = places.filter((p) => p.unsure).length; run.ids = places.map((p) => p.id);
