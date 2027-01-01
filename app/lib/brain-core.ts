@@ -123,7 +123,7 @@ import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRe
 import { appealTimingEnabled, resolveAppealFromConversation, buildAppealBrainText, withAppealDirection, appealPositiveGuardMark } from "@/app/lib/appeal-timing";
 import { holdSoftNextMaterial, rule8HoldNote, rule8HoldDirectionSuffix } from "@/app/lib/hold-soft-next";
 import { lastPropertyMoveAllUnavailable } from "@/app/lib/unavailable-ack";
-import { resolveCostQuestionEstimate, costQuestionInputFrom, CLEAR_NOT_ESTIMATE_REASONS } from "@/app/lib/cost-question-estimate";
+import { resolveCostQuestionEstimate, costQuestionInputFrom, CLEAR_NOT_ESTIMATE_REASONS, costQOtherUnsentMark } from "@/app/lib/cost-question-estimate";
 import { phoneButtonJustSent, callJustFinished } from "@/app/lib/phone-button-sent";
 import { meetingPromisePending } from "@/app/lib/meeting-promise";
 import { waitingOnCustomerInfo } from "@/app/lib/waiting-customer-info";
@@ -4007,7 +4007,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-10-13 竹内さん「確認の約束への了承の返事（受けだけか待ちの形の1文か）はブレインに任せる」: 答えでなく竹内さんの使い分けの材料を渡し、
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
-  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...appealPositiveGuardMark(appealTiming) }; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
+  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, ...costQOtherUnsentMark(costQuestionInputFrom(typedMessages, aixLogs), CUSTOMER_ESTIMATE_INTENT_RE, FORM_LABEL_RE), ...appealPositiveGuardMark(appealTiming) }; // 2027-01-02 作業員W2（#2253 の5歩目・GENERAL_MOVEIN_ANSWER・COST_Q_OTHER_UNSENT 既定 off＝空）: 部品が返していた印 general_movein_material を上の材料の式（.line だけ）で捨てていた／他の物件の費用の分かれ道には印が無かった＝試験の off/on で効きを分けられない（on-ready ①「印なし」）。同じ式で拾う（記録だけ・中身は変えない・分かれ道は部品の中） // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
   /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
   const markSink: Record<string, number> = materialMarks;
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印

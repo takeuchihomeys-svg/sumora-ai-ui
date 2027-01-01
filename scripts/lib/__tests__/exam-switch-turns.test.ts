@@ -10,6 +10,7 @@ import {
 import { groupOfConv } from "../fit-loop";
 import { PICK_DEFAULT_DECISION, PICK_TYPE, specProblemOf } from "../exam-pick-turns";
 import { checkProblemDecisions, type DecisionGold } from "../exam-problem-decisions";
+import { targetMarkOf } from "../exam-snapshot-need";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; } catch (e) { fail++; console.error(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`); } };
@@ -97,6 +98,12 @@ t("食い違い: 網の決めと違う一手・符号にならない一手は作
   assert.match(String(switchTurnConflictOf(gm, "aix:application_push")), /食い違う/);
   assert.match(String(switchTurnConflictOf(gm, "aix:unknown")), /符号/);
   assert.equal(switchTurnConflictOf(pr, "aix:estimate_sheet"), null);
+});
+t("印: 問題を結んだ型のスイッチは試験の目当ての印を持つ（無いと off/on の比べで効きを分けられない＝on-ready ①「印なし」）・brain-core は入れ物の式で拾う", () => {
+  for (const sw of ["GENERAL_MOVEIN_ANSWER", "PRORATED_TARGET_WIDE", "COST_Q_OTHER_UNSENT"]) assert.ok(targetMarkOf(sw), `${sw} の印`);
+  assert.equal(targetMarkOf("GENERAL_MOVEIN_ANSWER"), "general_movein_material");
+  const core = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "brain-core.ts"), "utf8");
+  assert.ok(core.includes("...generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks"), "部品の印を捨てない");
 });
 t("台本の形: 夜だけ・LLM を呼ばない・共有に書かない（足すのは brain-exam-add）", () => {
   const src = readFileSync(join(__dirname, "..", "..", "exam-switch-turns.ts"), "utf8");

@@ -140,6 +140,15 @@ export function resolveCostQuestionEstimate(i: CostQuestionEstimateInput): CostQ
   return yes(estimateRequest ? "見積の依頼" : reEstimate ? "再見積の依頼" : "物件の初期費用の質問");
 }
 
+/**
+ * 2027-01-02 作業員W2（#2253 の5歩目・#53）: COST_Q_OTHER_UNSENT の分かれ道（⑧）に入った番の印（試験の off/on で効きを分ける・記録だけ・動きは変えない）。
+ * 費用の問いの番（brain-core と同じ CUSTOMER_ESTIMATE_INTENT_RE を項目の札を剥がした今回の連投に当てる）で、理由が ⑧ の時だけ { cost_q_other_unsent: 1 }。off は ⑧ に入らない＝空。
+ * 合図の網は呼び出し側から受け取る（line-reply-prompts をこの軽い部品に読み込まない）
+ */
+export function costQOtherUnsentMark(i: CostQuestionEstimateInput, intentRe: RegExp, formLabelRe: RegExp): Record<string, number> {
+  return intentRe.test(String(i.turnText ?? "").replace(formLabelRe, " ")) && resolveCostQuestionEstimate(i).reason === "まだ送って頂いていない他の物件" ? { cost_q_other_unsent: 1 } : {};
+}
+
 /** 理由のうち「見積書ではない」とはっきり言える物（LLM が 見積書送る を選んでも外す）。それ以外の no は LLM の判断を残す */
 export const CLEAR_NOT_ESTIMATE_REASONS: ReadonlySet<string> = new Set([
   "値下げ・交渉", "もっと安い物件の依頼", "費用の1項目", "見積書へのお礼・受け取り", "他社の御見積書", "相場・平均の質問", "金額の確かめ",
