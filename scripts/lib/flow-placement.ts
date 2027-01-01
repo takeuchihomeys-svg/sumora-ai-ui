@@ -296,6 +296,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   PICKUP_WHY_TO_BRAIN: "brain_read", // 部品 pickup_why
   PICKUP_WHY_PENDING_MATCH: "brain_read", // 部品 pickup_why_pending
   SIP_JUDGE: "brain_read", // 部品 pickup_why_sip
+  SIP_WHY_TO_BRAIN: "brain_read", // 部品 pickup_why_sip（2027-01-02 統括役・#2266 を昼の束に入れた時・SIP_JUDGE と同じ塊を段で開く＝同じ手）
   BRAIN_ESTIMATE_REACTION: "brain_read", // 部品 estimate_reaction
   REACTION_PASS_WIDE: "brain_read", // 部品 pass_wide
   EQUIPMENT_WISH_LOOKUP: "brain_read", // 部品 equip_wish
