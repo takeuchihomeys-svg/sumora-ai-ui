@@ -4,6 +4,7 @@ import {
   sipFillRowsOf, withSipLedger, sipFreeHash, sipFillCheck, sipFillCheckOk, pickSipCompare, sipCompareCost, SIP_FILL_LIMIT,
 } from "../exam-sip-fill";
 import { problemHash } from "../brain-exam-baseline";
+import { pickSipRowsAsOfDesc } from "../exam-ledger-sip";
 
 let pass = 0, fail = 0;
 const t = (name: string, fn: () => void) => { try { fn(); pass++; } catch (e) { fail++; console.error(`NG ${name}\n`, e); } };
@@ -49,6 +50,16 @@ t("上限 40行（新しい方から）・申込の書類の行は入れない�
   assert.equal(rows.length, SIP_FILL_LIMIT - 1);
   assert.equal(rows[0].row.image_url, "i05", "古い 5行が押し出される");
   assert.ok(rows.every((x, i) => i === 0 || x.ago <= rows[i - 1].ago), "時刻の昇順");
+});
+
+t("選び方は ledgerSnapshot の SIP の道と同じ1つ（pickSipRowsAsOfDesc）・正解の時刻が無い時は番の時刻・時刻の無い読みは空", () => {
+  const rows = [r({ image_url: "a" }), r({ image_url: "b", source: "vision", facts_read_at: "2026-11-10T03:20:00.000Z" }), r({ image_url: "c", source: "aix_log:x" }), r({ image_url: "d", facts_read_at: null })];
+  const mine = sipFillRowsOf(rows, { at: AT, goldAt: GOLD, mask }).rows.map((x) => x.row.image_url);
+  const one = pickSipRowsAsOfDesc(rows, { at: AT, goldAt: GOLD, limit: SIP_FILL_LIMIT }).rows.map((x) => x.image_url).reverse();
+  assert.deepEqual(mine, one);
+  const noGold = sipFillRowsOf(rows, { at: AT, goldAt: NaN, mask }).rows;
+  assert.equal(noGold.find((x) => x.row.image_url === "b")!.row.facts, null, "正解の時刻が分からない時は番の後の読みも空");
+  assert.equal(sipFillRowsOf(rows, { at: AT, goldAt: GOLD, mask }).rows.find((x) => x.row.image_url === "d")!.row.facts, null, "読みの時刻の無い中身は写さない");
 });
 
 t("足すのは資料の読みの欄だけ・資料の読みを除いた hash は前後で同じ・全体の hash は変わる", () => {

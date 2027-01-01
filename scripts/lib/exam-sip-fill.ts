@@ -12,15 +12,15 @@
 //   ほかの欄は1字も変えない。自己点検 sipFillCheck: ledger.sent_image_properties を除いた problemHash が全問で前後同じ・足さない問題は JSON が同じ
 import { maskLedgerDeep } from "./brain-exam-mask";
 import { problemHash } from "./brain-exam-baseline";
-import { sipSourceExcluded } from "./exam-ledger-sip";
+import { pickSipRowsAsOfDesc, sipAsOfLeaks, SIP_ASOF_EXCLUDE_DEFAULT } from "./exam-ledger-sip";
+// 2027-01-02 作業員W1（#2256 の子）: 選び方は exam-ledger-sip.pickSipRowsAsOfDesc の1つ（ledgerSnapshot の SIP の道と同じ物）。ここは写しの形（{ago,row}・伏せ・申込の書類）だけ
+export { SIP_LATE_FILLED_RE } from "./exam-ledger-sip";
 
 export const SIP_FILL_TABLE = "sent_image_properties";
 /** 写す行の上限（brain-exam-add.LEDGER_TABLES.sent_image_properties.limit と同じ） */
 export const SIP_FILL_LIMIT = 40;
 /** 除く source の頭の既定（試験の EXAM_LEDGER_SIP_EXCLUDE=aix_log と同じ） */
-export const SIP_FILL_DEFAULT_EXCLUDE = ["aix_log"];
-/** 後で埋めた行の source（読みの時刻＝行のできた時刻） */
-export const SIP_LATE_FILLED_RE = /^(?:backfill(?:_[a-z]+)?|sent_properties)(?::|$)/;
+export const SIP_FILL_DEFAULT_EXCLUDE: readonly string[] = SIP_ASOF_EXCLUDE_DEFAULT;
 
 export type SipLedgerRow = { ago: number; row: Record<string, unknown> };
 export type SipFillStats = {
@@ -38,31 +38,19 @@ export function sipFillRowsOf(
   o: { at: string; goldAt: number; mask: (s: string) => string; exclude?: readonly string[]; limit?: number; dropRow?: (json: string) => boolean },
 ): { rows: SipLedgerRow[]; stats: SipFillStats } {
   const atMs = Date.parse(o.at);
-  const exclude = [...(o.exclude ?? SIP_FILL_DEFAULT_EXCLUDE)];
-  const limit = o.limit ?? SIP_FILL_LIMIT;
-  const st: SipFillStats = { seen: rows.length, afterAt: 0, excluded: 0, lateNotYet: 0, overLimit: 0, appDropped: 0, rows: 0, withFacts: 0, factsHidden: 0 };
-  const keep: Array<Record<string, unknown>> = [];
-  for (const r of rows) {
-    if (!(ms(r.created_at) <= atMs)) { st.afterAt++; continue; }
-    if (sipSourceExcluded(r.source, exclude)) { st.excluded++; continue; }
-    if (typeof r.source === "string" && SIP_LATE_FILLED_RE.test(r.source) && !(ms(r.facts_read_at) <= o.goldAt)) { st.lateNotYet++; continue; }
-    keep.push(r);
-  }
-  // 新しい方から（同じ時刻は image_url の順＝決まった並び）
-  keep.sort((a, b) => ms(b.created_at) - ms(a.created_at) || String(a.image_url ?? "").localeCompare(String(b.image_url ?? "")));
-  st.overLimit = Math.max(0, keep.length - limit);
-  const picked = keep.slice(0, limit).reverse();
+  const pick = pickSipRowsAsOfDesc(rows, { at: atMs, goldAt: o.goldAt, limit: o.limit ?? SIP_FILL_LIMIT, exclude: o.exclude ?? SIP_FILL_DEFAULT_EXCLUDE });
+  const leak = sipAsOfLeaks(rows, pick.rows, atMs, o.goldAt);
+  if (leak.length) throw new Error(`正解の時刻より後の読みが写しに残る（${leak.length}行）＝写しを作らない`);
+  const { seen, afterAt, excluded, lateNotYet, overLimit, factsHidden } = pick.stats;
+  const st: SipFillStats = { seen, afterAt, excluded, lateNotYet, overLimit, appDropped: 0, rows: 0, withFacts: 0, factsHidden };
   const out: SipLedgerRow[] = [];
-  for (const r of picked) {
+  for (const r of pick.rows.slice().reverse()) {
     if (o.dropRow?.(JSON.stringify(r))) { st.appDropped++; continue; }
-    const readLater = r.facts != null && ms(r.facts_read_at) > o.goldAt;
     const row: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(r)) {
-      if (k === "facts" && readLater) { row[k] = null; continue; }
       if (k === "facts_read_at" && typeof v === "string" && ms(v) > atMs) { row[k] = null; continue; } // その時点では未来（ledgerSnapshot と同じ）
       row[k] = k === "customer_name" ? "YUMA" : maskLedgerDeep(v, o.mask, k);
     }
-    if (readLater) st.factsHidden++;
     if (row.facts != null) st.withFacts++;
     out.push({ ago: Math.round((atMs - ms(r.created_at)) / 60_000), row });
   }
