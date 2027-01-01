@@ -75,9 +75,50 @@ export function stopNoteOf(ts: string, tool: string, newRef?: string): string {
 }
 /** 済んだ行の next_step に足す1行（開いた扱い） */
 export function reopenNoteOf(ts: string, tool: string, switchName: string, newRef?: string): string {
-  return `[${ts} 入口] ${REDETECT_REOPEN_MARK}: スイッチ ${switchName}（${tool}${newRef ? `・${newRef}` : ""}・#2235）`;
+  // スイッチ名が空＝測って閉じる書き手の点検がまた赤（緑→赤・insertGateOf の reopenOnDone）
+  return `[${ts} 入口] ${REDETECT_REOPEN_MARK}: ${switchName ? `スイッチ ${switchName}` : "点検がまた赤（緑→赤）"}（${tool}${newRef ? `・${newRef}` : ""}・#2235）`;
 }
-/** 済んだ行が「開いた扱い」か（印がある） */
-export const isReopenedDone = (r: { stage: string; next_step?: string | null }) => r.stage === "done" && (r.next_step ?? "").includes(REDETECT_REOPEN_MARK);
+/** 開いた扱いを外した印（測って閉じる書き手が緑に戻った時に足す）。最後の「開いた扱い」より後にあれば開いた扱いでない */
+export const REDETECT_CLEAR_MARK = "開いた扱いを外した（また緑）";
+/** 済んだ行が「開いた扱い」か（最後の開いた扱いの印が、最後の外した印より後にある） */
+export const isReopenedDone = (r: { stage: string; next_step?: string | null }) => {
+  if (r.stage !== "done") return false;
+  const t = r.next_step ?? "";
+  const a = t.lastIndexOf(REDETECT_REOPEN_MARK);
+  return a >= 0 && a > t.lastIndexOf(REDETECT_CLEAR_MARK);
+};
+/** 済んだ行に足す1行（開いた扱いを外した・また緑） */
+export function clearNoteOf(ts: string, tool: string): string {
+  return `[${ts} 入口] ${REDETECT_CLEAR_MARK}（${tool}・#2235）`;
+}
+
+// ───────── 柱の子を直に作る6本の書き手の入口（統括役 01/01 21時台の選択 ア: DDL を使わず redetectGuardOf を通す） ─────────
+/** 開いた行に重ねた印（足さずに重ねた） */
+export const REDETECT_MERGE_MARK = "同じ題の開いた行に重ねた";
+export function mergeNoteOf(ts: string, tool: string): string {
+  return `[${ts} 入口] ${REDETECT_MERGE_MARK}（${tool}・#2235）`;
+}
+/** 作る前の判定: 同じ題の鍵の開いた行 → 重ねる／済んだ行 → 止める・開いた扱い（redetectGuardOf）／無い → 作る */
+export type InsertGateResult = { kind: "create" } | { kind: "merge"; open: GuardRow; why: string } | Exclude<GuardResult, { kind: "create" }>;
+const GATE_OPEN: ReadonlySet<string> = new Set(["todo", "building", "built_off", "testing", "passed", "on", "waiting_owner", "blocked"]);
+/**
+ * 書き手の入口の判定（純関数）。opts.reopenOnDone: 測って閉じる書き手（点検が緑で自動で済みにする check-improve-flow・reach-gap-run・decision-bridge-run）は、
+ * 済んだ行と同じ題がまた出た＝緑→赤に戻った＝済んだと言えない。止めると赤が台帳から消えるので、止めずに「開いた扱い」（済んだ行に印・数えに出す）にする
+ */
+export function insertGateOf(
+  next: { title: string | null | undefined; origin?: string | null; id?: number | null },
+  rows: ReadonlyArray<GuardRow>,
+  overrides: ReadonlyArray<StageRow> = [],
+  opts: { reopenOnDone?: boolean } = {},
+): InsertGateResult {
+  if (isOwnerRequestRow({ origin: next.origin ?? null, title: next.title ?? null })) return { kind: "create" };
+  const key = titleKeyOf(next.title);
+  if (key.length < 4) return { kind: "create" };
+  const open = rows.filter((r) => GATE_OPEN.has(r.stage) && r.id !== next.id && titleKeyOf(r.title) === key).sort((a, b) => a.id - b.id)[0];
+  if (open) return { kind: "merge", open, why: `開いた #${open.id} と同じ題` };
+  const g = redetectGuardOf(next, rows, overrides);
+  if (g.kind === "stop" && opts.reopenOnDone) return { kind: "reopen", done: g.done, switchName: "", why: `済んだ #${g.done.id} と同じ題が点検でまた出た（緑→赤）` };
+  return g;
+}
 /** 入口で止めて dropped にする時の訳（stall-detectors の DROP_REASON_RE に当たる語「重な」「→ #」を含む） */
 export const redetectDropReasonOf = (g: Exclude<GuardResult, { kind: "create" }>, tool: string) => `${g.why}の出し直しを入口で止めた（重なり → #${g.done.id}・${tool}・#2235）`;

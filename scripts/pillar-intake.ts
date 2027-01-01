@@ -23,6 +23,7 @@ import { cosine } from "../app/lib/design-knowledge-rag";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import { bundleKeys, closedBeforeLine, countOf, pickPillarBalanced, rankRows, DONE_LINE_SINCE, type Neighbor, type PillarLedgerRow } from "./lib/pillar-intake";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口（同じ題の開いた行に重ねる・済んだ行に止めた1行）
 import { rootKeysMerge } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）
 
 type Row = { id: number; title: string; area: string | null; origin: string | null; stage: string; owner: string | null; switch_name: string | null; parent_id: number | null; pillar_order: number | null; created_at: string; next_step: string | null };
@@ -139,6 +140,7 @@ async function apply(sb: SupabaseClient, plan: Plan) {
   const still = (id: number) => { const r = byId.get(id); return !!r && r.parent_id == null && OPEN(r.stage); };
   const note = (pillar: number, extra = "") => `\n[${jst()} 統括役] 柱の外から柱 #${pillar} の子へ（scripts/pillar-intake.ts・#1837・KB e237c114）${extra}`;
   let rowsDone = 0, bundlesDone = 0, skipped = 0;
+  const gate = gateCtxOf("pillar-intake");
   for (const b of plan.bundles) {
     const members = b.members.filter(still);
     if (members.length < (b.key === "built_off" ? 2 : 3)) { skipped += members.length; continue; }
@@ -146,6 +148,7 @@ async function apply(sb: SupabaseClient, plan: Plan) {
       ? `束: 作ったまま off ${members.length} 本（柱 #${b.pillar} の分・${jst()} に柱の外から集めた）— 試験→on か、理由と置き換え先つきで dropped（#1640 の自動の段上げに乗せる）`
       : `束: 「${b.key}」${members.length} 本（柱 #${b.pillar} の分・${jst()} に柱の外から集めた）— 同じ型は1行で直す・件数の多い物から・済んだ物は理由つきで dropped`;
     // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 束の行の根の鍵＝中身の行の鍵を合わせた物（読めない時は空のまま作る）
+    if (!(await gateAllowsInsert(sb, gate, { title, origin: "found_gap" }))) { skipped += members.length; continue; }
     const { data: mk } = await sb.from("work_items").select("id, root_keys").in("id", members);
     const rootKeys = rootKeysMerge([], ((mk ?? []) as Array<{ root_keys?: string[] | null }>).flatMap((x) => x.root_keys ?? []));
     const { data, error } = await sb.from("work_items").insert({
@@ -170,7 +173,7 @@ async function apply(sb: SupabaseClient, plan: Plan) {
     if (error) throw new Error(`#${a.id}: ${error.message}`);
     rowsDone++;
   }
-  console.log(`柱の子にした行 ${rowsDone}・束 ${bundlesDone}・もう柱の外でない／閉じていたので飛ばした ${skipped}`);
+  console.log(`柱の子にした行 ${rowsDone}・束 ${bundlesDone}・もう柱の外でない／閉じていたので飛ばした ${skipped}${gateTail(gate)}`);
 }
 
 async function main() {
@@ -193,8 +196,11 @@ async function main() {
       const head = "済みの線の前の根拠なしの閉じの見直し";
       const { data: open } = await sb.from("work_items").select("id").like("title", `${head}%`).not("stage", "in", "(on,done,dropped)").range(0, 0);
       if (open?.length) { console.log(`開いた見直しの行 #${(open[0] as { id: number }).id} があるので作らない`); return; }
+      const reviewTitle = `${head}（${ids.length}本・うち竹内さんの頼み ${req}本・#1838 の子）: 1本ずつ ①本番の数を付ける ②今夜・明日の数なら「数待ち: 何を（MM/DD に見る）」③続きが柱の行にあるなら「続き #N」を書いて dropped（理由つき）④竹内さんの頼みは数を付けてから竹内さんに見せる`;
+      const gate = gateCtxOf("pillar-intake");
+      if (!(await gateAllowsInsert(sb, gate, { title: reviewTitle, origin: "found_gap" }))) { console.log(`見直しの行は作らない${gateTail(gate)}`); return; }
       const { data: ins, error: ie } = await sb.from("work_items").insert({
-        title: `${head}（${ids.length}本・うち竹内さんの頼み ${req}本・#1838 の子）: 1本ずつ ①本番の数を付ける ②今夜・明日の数なら「数待ち: 何を（MM/DD に見る）」③続きが柱の行にあるなら「続き #N」を書いて dropped（理由つき）④竹内さんの頼みは数を付けてから竹内さんに見せる`,
+        title: reviewTitle,
         origin: "found_gap", stage: "todo", owner: "統括役", area: "改善の流れ", parent_id: 1838, // #1886 ②
         next_step: `今: 持ち主ごとの中身（${jst()} の数え・scripts/pillar-intake.ts --closed-review）\n${lines.join("\n")}`.slice(0, 4000),
         kb_ids: ["f06c2a00-ffbc-451f-8edf-1437b77b8f92"],

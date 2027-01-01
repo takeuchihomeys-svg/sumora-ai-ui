@@ -22,6 +22,7 @@ import {
   type LoopBundle, type LoopKind, type LoopTypeKey, type MissItem, type PartRowLite, type LedgerRowLite, type LoopPlacement, type RowDoneCheck, type AlignGapLite, type ItmStat, type MapHoleTop,
 } from "./lib/exam-fix-loop";
 import { workThoughts } from "./lib/second-takeuchi-thoughts";
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口（同じ題の開いた行に重ねる・済んだ行に止めた1行）
 import { STRATEGY_LEAVES } from "../app/lib/strategy-table";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -156,6 +157,7 @@ async function main() {
     console.log(error ? `quality_daily に書けない（${error.message}）` : `quality_daily exam_loop:*（${day}）を書いた`);
   }
   if (ledgerMode !== "on" || !ledgerRead) return;
+  const gate = gateCtxOf("exam-fix-loop");
   for (const { bundle: b, place: p } of placed) {
     if (p.problem || p.action === "ask") continue;
     const note = loopNoteOf(b, md);
@@ -167,6 +169,7 @@ async function main() {
       const { error: ue } = await sb.from("work_items").update({ next_step: next, updated_at: new Date().toISOString() }).eq("id", p.rowId);
       console.log(ue ? `  #${p.rowId} に足せない（${ue.message}）` : `  #${p.rowId} に輪の一言（${b.type}）`);
     } else if (p.action === "new_child" && p.parentId != null && p.title) {
+      if (!(await gateAllowsInsert(sb, gate, { title: p.title, origin: "found_gap" }))) { const g = gate.log[gate.log.length - 1]; console.log(`  柱${p.pillar}の子は作らない（入口 #2235: ${g?.kind ?? "?"} → #${g?.to ?? "?"}・${b.type}）`); continue; }
       const { data: sib } = await sb.from("work_items").select("pillar_order").eq("parent_id", p.parentId).order("pillar_order", { ascending: false, nullsFirst: false }).limit(1);
       const order = Number((sib as Array<{ pillar_order: number | null }> | null)?.[0]?.pillar_order ?? 0) + 1;
       const row = { title: p.title, area: "試験の輪", origin: "found_gap", stage: "todo", owner: null, priority: 2, parent_id: p.parentId, pillar_order: order, requested_at: new Date().toISOString(),
@@ -177,5 +180,7 @@ async function main() {
       console.log(`  柱${p.pillar}の子 #${(data as { id: number }).id}（${b.type}）`);
     }
   }
+  const tail = gateTail(gate);
+  if (tail) console.log(`  台帳の入口${tail.replace(/^・入口/, "")}`);
 }
 main().then(() => { process.exitCode = 0; }, (e) => { console.error(e instanceof Error ? e.message : String(e)); process.exitCode = 1; }); // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ・晩の鎖で書いた後に落ちた 5回）
