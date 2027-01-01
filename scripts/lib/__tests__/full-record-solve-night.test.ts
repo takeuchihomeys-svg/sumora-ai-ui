@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   SOLVE_BUILD_SAMPLE_MAX, SOLVE_COLLECT_SKIP, SOLVE_DRAFT_ADDON_USD, SOLVE_DRAFT_BRAIN_AIX, SOLVE_PROBLEM_TYPE,
-  parseSolveRun, solveDraftWanted, solveExamArgsOf, solveLabelOf, solveProblemIdOf, solveQueueCmdOf, solveRowsOf, solveRunCostOf, solveRunItemOf, solveCarryEnvOf, solveAddFileOf,
+  parseSolveRun, solveDraftWanted, solveExamArgsOf, solveLabelOf, solveProblemIdOf, solveQueueCmdOf, solveRowsOf, solveRunCostOf, solveRunItemOf, solveCarryEnvOf, solveAddFileOf, solveLabelPartOf,
   solveSpecOf, solveSpecProblemOf, solveStaffTextsOf, solveTextOf, type SolveResultIn, type SolveRun,
 } from "../full-record-solve-night";
 import { FULL_RECORD_SOLVE_VERSION, agreeOfRow, parseSolveLines, solveAgreeOf, solveBrainOf, solveGoldOf, solveGroupOf, solveKeyOf, solveSummaryOf, type SolvePick, type SolveTurnIn } from "../full-record-solve";
@@ -592,6 +592,17 @@ t("#2247 行にする: goldShapeOf を渡すと正解に竹内さんの組と結
   assert.ok(!("shapeWhy" in by.get(items[1].key)!.gold), "訳の無い結べない番は欄を持たない");
   const nb = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => (it.key === items[3].key ? solveItemShapeOf(it, null, shapes) : { shape: null, move: null, key: null }) });
   assert.equal(nb.rows.find((r) => r.key === items[3].key)!.gold.shapeWhy, "no_burst", "送信の直前がお客様の通でない番は訳を行に");
+  // 今夜の係から外した番（統括役 01/02 0時台の答え イ）: 結果の無い番のうち写しが no_burst の番は「外した」・ほかは「結果が無い」
+  const some = RESULTS.filter((r) => r.id !== items[3].id && r.id !== items[4].id);
+  const dr = solveRowsOf(RUN, some, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => (it.key === items[3].key ? solveItemShapeOf(it, null, shapes) : { shape: null, move: null, key: null }) });
+  assert.equal(dr.skip[SOLVE_COLLECT_SKIP.dropped], 1); assert.ok(!dr.rows.some((r) => r.key === items[3].key));
+  assert.equal(dr.skip[SOLVE_COLLECT_SKIP.noResult], (solveRowsOf(RUN, some, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" }).skip[SOLVE_COLLECT_SKIP.noResult] ?? 0) - 1, "写しの無い回は今まで通り全部「結果が無い」");
+  assert.equal(SOLVE_COLLECT_SKIP.dropped, "外した（no_burst・今夜の係から外した）");
+  // 写す比べの回の写す元の印
+  for (const [pv, pt] of [["openai", "both1"], ["deepseek", null], ["deepseek", "pair"]] as const) assert.deepEqual(solveLabelPartOf(solveLabelOf("2027-01-01", pv, pt)), { provider: pv, night: "2027-01-01", part: pt });
+  assert.equal(solveLabelPartOf("frs-oa-2027-1-01"), null);
+  const col = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(col.includes("const srcShf = !existsSync(ownShf) && cfp && cfp.provider === run.copiedFrom!.provider ? solveShapesFileOf(solveRunFileOf(root, cfp.night, cfp.provider, cfp.part)) : null;") && col.includes("parseSolveShapesFile(JSON.parse(readFileSync(shf, \"utf8\")), shLabel)"), "写しの無い写す比べの回は写す元の写しを写す元の印で読む");
   for (const r of out.rows) assert.equal(r.custAt, items.find((x) => x.key === r.key)!.custAt);
   assert.deepEqual({ ...by.get(items[0].key)!.gold, shape: undefined, move: undefined, shapeKey: undefined }, { ...items[0].gold, shape: undefined, move: undefined, shapeKey: undefined }, "正解の道・種類・符号は変えない");
   const back = parseSolveLines(out.rows.map((r) => JSON.stringify(r)).join("\n"));

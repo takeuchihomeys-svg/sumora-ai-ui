@@ -129,7 +129,26 @@ export const FULL_RECORD_SUMMARY_FILE = (root: string) => join(root, "full-recor
 
 // ─── 番・正解・組 ───────────────────────────────────────────────────────────────
 /** both: 竹内さんがこの番で返信（sent_line）と AIX（pressed_aix）の両方を送った番（2027-01-01 統括役・台帳 #2247・KB 6947f240＝返信＋AIX の組の評価で選ぶ） */
-export type SolveTurnIn = { conv: string; at: string; n?: number | null; scope?: string | null; status?: string | null; scene?: string | null; act?: string | null; handInvite?: string | null; both?: boolean };
+export type SolveTurnIn = { conv: string; at: string; n?: number | null; scope?: string | null; status?: string | null; scene?: string | null; act?: string | null; handInvite?: string | null; both?: boolean; /** 切れの始まり（full-record-turns の FTurn.joined: first＝お客様の束の直後・after_other・followup）。無い＝古い表 */ joined?: string | null };
+/**
+ * --plan --both の番（純関数・2027-01-02 作業員W2・#2247 統括役の答え イ「--plan --both から、送信の直前がお客様の通でない番（追客・他の人の後の切れ）を外す口を作る」）:
+ *   返信＋AIX の番のうち、切れの始まり joined が followup（追客）・after_other（他の人の後）の番を外す。これらは 送信の直前がお客様の通でない＝表 conductor_turn_vectors に本線の行が作られず
+ *   竹内さんの組の正解が無い・問題は最初の切れと同じお客様の通で切る（同じ時点の問題）。01/01 の晩の 219番で、joined が first でない番と 写しの台本の「送信の直前がお客様の通でない」は 54/54 で一致・first 165 は全部お客様の通の後（DB を読まずに表の欄で分けられる）。
+ *   joined の無い番（古い表）は外さない（数えて出す）。keepFollowup で外さない（比べたい時だけ）
+ */
+export const SOLVE_BOTH_DROP_JA = "送信の直前がお客様の通でない（追客・他の人の後の切れ＝表に本線の行が作られない番・#2247 イ）";
+export function solveBothTurnsOf(turns: ReadonlyArray<SolveTurnIn>, o: { keepFollowup?: boolean } = {}): { turns: SolveTurnIn[]; both: number; dropped: { followup: number; after_other: number }; noJoined: number } {
+  const out: SolveTurnIn[] = []; const dropped = { followup: 0, after_other: 0 }; let both = 0, noJoined = 0;
+  for (const t of turns) {
+    if (!t.both) continue;
+    both++;
+    const j = t.joined ?? null;
+    if (j !== "first" && j !== "followup" && j !== "after_other") noJoined++;
+    if (!o.keepFollowup && (j === "followup" || j === "after_other")) { dropped[j]++; continue; }
+    out.push(t);
+  }
+  return { turns: out, both, dropped, noJoined };
+}
 /** 表の行（turns.jsonl）の moves から「返信＋AIX の番」か（返信の送信と AIX の押しが両方 1 以上） */
 export function isBothMoves(moves: unknown): boolean {
   const m = (moves ?? {}) as { sent_line?: unknown; pressed_aix?: unknown };
@@ -658,7 +677,7 @@ export function readFullRecordTurns(root: string): { turns: SolveTurnIn[]; bad: 
     try {
       const o = JSON.parse(line) as Record<string, unknown>;
       if (typeof o.conv !== "string" || typeof o.at !== "string") { bad++; continue; }
-      turns.push({ conv: o.conv, at: o.at, n: typeof o.n === "number" ? o.n : null, scope: (o.scope as string) ?? null, status: (o.status as string) ?? null, scene: (o.scene as string) ?? null, act: (o.act as string) ?? null, handInvite: (o.handInvite as string) ?? null, ...(isBothMoves(o.moves) ? { both: true } : {}) });
+      turns.push({ conv: o.conv, at: o.at, n: typeof o.n === "number" ? o.n : null, scope: (o.scope as string) ?? null, status: (o.status as string) ?? null, scene: (o.scene as string) ?? null, act: (o.act as string) ?? null, handInvite: (o.handInvite as string) ?? null, ...(isBothMoves(o.moves) ? { both: true } : {}), ...(typeof o.joined === "string" ? { joined: o.joined } : {}) });
     } catch { bad++; }
   }
   return { turns, bad, at: new Date(statSync(f).mtimeMs).toISOString() };

@@ -39,6 +39,11 @@ export const SOLVE_DRAFT_BRAIN_AIX = "ブレインが AIX";
  *   part（比べの回 pair 等）は印の後ろに付ける＝brain-exam の「同じ印の続きは前の送り先を継ぐ」に別の回が掛からない
  */
 export const solveLabelOf = (night: string, provider: SolveProvider = "deepseek", part?: string | null) => `${provider === "openai" ? "frs-oa" : "frs"}-${night}${part ? `-${part}` : ""}`;
+/** 番の表の印 → 送り先・晩・回の分け（solveLabelOf の逆・読めない印は null）。写す比べの回の copiedFrom.label から写す元の番の表を引く（2027-01-02 作業員W2・#2247） */
+export function solveLabelPartOf(label: string): { provider: SolveProvider; night: string; part: string | null } | null {
+  const m = /^(frs-oa|frs)-(\d{4}-\d{2}-\d{2})(?:-([a-z0-9]{1,12}))?$/.exec(String(label ?? ""));
+  return m ? { provider: m[1] === "frs-oa" ? "openai" : "deepseek", night: m[2], part: m[3] ?? null } : null;
+}
 /** 回の分け（比べの回 pair・本の回の続きなど・英小文字と数字 1〜12字）。空＝その晩の本の回。正本は ./full-record-solve（--plan の読み込みを増やさないため・2026-12-26 作業員W2 が移した） */
 export { SOLVE_PART_RE, solvePartOf }; // 上の import の名をそのまま出す（re-export だけでは下の parseSolveRun が読めない）
 const partTail = (part?: string | null) => (part ? `-${part}` : "");
@@ -177,6 +182,8 @@ export type SolveResultIn = {
 };
 export const SOLVE_COLLECT_SKIP = {
   noResult: "結果が無い（次の晩に選び直す）",
+  /** 2027-01-02 作業員W2（#2247・統括役 01/02 0時台「items に結果の無い番（外した番）を 外した（no_burst・今夜の係から外した）の訳で数える」）: 表の写しで no_burst の番に結果が無い時 */
+  dropped: "外した（no_burst・今夜の係から外した）",
   sameNight: "同じ晩の行がもうある",
   notInRun: "番の表に無い id の結果",
   otherProvider: "答案の送り先が番の表と違う（混ぜない）",
@@ -333,7 +340,8 @@ const optList = <K extends "matMissNames" | "blocked">(k: K, v: string[] | null)
  *   matMissOf（12/27 #1698）: 材料の欠けの記録がある回だけ渡す＝行に matMiss（欠けた回・0＝欠けなし）。渡さない＝記録なし＝行に欄を持たない（今までの形）
  *   matMissNamesOf・blockedOf（12/27 #1698・#1835）: 欠けた読みの名・止めた名札。null を返す問題は欄を持たない（記録なし）
  *   2027-01-02 作業員W2（#2247 ②）: ブレインの組＝答案の trace.two_message_plan_digest を brain.tm に（回の答案が1行でも組を記録していれば、無い行は null＝組なし・
- *   1行も無い回は欄を持たない＝記録なし）。goldShapeOf を渡すと正解に竹内さんの組（gold.shape・gold.move＝表の本線の行・custAt で結ぶ）。行に custAt（番の表の値）
+ *   1行も無い回は欄を持たない＝記録なし）。goldShapeOf を渡すと正解に竹内さんの組（gold.shape・gold.move・gold.shapeKey＝表の本線の行・写しの台本がお客様の束の最初の通で結ぶ）。行に custAt（番の表の値）。
+ *   結果の無い番のうち写しが no_burst の番は「外した」（今夜の係から外した・#2247 イ）・ほかは「結果が無い」
  */
 export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null; goldShapeOf?: ((it: SolveRunItem) => SolveGoldShape) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
   const skip: Record<string, number> = {}, text: Record<string, number> = {};
@@ -352,11 +360,11 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
   const rows: SolveRow[] = [];
   for (const it of run.items) {
     const r = firstOf.get(it.id);
-    if (!r) { bump(skip, SOLVE_COLLECT_SKIP.noResult); continue; }
+    const gs = o.goldShapeOf ? o.goldShapeOf(it) : null;
+    if (!r) { bump(skip, gs?.why === "no_burst" ? SOLVE_COLLECT_SKIP.dropped : SOLVE_COLLECT_SKIP.noResult); continue; }
     if (have.has(it.key)) { bump(skip, SOLVE_COLLECT_SKIP.sameNight); continue; }
     const brain0 = r.error ? null : solveBrainOf((r.brain ?? null) as unknown as BrainExamOutput | null);
     const brain = brain0 && tmTracked ? { ...brain0, tm: solveTmOfTrace(r.trace) } : brain0;
-    const gs = o.goldShapeOf ? o.goldShapeOf(it) : null;
     const draftText = String(r.draft?.text ?? "").trim();
     const tx = brain ? solveTextOf(it.gold, r.draft ?? null, solveStaffTextsOf(o.staffTextOf(it.id)), { skippedNote: r.draftSkippedNote ?? null }) : null;
     if (it.gold.route === "reply") bump(text, tx ?? "測れない");
