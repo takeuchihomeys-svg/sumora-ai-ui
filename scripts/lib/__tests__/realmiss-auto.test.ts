@@ -9,7 +9,10 @@ import {
   realmissAutoWindow, realmissFlowVerdict, realmissMorningLine, realmissNightFacts, realmissTally, writeRealmissMark, REALMISS_AUTO_MAX_TRIES, REALMISS_SINCE_NIGHT,
   realmissPairCapsOf, autoJobFitOf, tableJobLiteOfArgv, withCapArgv, queuedFileOfLabel, pairLeftOf, PAIR_UNDO_SUFFIX, REALMISS_PAIR_MIN_USD, REALMISS_AUTO_JOB_MIN_USD,
   type GroupRun, type NightRun, type RealmissAutoMark, type RealmissNightsFact,
+  REALMISS_TABLE_PRIORITY, tablePriorityArg,
 } from "../realmiss-auto";
+import { compareJobs } from "../exam-conductor-core"; // 2027-01-02 作業員W2（#2253）: 表の2組の並び
+import { decidePairPin, pairPartnerLabels } from "../exam-worktree-sync"; // 2027-01-02 作業員W2（#2253）: 対の守り
 import { cmdJobPlanUsd, isOpenaiNightJob, nightBudgetGate, type NightJob } from "../exam-cost-gate";
 import { BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "../exam-plan";
 import { morningCacheLines } from "../morning-cache-lines";
@@ -573,6 +576,37 @@ t("#1918 配線: 係の表の手は main を積む前に晩の残りで2組の�
   assert.ok(nb.indexOf("nbFit = await nightBaseFitOf(nb.job);") > 0 && nb.indexOf("nbFit = await nightBaseFitOf(nb.job);") < nb.indexOf("C.claimNightBase("), "札を取る前に数える（積まない時に札を残さない）");
   assert.ok(nb.includes("} else if (nb.due && nb.job && !nbFitWait && await (async () => {"));
   assert.ok(nb.includes("let nbJobOut: Record<string, unknown> = nbFit?.job ?? nb.job;") && nb.includes("C.nightBasePriority(nbJobOut, true)"), "縮めた依頼を書く");
+});
+
+// 2027-01-02 作業員W2（#2253・#1649・統括役 01/02 7時台「イ＋カ」）: 表の2組は priority 0 で、晩の他の依頼より先に main→on の順で続けて流れる（対の守りの前提）
+t("表の2組の priority: 0・2組とも積む引数に入る・係の並びで main→on が続けて先頭", () => {
+  assert.equal(REALMISS_TABLE_PRIORITY, 0);
+  assert.equal(tablePriorityArg(), "--priority=0");
+  const src = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8").replace(/\r\n/g, "\n");
+  const body = src.slice(src.indexOf("function tableAddArgv("), src.indexOf("/** 表示用（--add-lines"));
+  assert.ok(/const base = \(cap: string\) => \[[^\n]*tablePriorityArg\(\)/.test(body), "2組が使う base に priority の引数");
+  assert.equal((body.match(/\.\.\.base\(/g) ?? []).length, 2, "main と on の2組とも base から作る");
+  // 01/01 の晩の並び（名前は作り物・形は実物: 朝から待った既定 5・後から積んだ priority 1・夜の基準 9）を 01:30 に並べる
+  const now = jst("2027-01-03T01:30:00");
+  const at = (s: string) => new Date(jst(s)).toISOString();
+  const cmd = (label: string, createdAt: string, priority?: number) => ({ label, runner: "cmd", cmds: ["x"], createdAt: at(createdAt), ...(priority === undefined ? {} : { priority }) });
+  const jobs = [
+    cmd("day-probe-on", "2027-01-02T11:10:00"),
+    cmd("hand-a", "2027-01-02T23:29:00", 1), cmd("hand-b", "2027-01-02T23:30:00", 1),
+    cmd("night-base-0102", "2027-01-02T22:01:00", 9),
+    cmd("rt-main-0102", "2027-01-02T22:06:50", REALMISS_TABLE_PRIORITY), cmd("rt-on-0102", "2027-01-02T22:07:08", REALMISS_TABLE_PRIORITY),
+  ];
+  const order = [...jobs].sort((a, b) => compareJobs(a, b, now)).map((j) => j.label);
+  assert.deepEqual(order.slice(0, 2), ["rt-main-0102", "rt-on-0102"], order.join(","));
+  assert.equal(order[order.length - 1], "night-base-0102", "夜の基準はいちばん後のまま");
+  const beforeFix = [jobs[1], jobs[2], { ...jobs[4], priority: undefined }, { ...jobs[5], priority: undefined }].sort((a, b) => compareJobs(a, b, now)).map((j) => j.label);
+  assert.deepEqual(beforeFix.slice(0, 2), ["hand-a", "hand-b"], "前の形（既定 5）は後から priority 1 で積んだ依頼に負けた");
+  // 対の守り: rt-on の相手は rt-main・main が流れた版と今の版が同じなら早送りしない（2組を同じ版で比べる）
+  assert.ok(pairPartnerLabels("rt-on-0102").includes("rt-main-0102"));
+  const head = "a".repeat(40);
+  const pin = decidePairPin({ partners: [{ label: "rt-main-0102", at: at("2027-01-03T03:20:00"), runHead: head }], head, nowMs: jst("2027-01-03T03:25:00"), enabled: true });
+  assert.equal(pin.pin, true, pin.line);
+  assert.equal(decidePairPin({ partners: [{ label: "rt-main-0102", at: at("2027-01-03T03:20:00"), runHead: head }], head, nowMs: jst("2027-01-03T03:25:00"), enabled: false }).pin, false, "EXAM_PAIR_PIN=off は守らない");
 });
 
 console.log(`realmiss-auto ok ${ok}`);
