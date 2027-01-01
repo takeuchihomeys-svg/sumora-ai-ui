@@ -335,7 +335,8 @@ t("① 全部 on の組と対の組の合わせ方", () => {
 });
 t("① 台本が前の晩の結果の読みの json を読み、effectVerdictOf の後に対を合わせる", () => {
   const orp = readFileSync(join(__dirname, "..", "..", "on-ready.ts"), "utf8");
-  assert.match(orp, /effect: sw \? mergePairEffect\(effectVerdictOf\(\{ fromFile: eff\.get\(sw\), agg: aggRows\.get\(sw\), mark \}\), pairEff\.get\(sw\)\?\.verdict\) : null/);
+  // 01/02 Q3 の後: 対の後に AIX の文の試験の効きも合わせる（scripts/lib/__tests__/aix-text-effect.test.ts）
+  assert.match(orp, /effect: sw \? mergePairEffect\(mergePairEffect\(effectVerdictOf\(\{ fromFile: eff\.get\(sw\), agg: aggRows\.get\(sw\), mark \}\), pairEff\.get\(sw\)\?\.verdict\), ax\?\.verdict\) : null/);
   assert.match(orp, /pairEffectOn\(process\.env\) \? readPairEffects\(cache, now\)/);
   const re = /PAIR_EFFECT_FILE_RE = (\/.+\/);/.exec(orp);
   assert.ok(re, "ファイル名の決まり");
