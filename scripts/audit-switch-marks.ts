@@ -156,6 +156,17 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   GREETING_OVERNIGHT_CONTINUATION: "挨拶の行の決め（greeting.resolveGreeting・aixContinuationSkip）と cron の下書きに挨拶を足すだけ・材料の行ではない・効きは下書きの挨拶の有無とログ overnight-greeting-fixup で見る（W1 12/24・竹内さんの決め c6b63c7d）",
   RETURNING_OPENING_WIDE: "久しぶりのお客様の最初の返事の挨拶の行の決めだけ（greeting.resolveGreeting）・材料の行ではない・効きは下書きの書き出しで見る（W1 12/24・竹内さんの決め ed425c2f）",
   REPLY_BREAKS_BY_LENGTH: "返信の出口で空行（空白）だけを整える（reply-breaks・字は消さない）・材料の行ではない・効きは出口の記録 breaksByLength で見る（W1 12/24・竹内さんの決め ad98546a）",
+  // 2027-01-02 作業員W2（#2253 の3歩目の続き・統括役の決め 01/02）: app に名が無い試験の道具のスイッチ 10（作ったまま off・本番のブレインの材料ではない＝受け持ち表の外）
+  EXAM_GUARD_SKIP_NEVER_PASSED: "試験の道具だけ（scripts/exam-conductor.ts・一度も合格していない守りを外す試験の関所・app に読む所なし）・ブレインの材料に入らない（#1619）",
+  EXAM_STAGE_FROM_PROBLEM: "試験の道具だけ（scripts/brain-exam.ts・試験の段を問題の本当の段にする・app に読む所なし）・ブレインの材料に入らない（#1520）",
+  EXAM_NIGHT_BASE_FIRST: "試験の道具だけ（scripts/exam-conductor.ts・夜の基準を先に流す・app に読む所なし）・ブレインの材料に入らない（#1621）",
+  EXAM_NIGHT_PLAN: "試験の道具だけ（scripts/exam-conductor.ts・晩の積み計画から積む・app に読む所なし）・ブレインの材料に入らない（#1657）",
+  EXAM_NIGHT_BASE_FOLLOW: "試験の道具だけ（scripts/exam-conductor.ts・基準の後追い・app に読む所なし）・ブレインの材料に入らない（#1658）",
+  CONDUCTOR_LESSONS_FROM_EXAM: "試験の道具だけ（scripts/exam-lessons-shadow.ts・試験から統括の教訓の下書きを作る・app に読む所なし）・ブレインの材料に入らない（#1661）",
+  EXAM_ADD_SKIP_BRAIN_NULL: "試験の道具だけ（scripts/exam-conductor.ts・一度も解けない問題を積む前に外す試験の関所・app に読む所なし）・ブレインの材料に入らない（#1618）",
+  EXAM_COMPARE_LINE_EFF: "試験の道具だけ（scripts/exam-conductor.ts・比べた問題の線の判定・app に読む所なし）・ブレインの材料に入らない（#1620）",
+  EXAM_AUTO_BASELINE: "試験の道具だけ（scripts/build-exam-foundation.ts・試験の基準を自動で積む・app に読む所なし）・ブレインの材料に入らない（#1656）",
+  EXAM_PROBLEM_RAG: "試験の道具だけ（scripts/exam-problem-rag.ts・試験の問題を近さで選ぶ記録・app に読む所なし）・ブレインの材料に入らない（#1660）",
   BRAIN_HEALTH_LEDGER: "台帳・点検だけ（app に読む所なし）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
 };
 export function coveredSwitches(): Set<string> {
