@@ -203,6 +203,44 @@ export function effectVerdictOf(o: { fromFile: SwitchEffectV | null | undefined;
 }
 
 /**
+ * ① の off/on の対の効き（純・2027-01-02 作業員W2・#2253 Q1 の前の連携の穴）:
+ *   見つけた所: ① の効きは全部 on の組（switch-effect-verdict.json と晩の寄せ）だけを読み、作業員の対（runner=cmd の X-off／X-on・#2059 (a) で朝の読みが束ねる）や
+ *   係の1本ずつの組を読まなかった。#1890 NEAR_MAP_KEY は 12/29〜12/30 に対を3組流したのに ① は「同じ問題で off と on を比べた判定が無い」のまま＝対を積んでも ① が動かない形。
+ *   理解の書面（決まり8）: ①形＝合流（全部 on の効き と 対の効き の2つの入口を1つの ① の効きに）。②前提＝入口は朝と晩の初めの前の晩の結果の読み
+ *     （audit-night-results --json＝conductor-marks/route-progress-60d-<晩>-night-results(-morning).json の groups・段上げの関所 autoOnCandidates と同じ組）・
+ *     出口は ① の効き（examCheckOf・③ の届いていない）。例外＝束の組（on が2本以上・どれが効いたか分からない）・最後の確かめの組（claude）は数えない／同じ組が晩の初めと朝に2回出る（label で1つ）／
+ *     スイッチに組が2つ以上ある時は一番新しい組。③入れ物＝SwitchEffectV の字（新しい字を作らない）: 悪化・守りが悪くなった → 効きの外れ／悪化0で効いた問題あり → 効きあり／
+ *     悪化0で効いた問題0 → どちらとも（段上げの関所の no_effect と同じ）／届かず → 届いていない／少ない・基準なし・その他 → まだ少ない。
+ *   ④言い直し: 「同じ問題で off と on を比べた組があれば、その組の判定を ① の効きに使う。全部 on の組の判定と食い違えば、効きの外れをどちらかが言えば外れ・全部 on が効きありならそのまま・それ以外は対の判定」。
+ *   窓は全部 on の組と同じ 14晩（古い版の組で今のコードを決めない）。止める: ON_READY_PAIR_EFFECT=off（今まで通り全部 on の組だけ）
+ */
+export type PairGroupLite = { label: string; switch: string; onSwitches: readonly string[]; claude: boolean; at: string; kind: string; effect: readonly string[]; guardWorse?: readonly string[] };
+export type PairEffect = { verdict: SwitchEffectV; label: string; at: string };
+export const pairEffectOn = (env: Readonly<Record<string, string | undefined>>): boolean => String(env.ON_READY_PAIR_EFFECT ?? "").trim().toLowerCase() !== "off";
+export function pairVerdictOfGroup(g: Pick<PairGroupLite, "kind" | "effect" | "guardWorse">): SwitchEffectV {
+  if (g.kind === "悪化" || (g.guardWorse?.length ?? 0) > 0) return "効きの外れ";
+  if (g.kind === "悪化0") return g.effect.length ? "効きあり" : "どちらとも";
+  if (g.kind === "届かず") return "届いていない";
+  return "まだ少ない";
+}
+export function pairEffectsOf(groups: readonly PairGroupLite[]): Map<string, PairEffect> {
+  const by = new Map<string, PairGroupLite>();
+  for (const g of groups) {
+    if (!g?.switch || g.claude || (g.onSwitches?.length ?? 0) > 1 || /^switch-effect:/.test(g.label)) continue;
+    const cur = by.get(g.switch);
+    if (!cur || String(g.at).localeCompare(String(cur.at)) > 0) by.set(g.switch, g);
+  }
+  return new Map([...by].map(([sw, g]) => [sw, { verdict: pairVerdictOfGroup(g), label: g.label, at: g.at }]));
+}
+/** 全部 on の組の効き（effectVerdictOf の答え）と対の効きを1つに（上の④） */
+export function mergePairEffect(allOn: SwitchEffectV | null, pair: SwitchEffectV | null | undefined): SwitchEffectV | null {
+  if (!pair) return allOn;
+  if (allOn === "効きの外れ" || pair === "効きの外れ") return "効きの外れ";
+  if (allOn === "効きあり") return allOn;
+  return pair;
+}
+
+/**
  * 正解の時点のずれ（純）: お客様の番の時刻より後のメッセージで、最初のスタッフの通の前にお客様の通が何通あるか（0＝ずれなし）。
  *   スタッフの通が窓に無ければ null（読めない）。#2247 の「まとまりの最初の通」（full-record-solve-both の no_burst）と同じ見方を問題の側から見た物
  */
