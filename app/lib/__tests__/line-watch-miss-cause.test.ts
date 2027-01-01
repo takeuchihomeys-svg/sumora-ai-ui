@@ -26,5 +26,24 @@ t("外れの番＝返信の道の partial", isTextMiss({ verdict: "partial", ver
 t("AIX の道は外れの番にしない", !isTextMiss({ verdict: "different", verdict_detail: { path: "AIX" } }));
 t("na は外れの番にしない", !isTextMiss({ verdict: "na", verdict_detail: { path: "返信", reason: "staff_only_turn" } }));
 
+// 2027-01-01 作業員W1（#2221 ①）: 食い違いを根で分け直す（LINE_WATCH_MISS_CAUSE_FACT_ROOT・既定 off）
+{
+  const r = row({ verdict_detail: { path: "返信", facts: { conflict: ["datetime"], draftOnly: [], staffOnly: [] } } });
+  const fr = (root: string, kind = "datetime") => [{ kind, side: "conflict", root: root as never }];
+  t("既定 off: 根を渡しても C のまま", classifyMiss(r, { factRoots: fr("fabricated") }).cause === "C");
+  t("on: 土台の穴の根は C", classifyMiss(r, { factRoots: fr("not_loaded"), factRootMode: "on" }).cause === "C");
+  t("on: 書き手の根は W", classifyMiss(r, { factRoots: fr("fabricated"), factRootMode: "on" }).cause === "W");
+  t("on: 言い足しも W", classifyMiss(r, { factRoots: fr("over_state"), factRootMode: "on" }).cause === "W");
+  t("on: スタッフだけが知るは F2", classifyMiss(r, { factRoots: fr("staff_only"), factRootMode: "on" }).cause === "F2");
+  t("on: 物差しの揺れだけは C にしない", classifyMiss(r, { factRoots: fr("measure"), factRootMode: "on" }).cause !== "C");
+  t("on: 分からないは C のまま", classifyMiss(r, { factRoots: fr("unknown"), factRootMode: "on" }).cause === "C");
+  t("on: 根を渡さない番は今までと同じ C", classifyMiss(r, { factRootMode: "on" }).cause === "C");
+  t("on: 土台の穴と書き手の根が両方なら C（届いていない値は書けない）", classifyMiss(r, { factRoots: [...fr("fabricated"), ...fr("no_foundation", "property")], factRootMode: "on" }).cause === "C");
+  t("on: 名前の食い違いの根は見ない", classifyMiss(r, { factRoots: [...fr("fabricated", "name"), ...fr("measure")], factRootMode: "on" }).cause !== "W");
+  process.env.LINE_WATCH_MISS_CAUSE_FACT_ROOT = "on";
+  t("スイッチの env で on", classifyMiss(r, { factRoots: fr("misread") }).cause === "W");
+  delete process.env.LINE_WATCH_MISS_CAUSE_FACT_ROOT;
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

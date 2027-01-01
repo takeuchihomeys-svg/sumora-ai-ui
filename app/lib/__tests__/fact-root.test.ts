@@ -1,5 +1,5 @@
 // app/lib/__tests__/fact-root.test.ts — 事実の違いの根（台帳 #2221・純関数）。文は全部作った文（本番の会話の文は使わない）
-import { canonFactToken, factRootsOf, factRootTally, factRootFlagOf, factFoundationKeyOf, factRootLayerJaOf, factRootLinesOf, factRootQdRows, FACT_ROOT_ORDER, type FactRootInput } from "../fact-root";
+import { canonFactToken, factRootsOf, factRootTally, factRootFlagOf, factFoundationKeyOf, factRootLayerJaOf, factRootLinesOf, factRootQdRows, factRootOwnedBy, factRootOwnedQdRows, FACT_ROOT_ORDER, type FactRootInput } from "../fact-root";
 import { checkMissLayerMark, missLayerOf, MISS_LAYER_ORDER } from "../miss-layer";
 
 let pass = 0, fail = 0;
@@ -87,6 +87,35 @@ ok("本文・値を返さない（why に数字が無い）", factRootsOf(base({
   ok("朝の行に根×種類×側", lines.some((l) => l.includes("根×種類×側")) && lines.every((l) => !/12月|12\//.test(l)), lines);
   const q = factRootQdRows(t, { day: "2027-01-01", scope: "takeuchi", source: "t" });
   ok("quality_daily の行: coverage・top・根ごと", q.some((r) => r.metric === "fact_root:coverage" && r.value === 66.7) && q.some((r) => r.metric === "fact_root:top") && q.filter((r) => /^fact_root:[a-z_]+$/.test(r.metric)).length === FACT_ROOT_ORDER.length + 2, q.map((r) => r.metric));
+}
+// ── 言い足しの独立の札（統括役 01/01 問1＝ア） ──
+{
+  const cf = factRootsOf(base({ draft: "家賃7万円・管理費5000円", staff: "家賃7万円", facts: { conflict: ["money"] }, convWindow: "家賃7万円 管理費5000円" }));
+  const cn = factRootsOf(base({ draft: "家賃7万円・管理費8000円", staff: "家賃7万円", facts: { conflict: ["money"] }, convWindow: "家賃7万円" }));
+  const of = factRootsOf(base({ draft: "家賃7万円のお部屋", staff: "そのお部屋", facts: { draftOnly: ["money"] }, convWindow: "家賃7万円まで" }));
+  ok("食い違いの形の言い足し: スタッフの値が下書きに含まれ、足した値が会話にある", cf[0]?.root === "over_state" && cf[0].side === "conflict", cf);
+  ok("食い違いの形の言い足し: 足した値がどこにも無い＝作った値", cn[0]?.root === "fabricated" && cn[0].why === "draft_value_nowhere", cn);
+  const t = factRootTally([cf, cn, of]);
+  ok("言い足しの札を側と出所で分ける", t.addOn.conflictFound === 1 && t.addOn.conflictNowhere === 1 && t.addOn.oneSideFound === 1 && t.addOn.oneSideNowhere === 0, t.addOn);
+  const lines = factRootLinesOf(t, { label: "試し" });
+  ok("朝の行に言い足しの行（値なし）", lines.some((l) => l.includes("言い足し（下書きだけが値を足した）: 食い違いの形 2（足した値が会話・記録にある 1／どこにも無い 1）")) && lines.every((l) => !/万円|000円/.test(l)), lines);
+  const q = factRootQdRows(t, { day: "2027-01-01", scope: "takeuchi", source: "t" });
+  ok("coverage の detail に言い足しの札", JSON.stringify(q.find((r) => r.metric === "fact_root:coverage")?.detail.addOn) === JSON.stringify(t.addOn));
+}
+
+// ── 一番多い根の台帳の行 ──
+{
+  const items = [
+    { id: 1, stage: "done", owner: "作業員W1", title: "事実の根: 言い足しを減らす", forecast_leaf: null },
+    { id: 2, stage: "todo", owner: "", title: "事実の根: 言い足しを減らす", forecast_leaf: null },
+    { id: 3, stage: "todo", owner: "作業員W1", title: "事実の根: 言い足しを減らす", forecast_leaf: null },
+    { id: 4, stage: "testing", owner: "統括役", title: "別の題", forecast_leaf: "fact_root/no_foundation/property" },
+  ];
+  ok("題の頭と根の名前で結ぶ（閉じた行・持ち主の無い行は数えない）", factRootOwnedBy({ root: "over_state" }, items)?.id === 3);
+  ok("forecast_leaf の鍵（種類付き）で結ぶ", factRootOwnedBy({ root: "no_foundation" }, items)?.id === 4);
+  ok("行の無い根は null", factRootOwnedBy({ root: "misread" }, items) === null && factRootOwnedBy(null, items) === null);
+  const q = factRootOwnedQdRows({ day: "2027-01-01", scope: "all", owned: true, days: 3, source: "t" });
+  ok("続いた朝の数の行", q.length === 2 && q[0].metric === "fact_root:top_owned" && q[0].value === 1 && q[1].metric === "fact_root:top_owned_days" && q[1].value === 3);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -15,7 +15,7 @@
 //      （材料に載らない・取り切れていない）、そもそも記録する所が無いのか（土台）、スタッフだけが知る事なのか（AIX の番）、書き方の差なのか（物差し）を
 //      1つずつ決めて数え、多い根から直す。
 import { factTokensOf, type FactKind } from "./edit-diff";
-import type { LayerFlag, LinkStage, MissLayerId } from "./miss-layer";
+import type { LayerFlag, LedgerItem, LinkStage, MissLayerId } from "./miss-layer";
 
 export type FactSide = "conflict" | "draftOnly" | "staffOnly";
 export const FACT_SIDES: readonly FactSide[] = ["conflict", "draftOnly", "staffOnly"];
@@ -252,6 +252,11 @@ export type FactRootTally = {
   /** 見ていない所（項目の数） */
   unseen: Record<string, number>;
   top: { root: FactRootId; n: number } | null;
+  /**
+   * 言い足し（下書きだけが値を足した・スタッフの側に値の差が無い）の独立の札（統括役 01/01 問1＝ア: 根は書き手のまま・朝の表で分けて見せる）。
+   *   conflict＝判定は食い違い（スタッフの値は下書きの値に含まれる）・oneSide＝下書きだけが事実を言った／Found＝足した値が会話か記録にある（言い足し）・Nowhere＝どこにも無い（作った値）
+   */
+  addOn: { conflictFound: number; conflictNowhere: number; oneSideFound: number; oneSideNowhere: number };
 };
 const pct1 = (a: number, b: number): number | null => (b ? Math.round((a / b) * 1000) / 10 : null);
 export function factRootTally(turns: ReadonlyArray<readonly FactRootItem[]>): FactRootTally {
@@ -259,9 +264,14 @@ export function factRootTally(turns: ReadonlyArray<readonly FactRootItem[]>): Fa
   const byLayer: Partial<Record<FactRootLayer, number>> = {};
   const cells = new Map<string, { root: FactRootId; kind: FactKind; side: FactSide; n: number }>();
   const unseen: Record<string, number> = {};
+  const addOn = { conflictFound: 0, conflictNowhere: 0, oneSideFound: 0, oneSideNowhere: 0 };
   let items = 0;
   for (const t of turns) for (const it of t) {
     items++;
+    if (it.why === "draft_value_found" || it.why === "draft_value_nowhere") {
+      const found = it.why === "draft_value_found";
+      if (it.side === "conflict") addOn[found ? "conflictFound" : "conflictNowhere"]++; else addOn[found ? "oneSideFound" : "oneSideNowhere"]++;
+    }
     byRoot[it.root]++;
     const lj = factRootLayerJaOf(it);
     byLayer[lj] = (byLayer[lj] ?? 0) + 1;
@@ -276,7 +286,7 @@ export function factRootTally(turns: ReadonlyArray<readonly FactRootItem[]>): Fa
   return {
     turns: turns.filter((t) => t.length > 0).length, items, covered, coverage: pct1(covered, items), byRoot, byLayer,
     cells: [...cells.values()].sort((a, b) => b.n - a.n || FACT_ROOT_ORDER.indexOf(a.root) - FACT_ROOT_ORDER.indexOf(b.root) || a.kind.localeCompare(b.kind) || a.side.localeCompare(b.side)),
-    unseen, top: top ? { root: top, n: byRoot[top] } : null,
+    unseen, top: top ? { root: top, n: byRoot[top] } : null, addOn,
   };
 }
 
@@ -289,18 +299,45 @@ export function factRootLinesOf(t: FactRootTally, o: { label: string }): string[
   const layers = Object.entries(t.byLayer).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).map(([l, n]) => `${l} ${n}`);
   if (layers.length) lines.push(`    層: ${layers.join("・")}`);
   if (t.cells.length) lines.push(`    根×種類×側: ${t.cells.slice(0, 10).map((c) => `${shortJa(c.root)}×${FACT_KIND_JA[c.kind]}×${FACT_SIDE_JA[c.side]} ${c.n}`).join("／")}`);
+  const ad = t.addOn;
+  if (ad.conflictFound + ad.conflictNowhere + ad.oneSideFound + ad.oneSideNowhere > 0) {
+    lines.push(`    言い足し（下書きだけが値を足した）: 食い違いの形 ${ad.conflictFound + ad.conflictNowhere}（足した値が会話・記録にある ${ad.conflictFound}／どこにも無い ${ad.conflictNowhere}）・下書きだけ ${ad.oneSideFound + ad.oneSideNowhere}（ある ${ad.oneSideFound}／無い ${ad.oneSideNowhere}）`);
+  }
   const un = Object.entries(t.unseen);
   if (un.length) lines.push(`    見ていない所: ${un.map(([k, n]) => `${k} ${n}`).join("・")}`);
   if (t.top) lines.push(`    一番多い根: ${FACT_ROOT_JA[t.top.root]}（${t.top.n}）`);
   return lines;
 }
 
+// ── 一番多い根の台帳の行（【線】fact_root:top_owned_days ≧ 7）──
+/** 事実の根の台帳の行の題の頭（work-items.ts --add で足す行はこの頭で始める）・forecast_leaf の鍵は fact_root/<根>[/<種類>] */
+export const FACT_ROOT_TITLE_HEAD = "事実の根:";
+/**
+ * 一番多い根に台帳の行と持ち主があるか（純関数・miss-layer.missLayerOwnedBy と同じ形）: 閉じていない行で、forecast_leaf が fact_root/<根>（種類付きも可）、
+ *   または題が「事実の根:」で始まり根の名前（括弧の前）を含む行。持ち主の無い行は数えない
+ */
+export function factRootOwnedBy(top: { root: FactRootId } | null, items: readonly LedgerItem[]): LedgerItem | null {
+  if (!top) return null;
+  const key = `fact_root/${top.root}`;
+  const live = items.filter((it) => it.stage !== "done" && it.stage !== "dropped" && !!String(it.owner ?? "").trim());
+  return live.find((it) => it.forecast_leaf === key || String(it.forecast_leaf ?? "").startsWith(`${key}/`))
+    ?? live.find((it) => String(it.title ?? "").startsWith(FACT_ROOT_TITLE_HEAD) && String(it.title ?? "").includes(shortJa(top.root)))
+    ?? null;
+}
+
 /** quality_daily の行（値と本文は入れない・数と鍵だけ） */
 export type FactRootQdRow = { day: string; metric: string; scope: string; value: number | null; n: number; source: string; detail: Record<string, unknown> };
+/** 一番多い根に台帳の行があったか（1/0）と続いた朝の数（miss-layer.ownedDaysOf で数える） */
+export function factRootOwnedQdRows(o: { day: string; scope: string; owned: boolean; days: number; source: string; detail?: Record<string, unknown> }): FactRootQdRow[] {
+  return [
+    { day: o.day, metric: "fact_root:top_owned", scope: o.scope, value: o.owned ? 1 : 0, n: 1, source: o.source, detail: o.detail ?? {} },
+    { day: o.day, metric: "fact_root:top_owned_days", scope: o.scope, value: o.days, n: 1, source: o.source, detail: {} },
+  ];
+}
 export function factRootQdRows(t: FactRootTally, o: { day: string; scope: string; source: string; owned?: { id: number; owner: string | null } | null; extra?: Record<string, unknown> }): FactRootQdRow[] {
   const base = { day: o.day, scope: o.scope, source: o.source };
   return [
-    { ...base, metric: "fact_root:coverage", value: t.coverage, n: t.items, detail: { turns: t.turns, covered: t.covered, byRoot: t.byRoot, byLayer: t.byLayer, unseen: t.unseen, ...(o.extra ?? {}) } },
+    { ...base, metric: "fact_root:coverage", value: t.coverage, n: t.items, detail: { turns: t.turns, covered: t.covered, byRoot: t.byRoot, byLayer: t.byLayer, unseen: t.unseen, addOn: t.addOn, ...(o.extra ?? {}) } },
     { ...base, metric: "fact_root:top", value: t.top?.n ?? 0, n: t.items, detail: t.top ? { root: t.top.root, ja: FACT_ROOT_JA[t.top.root], item: o.owned ?? null } : { root: null } },
     ...FACT_ROOT_ORDER.map((r): FactRootQdRow => ({ ...base, metric: `fact_root:${r}`, value: t.byRoot[r], n: t.items, detail: { ja: FACT_ROOT_JA[r], cells: t.cells.filter((c) => c.root === r).map((c) => ({ kind: c.kind, side: c.side, n: c.n })) } })),
   ];
