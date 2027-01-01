@@ -45,6 +45,8 @@ const partTail = (part?: string | null) => (part ? `-${part}` : "");
 export const solveProblemIdOf = (night: string, i: number) => `fr-${night.replace(/-/g, "").slice(2)}-${String(i + 1).padStart(3, "0")}`;
 export const solveProblemsFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `problems-${night}${partTail(part)}.json`);
 export const solveRunFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `run-${night}${partTail(part)}.json`);
+/** 2027-01-01 統括役（#2247・KB 84c4a643 動線を整える）: 積む1行を画面だけでなく置き場にも残す（画面の切りや流れで失わない・人が写し直さない） */
+export const solveAddFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `add-${night}${partTail(part)}.txt`);
 /** 置き場の番の表の名 → 晩と part（run-<晩>.json・run-<晩>-<part>.json・ほかは null） */
 export function solveRunNameOf(file: string): { night: string; part: string | null } | null {
   const m = /^run-(\d{4}-\d{2}-\d{2})(?:-([a-z0-9]{1,12}))?\.json$/.exec(file);
@@ -127,10 +129,24 @@ export function solveRunCostOf(items: ReadonlyArray<Pick<SolveRunItem, "draft">>
  *   2026-12-27（#1698・統括役 08:5x の決め ②）: env に写しの日 EXAM_DB_SNAPSHOT_DAY=<晩>。写しの日は JST 4時で変わる＝12/26 の晩は本の回・pair が 12-26、
  *   r1・r2（05:35〜）が 12-27 で流れた。晩の全部の回と下ごしらえを同じ写しの日にする（下ごしらえで作った頼みの日と流す回の日をずらさない）
  */
-export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider" | "night">, o: { cwd: string; capUsd: number; owner?: string }): string {
+export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider" | "night">, o: { cwd: string; capUsd: number; owner?: string; carryEnv?: Readonly<Record<string, string>> }): string {
   const inner = solveExamArgsOf(run).join(" ").replace(/"/g, '\\"');
-  const env = Object.entries({ ...solveNightEnvOf(rowProviderOf(run)), EXAM_DB_SNAPSHOT_DAY: run.night }).map(([k, v]) => `${k}=${v}`).join(",");
+  const carry = rowProviderOf(run) === "openai" ? (o.carryEnv ?? {}) : {};
+  const env = Object.entries({ ...solveNightEnvOf(rowProviderOf(run)), EXAM_DB_SNAPSHOT_DAY: run.night, ...carry }).map(([k, v]) => `${k}=${v}`).join(",");
   return `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --night --runner=cmd --label=${run.label} --owner=${o.owner ?? "作業員W2"} --cwd="${o.cwd}" --cap-usd=${o.capUsd} --env=${env} --cmd="${inner}"`;
+}
+
+/**
+ * 2027-01-01 統括役（#2247・KB 84c4a643・efe7e41d）: 竹内さんの OpenAI の足し（EXAM_OPENAI_EXTRA_NIGHT_USD）と晩の上限（EXAM_OPENAI_NIGHT_CAP_USD）を、
+ *   作る時の env に付けていれば積む1行の env にも写す。brain-exam は回の頭でも余りの関所（EXAM_PROVIDER_AUTO=on）を通すので、積む時だけ足しがあっても
+ *   回の頭で「今夜の残り $0」と止まる（01/01 の晩は手で書き足した）。OpenAI の回だけ・数の値だけ（0 より大きい数・それ以外は写さない）。env は書き換えない（その回の1行に付けるだけ）。
+ */
+export const SOLVE_CARRY_ENV_NAMES = ["EXAM_OPENAI_NIGHT_CAP_USD", "EXAM_OPENAI_EXTRA_NIGHT_USD"] as const;
+export function solveCarryEnvOf(env: Readonly<Record<string, string | undefined>>, provider: SolveProvider): Record<string, string> {
+  if (provider !== "openai") return {};
+  const out: Record<string, string> = {};
+  for (const k of SOLVE_CARRY_ENV_NAMES) { const v = String(env[k] ?? "").trim(); if (/^\d+(\.\d+)?$/.test(v) && Number(v) > 0) out[k] = v; }
+  return out;
 }
 
 // ─── 行にする ───────────────────────────────────────────────────────────────────

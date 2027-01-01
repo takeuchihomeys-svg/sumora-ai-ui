@@ -13,7 +13,7 @@
 //   2026-12-31 作業員W2（#2097・竹内さんの答え 2415b490）: 答えが出た＝回全体が OpenAI の回（--provider=openai）は作る所で外さない（出口が本番と同じ OpenAI のモデルへ回す）。
 //     DeepSeek の回は今まで通り外す・写す比べの回（--copy-from）は写す元によらず外す（scripts/lib/full-record-solve-screen.ts の 12/31 の注）
 // 実行:
-//   npx tsx --env-file=.env.local scripts/full-record-solve-build.ts [--night=YYYY-MM-DD] [--sample=3] [--write] [--cost-dir=<brain-exam の results>] [--provider=openai] [--copy-from=deepseek --part=pair] [--cap-usd=4]
+//   npx tsx --env-file=.env.local scripts/full-record-solve-build.ts [--night=YYYY-MM-DD] [--sample=3] [--write] [--cost-dir=<brain-exam の results>] [--provider=openai] [--copy-from=deepseek --part=pair [--copy-part=<元の回の分け>]] [--cap-usd=4]
 //   （--write で置き場と番の表を書く・無ければ数えるだけ。最後に出る係の順番待ちの1行は人が積む＝この台本は積まない・LLM を呼ばない。--cap-usd は出す1行の上限を書き換える）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,7 +27,7 @@ import {
   upcomingNightKeyOf, type SolvePlan, SOLVE_ID_MAX, readSolveTonightRuns, solveIdOffsetOf, solvePartClashOf,
 } from "./lib/full-record-solve";
 import {
-  SOLVE_BUILD_SAMPLE_MAX, parseSolveRun, solveLabelOf, solvePartOf, solveProblemIdOf, solveProblemsFileOf, solveQueueCmdOf, solveRunCostOf, solveRunFileOf, solveRunItemOf, solveSpecOf, solveSpecProblemOf,
+  SOLVE_BUILD_SAMPLE_MAX, parseSolveRun, solveLabelOf, solvePartOf, solveProblemIdOf, solveProblemsFileOf, solveQueueCmdOf, solveRunCostOf, solveRunFileOf, solveAddFileOf, solveCarryEnvOf, solveRunItemOf, solveSpecOf, solveSpecProblemOf,
   type SolveRun, type SolveRunItem,
 } from "./lib/full-record-solve-night";
 import { solveScreenFilterOf, solveScreenLineOf, solveScreeningSkipOf, type SolveScreenIn } from "./lib/full-record-solve-screen";
@@ -81,6 +81,11 @@ async function main() {
   const copyFrom = copyFromRaw ? solveProviderOf(copyFromRaw) : null;
   if (copyFromRaw && !copyFrom) throw new Error(`--copy-from は deepseek か openai（${copyFromRaw}）`);
   if (copyFrom && (copyFrom === provider || !part)) throw new Error("--copy-from は別の送り先から・--part=<名>（比べの回）と一緒に（本の回の置き場を上書きしない）");
+  // 2027-01-01 統括役（台帳 #2247・竹内さん 23時台「DeepSeek も使って連動してできるだけ費用を抑え質も高める」）: 写す元を本の回でなく元の送り先の回の分け（--copy-part=<名>・例 both1）にもできる＝同じ問題を OpenAI と DeepSeek で並べる
+  const cp = solvePartOf(arg("copy-part"));
+  if (cp.why) throw new Error(`--copy-part: ${cp.why}`);
+  const copyPart = cp.part;
+  if (copyPart && !copyFrom) throw new Error("--copy-part は --copy-from と一緒に（写す元の回の分け）");
   // 2026-12-26 作業員W2（統括役 23:00・竹内さんの許し 07d4d82a）: --part だけ（--copy-from なし）＝本の回の続き。--plan --part=<名> の番の表から作る
   //   （本の回の置き場 run-<晩>.json・problems-<晩>.json は書かない＝積んだ本の回の問題を書き換えない）。同じ名の表が別の種類（写した比べの回）なら上書きしない
   const tonightRuns = readSolveTonightRuns(examCacheRoot(), night, provider);
@@ -105,7 +110,7 @@ async function main() {
   const { screeningSignalOfMaterial } = await import("../app/lib/screening-static-texts");
   if (copyFrom) {
     // 比べの回: 別の送り先のその晩の本の回の番の表と問題を、そのまま写す（同じ問題＝比べが公平・DB を読まない）
-    const srcRunFile = solveRunFileOf(root, night, copyFrom);
+    const srcRunFile = solveRunFileOf(root, night, copyFrom, copyPart);
     if (!existsSync(srcRunFile)) throw new Error(`写す元の番の表が無い（${srcRunFile}）`);
     const src = parseSolveRun(JSON.parse(readFileSync(srcRunFile, "utf8")));
     if (!src.run) throw new Error(`写す元の番の表: ${src.why}（${srcRunFile}）`);
@@ -189,7 +194,10 @@ async function main() {
     writeFileSync(solveRunFileOf(root, night, provider, part), JSON.stringify(run, null, 1));
     console.log(`  書いた: ${problemsFile}（伏せた問題 ${items.length}）／${solveRunFileOf(root, night, provider, part)}（番の表・本文なし）`);
     if (!guard.ok || !spareOk) { console.log(`  積む1行は出さない（${!guard.ok ? "夜の回の守りが断る" : "OpenAI の余りの関所が通らない"}）＝積まずに報告`); process.exitCode = 3; return; }
-    console.log(`  解く（統括役の OK の晩に係へ積む・この台本は積まない）: ${solveQueueCmdOf(run, { cwd: fwd(process.cwd()), capUsd })}`);
+    // 2027-01-01 統括役（#2247・KB 84c4a643）: 竹内さんの足しの env を1行に写す・--write の時は1行を置き場（add-<晩>[-<分け>].txt）にも残す
+    const addLine = solveQueueCmdOf(run, { cwd: fwd(process.cwd()), capUsd, carryEnv: solveCarryEnvOf(process.env, provider) });
+    console.log(`  解く（統括役の OK の晩に係へ積む・この台本は積まない）: ${addLine}`);
+    if (flag("write")) { const af = solveAddFileOf(root, night, provider, part); writeFileSync(af, addLine + "\n"); console.log(`  積む1行を書いた: ${af}`); }
     console.log(`  行にする（解いた後・LLM 0）: npx tsx scripts/full-record-solve.ts --collect --night=${night}${provider === "openai" ? " --provider=openai" : ""}${part ? ` --part=${part}` : ""} --write → --summarize --write${provider === "openai" ? " --provider=openai" : ""}`);
   } else console.log(flag("write") ? "  作れた問題が0＝書かない" : "  （数えるだけ・書く時は --write）");
 }

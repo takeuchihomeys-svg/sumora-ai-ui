@@ -476,7 +476,7 @@ t("本物の外れの表の作り: 名簿は main の組の頭で1回（関所�
     assert.match(fb, /profileOk: \{ brain: !!pv\.brain, writer: !!pv\.writer \}, skip: null, capUsd,\n  \}\);/);
     const capAt = fb.indexOf("const capUsd = capOverride ?? est.capUsd ?? 0.5;");
     const checkAt = fb.indexOf("const sc = await openaiSpareCheck(sb, items.length, drafts, capUsd);");
-    const queueAt = fb.indexOf("solveQueueCmdOf(run, { cwd: fwd(process.cwd()), capUsd })");
+    const queueAt = fb.indexOf("solveQueueCmdOf(run, { cwd: fwd(process.cwd()), capUsd, carryEnv"); // 2027-01-01 統括役（#2247）: 足しの env を写す口を足した（上限は同じ capUsd）
     assert.ok(capAt > 0 && checkAt > capAt && queueAt > checkAt, `上限を決めてから確かめ・同じ上限で積む ${capAt} ${checkAt} ${queueAt}`);
   });
 }

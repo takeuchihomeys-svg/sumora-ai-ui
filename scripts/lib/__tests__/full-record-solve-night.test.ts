@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   SOLVE_BUILD_SAMPLE_MAX, SOLVE_COLLECT_SKIP, SOLVE_DRAFT_ADDON_USD, SOLVE_DRAFT_BRAIN_AIX, SOLVE_PROBLEM_TYPE,
-  parseSolveRun, solveDraftWanted, solveExamArgsOf, solveLabelOf, solveProblemIdOf, solveQueueCmdOf, solveRowsOf, solveRunCostOf, solveRunItemOf,
+  parseSolveRun, solveDraftWanted, solveExamArgsOf, solveLabelOf, solveProblemIdOf, solveQueueCmdOf, solveRowsOf, solveRunCostOf, solveRunItemOf, solveCarryEnvOf, solveAddFileOf,
   solveSpecOf, solveSpecProblemOf, solveStaffTextsOf, solveTextOf, type SolveResultIn, type SolveRun,
 } from "../full-record-solve-night";
 import { FULL_RECORD_SOLVE_VERSION, agreeOfRow, parseSolveLines, solveAgreeOf, solveBrainOf, solveGoldOf, solveGroupOf, solveKeyOf, solveSummaryOf, type SolvePick, type SolveTurnIn } from "../full-record-solve";
@@ -203,13 +203,13 @@ t("数え（朝の1行の元）: 文の欄は返信の番で測れた行だけ�
   assert.equal(s.items.text.k, 2);
 });
 
-t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試しだけ・書くのは置き場と番の表の2つ・spec と problems.json は書かない", () => {
+t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試しだけ・書くのは置き場と番の表と積む1行の3つ・spec と problems.json は書かない", () => {
   const src = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n"); // 取り出しで CRLF になる手元（core.autocrlf）でも同じ
   assert.ok(!/setupLlmTest|llm-test-harness|deepseek-client|anthropic|embedding|generate-reply|llm-alt-provider|from "openai"|new OpenAI\(/i.test(src), "LLM・埋め込みの入口が無い（送り先の名の openai と余りの関所の読みは LLM を呼ばない）");
   assert.ok(src.indexOf("SOLVE_BUILD_SAMPLE_MAX") > 0 && src.indexOf("SOLVE_BUILD_SAMPLE_MAX)") < src.indexOf("createClient(url"), "昼の守りは DB の前");
   assert.equal(SOLVE_BUILD_SAMPLE_MAX, 5);
-  assert.equal((src.match(/writeFileSync\(/g) ?? []).length, 2);
-  assert.ok(/writeFileSync\(problemsFile,/.test(src) && /writeFileSync\(solveRunFileOf\(root, night, provider, part\),/.test(src));
+  assert.equal((src.match(/writeFileSync\(/g) ?? []).length, 3); // 2027-01-01 統括役（#2247）: 3つ目＝積む1行の置き場（add-<晩>.txt・solveAddFileOf）
+  assert.ok(/writeFileSync\(problemsFile,/.test(src) && /writeFileSync\(solveRunFileOf\(root, night, provider, part\),/.test(src) && /writeFileSync\(af, addLine/.test(src));
   // 送り先（B）: 守りか OpenAI の余りの関所が断ったら積む1行を出さない＝1行より前で止める・OpenAI の余りの関所は DB の読みだけ（中で読む）
   assert.ok(src.indexOf("if (!guard.ok || !spareOk)") > 0 && src.indexOf("if (!guard.ok || !spareOk)") < src.indexOf("solveQueueCmdOf(run, {"), "断られた時は1行の前で止める");
   assert.match(src, /await import\("\.\/lib\/exam-openai-spare-read"\)/);
@@ -537,6 +537,30 @@ t("台本の配線（構造・止めた名札）: --collect が <label>.blocked.
   assert.match(String(why(col.replace("if (!blk.has)", "if (true)"))), /無い時だけ/);
   assert.match(String(why(col.replace("...(blockedOf ? { blocked: blockedOf } : {})", ""))), /付け直しに名札/);
   assert.match(String(why(col.replace("if ((mm.has || blk.has) && existsSync(sf))", "if (mm.has && existsSync(sf))"))), /名札だけの記録/);
+});
+
+// 2027-01-01 統括役（#2247・KB 84c4a643 動線を整える）: 竹内さんの足しの env を積む1行に写す・1行を置き場にも残す
+t("積む1行に竹内さんの足しを写す: OpenAI の回だけ・数の値だけ・DeepSeek の回には付けない・作る台本が同じ口で写して置き場に書く", () => {
+  const env = { EXAM_OPENAI_NIGHT_CAP_USD: "50", EXAM_OPENAI_EXTRA_NIGHT_USD: "40.5", OTHER: "1" };
+  assert.deepEqual(solveCarryEnvOf(env, "openai"), { EXAM_OPENAI_NIGHT_CAP_USD: "50", EXAM_OPENAI_EXTRA_NIGHT_USD: "40.5" });
+  assert.deepEqual(solveCarryEnvOf(env, "deepseek"), {}, "DeepSeek の回は OpenAI の足しを持たない");
+  assert.deepEqual(solveCarryEnvOf({ EXAM_OPENAI_NIGHT_CAP_USD: "off", EXAM_OPENAI_EXTRA_NIGHT_USD: "0" }, "openai"), {}, "数でない・0 は写さない");
+  assert.deepEqual(solveCarryEnvOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "5,X=1" }, "openai"), {}, "区切りの字を混ぜた値は写さない（--env を壊さない）");
+  const o = solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4, carryEnv: solveCarryEnvOf(env, "openai") });
+  const envPart = /--env=(\S+)/.exec(o)?.[1] ?? "";
+  assert.ok(envPart.split(",").includes("EXAM_OPENAI_NIGHT_CAP_USD=50") && envPart.split(",").includes("EXAM_OPENAI_EXTRA_NIGHT_USD=40.5"), envPart);
+  assert.ok(envPart.split(",").includes("EXAM_PROVIDER_AUTO=on"), "送り先の env は残す");
+  const d = solveQueueCmdOf(RUN, { cwd: "C:/wt/x", capUsd: 0.5, carryEnv: { EXAM_OPENAI_EXTRA_NIGHT_USD: "50" } });
+  assert.ok(!d.includes("EXAM_OPENAI_EXTRA_NIGHT_USD"), "DeepSeek の回の1行には口で渡しても付けない");
+  assert.equal(solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4 }), solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4, carryEnv: {} }), "足しが無ければ今まで通り");
+  const root = "C:/r";
+  assert.ok(solveAddFileOf(root, "2027-01-01", "openai", "both1").replace(/\\/g, "/").endsWith("full-record-solve-openai/add-2027-01-01-both1.txt"));
+  assert.equal(join(solveAddFileOf(root, "2027-01-01", "openai"), ".."), join(solveRunFileOf(root, "2027-01-01", "openai"), ".."), "番の表と同じ置き場");
+  const fb = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(fb, /const addLine = solveQueueCmdOf\(run, \{ cwd: fwd\(process\.cwd\(\)\), capUsd, carryEnv: solveCarryEnvOf\(process\.env, provider\) \}\);/);
+  assert.ok(fb.indexOf("writeFileSync(af, addLine") > fb.indexOf("const addLine"), "書くのは出す1行と同じ字");
+  assert.ok(fb.indexOf("if (!guard.ok || !spareOk)") < fb.indexOf("const addLine"), "断られた時は1行を出さず置き場にも書かない");
+  assert.match(fb, /const copyPart = cp\.part;/); assert.match(fb, /solveRunFileOf\(root, night, copyFrom, copyPart\)/);
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);
