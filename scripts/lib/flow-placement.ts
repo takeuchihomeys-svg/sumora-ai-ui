@@ -229,6 +229,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   // ── 下流: 物差しと試験
   CONDUCTOR_INTAKE_DS_COMPARE: "next", // #2143 竹内さんの決め 75da346a（11/04）入口の統括の最初の読みを記録だけの間 5番に1番 DeepSeek でも読んで比べる＝比べの記録（入口の手そのものは CONDUCTOR_INTAKE の地図の行）（2026-12-31 統括役）
   LINE_WATCH_MONEY_SAME: "next", // #1575
+  LINE_WATCH_MISS_CAUSE_FACT_ROOT: "next", // #2221 外れの原因の事実の根
   REPLY_MATCH_BURST_ROUTE: "next", // #1436
   SHADOW_SCORE_REPLY_ON: "next", // #1592
   BRAIN_SHADOW_OPENAI_STAGE_UP: "next", // #2185 竹内さんの決め 1986c79e: 段上げの候補だけ影の比べを本番と同じ OpenAI で off と on（影の送り先だけ・本番の答え・材料は変えない・2027-01-01 作業員W1）

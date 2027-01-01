@@ -21,6 +21,7 @@
 //     物差しの揺れだけ（measure）→ C にしない（次の分けへ）／ 分からない・根が無い → C のまま（今までと同じ）
 import { staffFactsOf } from "./line-watch-judge";
 import type { FactRootId } from "./fact-root";
+import { stagedOnGlobal } from "./staged-global";
 
 export type MissCause = "F1" | "F2" | "F3" | "F4" | "C" | "W" | "D" | "N" | "要読む:A/B" | "要読む:E";
 export const MISS_CAUSE_JA: Record<MissCause, string> = {
@@ -37,7 +38,8 @@ export const MISS_CAUSE_JA: Record<MissCause, string> = {
 };
 
 /** 食い違いを根で分け直すスイッチ（既定 off） */
-export const missCauseFactRootOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.LINE_WATCH_MISS_CAUSE_FACT_ROOT ?? "").trim().toLowerCase() === "on";
+// 2027-01-01 統括役（束の試験 stage-coverage・switch-mark-coverage）: 段階で読む（stagedOn の名簿 switch-stage.ts・既定 off）。記録の分けだけで材料に入らない
+export const missCauseFactRootOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => stagedOnGlobal("LINE_WATCH_MISS_CAUSE_FACT_ROOT", env);
 /** 根の1つ（値は持たない） */
 export type MissFactRoot = { kind: string; side: string; root: FactRootId; why?: string };
 const FOUNDATION_ROOT: ReadonlySet<FactRootId> = new Set(["no_foundation", "not_captured", "not_loaded"]);
