@@ -270,6 +270,25 @@ export function onReadyBreakdown(rs: readonly OnReady[], top = 4): OnReadyBreakd
   };
 }
 
+/**
+ * 印が無い訳（根の分け・純）。11/27 の統括役の決め③「新しい既定 off の部品には材料の印」を守る点検（scripts/lib/switch-mark-coverage.ts の offSwitchesInCode）は
+ *   app/lib の `env.X === "on"` の読みだけを拾う。12/16 から増えた段で読む形（stagedOn("X")・stagedOnGlobal("X")）は点検に入らない＝印なしでも止まらない。
+ *   01/02 の本番: 候補の印なし 88 のうち 段で読む 47・許しの一覧（11/27 の今ある物）23・app に無い（試験の道具など）10・ほか 8。
+ *   段で読む既定 off のうち印も許しも無い物は全体で 200（名簿 STAGED_SWITCHES の既定 off 440 のうち）
+ */
+export type MarkGuard = "allowlist" | "staged_outside" | "env_checked" | "not_in_app" | "other";
+export const MARK_GUARD_JA: Readonly<Record<MarkGuard, string>> = {
+  allowlist: "許しの一覧（11/27 の今ある物・警告だけ）", staged_outside: "段で読む（印の点検の外）", env_checked: "env で読む（点検の中・新しければ試験で止まる）",
+  not_in_app: "app に無い（試験の道具など・本番の部品でない）", other: "ほかの読み方",
+};
+export function markGuardOf(sw: string, o: { allow: ReadonlySet<string>; envChecked: ReadonlySet<string>; stagedRead: ReadonlySet<string>; inApp: ReadonlySet<string> }): MarkGuard {
+  if (o.allow.has(sw)) return "allowlist";
+  if (o.envChecked.has(sw)) return "env_checked";
+  if (o.stagedRead.has(sw)) return "staged_outside";
+  if (!o.inApp.has(sw)) return "not_in_app";
+  return "other";
+}
+
 /** 朝の1枚・報告の行（数と訳の型だけ・題や会話は出さない） */
 export function onReadyLines(b: OnReadyBreakdown): string[] {
   const outs = (Object.keys(ON_OUT_JA) as OnOutWhy[]).filter((k) => b.out[k]).map((k) => `${ON_OUT_JA[k].split("（")[0].split("＝")[0]} ${b.out[k]}`);

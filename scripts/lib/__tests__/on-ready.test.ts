@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE,
+  onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA,
   ON_CHECKS, ON_CHECK_JA, ON_GATE_MAP, ON_OUT_JA, type OnReadyFacts,
 } from "../on-ready";
 
@@ -191,6 +191,17 @@ t("⑥ の前の親の付け替え: 作ったまま off を集めただけの束
   assert.equal(st2ParentFor({ id: 4, parent_id: null }, byId).row.parent_id, null);
   assert.equal(st2ParentFor({ id: 5, parent_id: 99 }, byId).row.parent_id, 99, "親が読めない時はそのまま");
   assert.ok(!ST2_COLLECT_BUNDLE_RE.test("束: 作ったまま off の見直し"), "本数の無い題は集めた束でない");
+});
+
+t("印が無い訳: 許し → env の点検 → 段で読む → app に無い → ほか の順", () => {
+  const o = { allow: new Set(["A_SW", "B_SW"]), envChecked: new Set(["B_SW", "C_SW"]), stagedRead: new Set(["C_SW", "D_SW"]), inApp: new Set(["A_SW", "B_SW", "C_SW", "D_SW", "E_SW"]) };
+  assert.equal(markGuardOf("A_SW", o), "allowlist");
+  assert.equal(markGuardOf("B_SW", o), "allowlist");
+  assert.equal(markGuardOf("C_SW", o), "env_checked");
+  assert.equal(markGuardOf("D_SW", o), "staged_outside");
+  assert.equal(markGuardOf("E_SW", o), "other");
+  assert.equal(markGuardOf("F_SW", o), "not_in_app");
+  for (const k of ["allowlist", "staged_outside", "env_checked", "not_in_app", "other"] as const) assert.ok(MARK_GUARD_JA[k], k);
 });
 
 t("外の訳の名簿と onOutOf の返す字がそろう", () => {

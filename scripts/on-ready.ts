@@ -15,7 +15,7 @@
 //     正解の時点 …… --timing の時だけ messages（竹内さんの正解の効く問題ごとに、お客様の番の後・最初のスタッフの通の前のお客様の通を数える）
 // 実行: npx tsx --env-file=.env.local scripts/on-ready.ts [--exam-dir=<scripts/brain-exam の場所>] [--st2=<file>] [--timing] [--json=<出力>]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runOffBacklog } from "./off-backlog";
 import { materialLackLine } from "./lib/off-backlog";
@@ -23,7 +23,9 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load";
 import { isOwnerStandard, validLabelOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
-import { onReadyOf, onReadyBreakdown, onReadyLines, goldShiftOf, ON_GATE_MAP, ON_CHECK_MARK, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
+import { offSwitchesInDir } from "./lib/switch-mark-coverage";
+import { loadAllowlist } from "./audit-switch-marks";
+import { onReadyOf, onReadyBreakdown, onReadyLines, goldShiftOf, markGuardOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -32,6 +34,14 @@ const readJson = <T>(p: string): T | null => { try { return existsSync(p) ? (JSO
 
 type LifeRowLite = { sw: string; code: string | null; seen?: string; mark: string | null; reachedN: number | null };
 type Problem = { id: string; conv?: string | null; at?: string | null; staffDelayMin?: number | null } & Record<string, unknown>;
+
+/** app の下の .ts/.tsx の中身（印が無い訳の分け: 段で読む名・app に出る名） */
+function appCode(dir = "app"): string {
+  const out: string[] = [];
+  const walk = (d: string) => { for (const f of readdirSync(d)) { if (f === "__tests__" || f === "node_modules") continue; const p = join(d, f); let st; try { st = statSync(p); } catch { continue; } if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { out.push(readFileSync(p, "utf8")); } catch { /* 読めない */ } } } };
+  try { walk(dir); } catch { /* 無い */ }
+  return out.join("\n");
+}
 
 /** 正解の時点のずれ（竹内さんの正解の効く問題だけ・1問1回の軽い読み） */
 async function goldShifts(sb: SupabaseClient, ps: readonly Problem[]): Promise<Map<string, number | null>> {
@@ -104,6 +114,16 @@ async function main() {
   const rs = facts.map(onReadyOf);
   const b = onReadyBreakdown(rs);
   console.log(onReadyLines(b).join("\n"));
+  // 印が無い訳（根の分け）: 11/27 の印の点検（env で読む形だけ）の外に、段で読む既定 off がある
+  const code = appCode();
+  const stagedRead = new Set([...code.matchAll(/\b[a-zA-Z]*[Ss]taged\w*\(\s*"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]));
+  const envChecked = new Set(offSwitchesInDir(join("app", "lib")));
+  const allow = loadAllowlist();
+  const markless = rs.filter((r, i) => r.candidate && !facts[i].mark && r.switchName);
+  const inApp = new Set(markless.map((r) => r.switchName!).filter((n) => new RegExp(`(?<![A-Z0-9_])${n}(?![A-Z0-9_])`).test(code)));
+  const guards = new Map<MarkGuard, number>();
+  for (const r of markless) { const g = markGuardOf(r.switchName!, { allow, envChecked, stagedRead, inApp }); guards.set(g, (guards.get(g) ?? 0) + 1); }
+  console.log(`  候補の印なし ${markless.length} の訳: ${[...guards].sort((a, c) => c[1] - a[1]).map(([g, n]) => `${MARK_GUARD_JA[g]} ${n}`).join("・")}`);
   console.log(`  材料: switch-life ${life.size}・効きの判定 ${eff.size}・正解の札 ${labels ? Object.keys(labels.labels ?? {}).length : "読めない"}・問題 ${problems?.length ?? "読めない"}・第2の竹内の見立て ${st2.size}・確認待ちのスイッチ ${pending.size}・影で負け ${shadow.size}・段が効かない ${hold.size}・正解の時点 ${shifts ? `読んだ ${[...shifts.values()].filter((x) => x != null).length}/${goldIds.length}（ずれ ${[...shifts.values()].filter((x) => (x ?? 0) > 0).length}）` : "読んでいない（--timing）"}`);
   console.log(`  今の門が見ている点検: ${ON_GATE_MAP.map((g) => `${g.id}=${[...g.sees.map((c) => ON_CHECK_MARK[c]), ...g.partial.map((c) => `(${ON_CHECK_MARK[c]})`)].join("") || "なし"}`).join("・")}`);
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at: new Date(now).toISOString(), breakdown: b, rows: rs.map((r, i) => ({ ...r, facts: { ...facts[i], effectIds: facts[i].effectIds.length, ownerGoldIds: facts[i].ownerGoldIds?.length ?? null, goldShiftIds: facts[i].goldShiftIds?.length ?? null } })) }, null, 1));
