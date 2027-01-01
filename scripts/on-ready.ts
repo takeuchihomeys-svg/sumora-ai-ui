@@ -28,6 +28,7 @@ import { loadAllowlist } from "./audit-switch-marks";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
 import { effectSourceCounts, EFFECT_TARGET_SOURCES, EFFECT_TARGET_SOURCE_JA } from "./lib/effect-targets";
+import { dutyTableCounts, DUTY_TABLE_KIND_JA } from "./lib/duty-table-of";
 import { onReadyOf, onReadyBreakdown, onReadyLines, goldShiftOf, markGuardOf, effectVerdictOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
 
 const argv = process.argv.slice(2);
@@ -108,7 +109,7 @@ async function main() {
       effect: sw ? effectVerdictOf({ fromFile: eff.get(sw), agg: aggRows.get(sw), mark }) : null,
       inCode: !l ? null : l.code === "absent" ? false : l.code ? true : l.seen === "app" ? true : l.seen === "none" ? false : null,
       materialLack: materialLackLine(`${v.row.blocker ?? ""} ${v.row.exam_result ?? ""} ${(v.row.next_step ?? "").split("\n")[0]}`),
-      inDutyTable: v.inTable,
+      inDutyTable: v.inTable, dutyWhy: sw && !v.inTable ? (() => { const d = off.duty.get(sw); return d ? DUTY_TABLE_KIND_JA[d.kind] : null; })() : null,
       reachHold: sw ? hold.get(sw) ?? null : null,
       reachedN: l?.reachedN ?? null,
       staged: !!sw && staged.has(sw), ownerPending: !!sw && pending.has(sw),
@@ -123,6 +124,9 @@ async function main() {
   const effSrc = (i: number) => (facts[i].switchName ? off.effSrc.get(facts[i].switchName!) : undefined);
   const firstSrc = (i: number) => { const e = effSrc(i); return e?.ids.length ? e.from[e.ids[0]] : null; };
   const es = effectSourceCounts(rs.map((r, i) => (r.candidate ? effSrc(i) : undefined)).filter((x): x is NonNullable<typeof x> => !!x));
+  // 受け持ち表に行が無い訳（候補だけ・種類ごと・#2253 の3歩目）
+  const dutyLack = dutyTableCounts(rs.map((r, i) => (r.candidate && facts[i].switchName ? off.duty.get(facts[i].switchName!) : undefined)).filter((x): x is NonNullable<typeof x> => !!x));
+  console.log(`  候補の受け持ち表に行が無い訳: ${dutyLack.map((x) => `${DUTY_TABLE_KIND_JA[x.kind]} ${x.n}`).join("・") || "なし"}`);
   console.log(`  候補の効く問題の当て先の出どころ: ${EFFECT_TARGET_SOURCES.map((k) => `${EFFECT_TARGET_SOURCE_JA[k]} ${es[k]}`).join("・")}・無い ${es.none}`);
   // 印が無い訳（根の分け）: 11/27 の印の点検（env で読む形だけ）の外に、段で読む既定 off がある
   const code = appCode();
@@ -136,6 +140,6 @@ async function main() {
   console.log(`  候補の印なし ${markless.length} の訳: ${[...guards].sort((a, c) => c[1] - a[1]).map(([g, n]) => `${MARK_GUARD_JA[g]} ${n}`).join("・")}`);
   console.log(`  材料: switch-life ${life.size}・効きの判定 ${eff.size}・正解の札 ${labels ? Object.keys(labels.labels ?? {}).length : "読めない"}・問題 ${problems?.length ?? "読めない"}・第2の竹内の見立て ${st2.size}・確認待ちのスイッチ ${pending.size}・影で負け ${shadow.size}・段が効かない ${hold.size}・正解の時点 ${shifts ? `読んだ ${[...shifts.values()].filter((x) => x != null).length}/${goldIds.length}（ずれ ${[...shifts.values()].filter((x) => (x ?? 0) > 0).length}）` : "読んでいない（--timing）"}`);
   console.log(`  今の門が見ている点検: ${ON_GATE_MAP.map((g) => `${g.id}=${[...g.sees.map((c) => ON_CHECK_MARK[c]), ...g.partial.map((c) => `(${ON_CHECK_MARK[c]})`)].join("") || "なし"}`).join("・")}`);
-  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at: new Date(now).toISOString(), breakdown: b, rows: rs.map((r, i) => ({ ...r, facts: { ...facts[i], effectIds: facts[i].effectIds.length, effectFrom: firstSrc(i), ownerGoldIds: facts[i].ownerGoldIds?.length ?? null, goldShiftIds: facts[i].goldShiftIds?.length ?? null } })) }, null, 1));
+  if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ at: new Date(now).toISOString(), breakdown: b, rows: rs.map((r, i) => ({ ...r, facts: { ...facts[i], effectIds: facts[i].effectIds.length, effectFrom: firstSrc(i), dutyKind: facts[i].switchName ? off.duty.get(facts[i].switchName!)?.kind ?? null : null, ownerGoldIds: facts[i].ownerGoldIds?.length ?? null, goldShiftIds: facts[i].goldShiftIds?.length ?? null } })) }, null, 1));
 }
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/on-ready.ts")) main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });

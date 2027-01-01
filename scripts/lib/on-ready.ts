@@ -60,6 +60,8 @@ export type OnReadyFacts = {
   materialLack: boolean;
   /** 受け持ち表に行がある（off-backlog の inTable＝統括が数える部品） */
   inDutyTable: boolean;
+  /** 受け持ち表に行が無い訳（scripts/lib/duty-table-of.ts の種類の字・#2253 の3歩目）。無ければ前の字 */
+  dutyWhy?: string | null;
   // ③ 連携
   /** 段が効かない・要確認の訳（stage-up-candidates-load.stageUpHold）。null＝関所なし */
   reachHold: string | null;
@@ -132,12 +134,12 @@ export function examCheckOf(f: Pick<OnReadyFacts, "effectIds" | "ownerGoldIds" |
 }
 
 /** ② 土台: 部品がコードにある・台帳に材料の欠けの字が無い・受け持ち表に行がある */
-export function baseCheckOf(f: Pick<OnReadyFacts, "inCode" | "materialLack" | "inDutyTable">): OnCheck {
+export function baseCheckOf(f: Pick<OnReadyFacts, "inCode" | "materialLack" | "inDutyTable" | "dutyWhy">): OnCheck {
   const lack: string[] = [], unknown: string[] = [];
   if (f.inCode === false) lack.push("コードに名前が無い（作業場所の枝に残ったまま・名前が変わった）");
   else if (f.inCode == null) unknown.push("コードに名前があるか分からない");
   if (f.materialLack) lack.push("台帳の文に材料・土台の欠け");
-  if (!f.inDutyTable) lack.push("受け持ち表に行が無い（統括が数えない部品）");
+  if (!f.inDutyTable) lack.push(`受け持ち表に行が無い（${f.dutyWhy ?? "統括が数えない部品"}）`);
   return fold(lack, unknown, "コードにある・材料の欠けの字なし・受け持ち表にある");
 }
 

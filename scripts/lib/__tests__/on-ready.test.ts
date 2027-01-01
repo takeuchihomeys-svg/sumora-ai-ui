@@ -68,6 +68,10 @@ t("② コードに無い・材料の欠け・受け持ち表に無い", () => {
   assert.equal(baseCheckOf(good({ inCode: null })).state, "unknown");
   assert.equal(baseCheckOf(good({ materialLack: true })).state, "lack");
   assert.equal(baseCheckOf(good({ inDutyTable: false })).state, "lack");
+  // 2027-01-02 W2（#2253 の3歩目）: 行が無い訳の字を入れる・訳が無ければ前の字
+  assert.deepEqual(baseCheckOf(good({ inDutyTable: false, dutyWhy: "材料の印はあるが、部品の表（OWN_ROWS）に行が無い" })).parts, ["受け持ち表に行が無い（材料の印はあるが、部品の表（OWN_ROWS）に行が無い）"]);
+  assert.deepEqual(baseCheckOf(good({ inDutyTable: false })).parts, ["受け持ち表に行が無い（統括が数えない部品）"]);
+  assert.equal(whyKindOf("受け持ち表に行が無い（材料の印はあるが、部品の表（OWN_ROWS）に行が無い）"), whyKindOf("受け持ち表に行が無い（統括が数えない部品）"));
 });
 
 t("③ 段が効かない・印が立たない・届いた0・印が無い", () => {
