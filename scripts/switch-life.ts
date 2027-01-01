@@ -20,7 +20,8 @@ import { stageText } from "../app/lib/rollout";
 import { scanStageReach, tableReaches } from "./lib/stage-coverage";
 import type { ExamDictionary } from "./lib/exam-dictionary";
 import { readRunsWithMarks } from "./build-exam-dictionary";
-import { codeUnreadWhyOf, lifeLedgerTitle, lifeLine, lifeMorningLine, lifeRowOf, ownerPurposeFromCode, type LifeLedger, type LifeRow } from "./lib/switch-life";
+import { codeUnreadWhyOf, lifeLedgerTitle, lifeLine, lifeMorningLine, lifeRowOf, ownerPurposeFromCode, pickLifeLedger, type LifeLedger, type LifeLedgerFrom, type LifeRow } from "./lib/switch-life";
+import { swNameRe, titleRowKind } from "./lib/retired-live";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -48,6 +49,24 @@ async function main() {
   const { data: wi, error: wiErr } = await sb.from("work_items").select("id, title, stage, owner, switch_name, switch_default, exam_result, exam_labels, kb_ids, next_step, blocker, requested_at").not("switch_name", "is", null).limit(3000);
   if (wiErr) throw new Error(`work_items: ${wiErr.message}`);
   const ledgerOf = new Map<string, LifeLedger>(); for (const r of (wi ?? []) as Array<LifeLedger & { switch_name: string }>) { const prev = ledgerOf.get(r.switch_name); if (!prev || r.id > prev.id) ledgerOf.set(r.switch_name, r); }
+  // 2027-01-02 作業員W1（統括役の決め #2267・既定は今まで通り）: --pick=open-part の時だけ、名前を持つ行が閉じている名前は開いた部品の行（題に名前・switch_name が空）を選ぶ
+  //   （scripts/lib/switch-life.ts pickLifeLedger の頭）。開いた行は名前で絞った軽い読み（20本ずつ・題だけ）
+  const ledgerFrom = new Map<string, LifeLedgerFrom>();
+  if (arg("pick") === "open-part") {
+    const closed = [...ledgerOf.values()].filter((l) => l.stage === "dropped" || l.stage === "done").map((l) => (l as LifeLedger & { switch_name: string }).switch_name);
+    for (let i = 0; i < closed.length; i += 20) {
+      const part = closed.slice(i, i + 20);
+      const { data, error } = await sb.from("work_items").select("id, title, stage, owner, switch_name, switch_default, exam_result, exam_labels, kb_ids, next_step, blocker, requested_at").is("switch_name", null).not("stage", "in", "(dropped,done)").or(part.map((n) => `title.ilike.%${n}%`).join(",")).limit(500);
+      if (error) throw new Error(`work_items（開いた部品の行）: ${error.message}`);
+      for (const sw of part) {
+        const re = swNameRe(sw);
+        const parts = ((data ?? []) as LifeLedger[]).filter((w) => re.test(w.title ?? "") && titleRowKind({ switch_name: null, title: w.title }) === "部品の行");
+        const p = pickLifeLedger(ledgerOf.get(sw) ?? null, parts);
+        ledgerFrom.set(sw, p.from); if (p.ledger) ledgerOf.set(sw, { ...p.ledger, switch_name: sw } as LifeLedger); // 下の names は switch_name を読む＝名前を持たせる（台帳には書かない）
+      }
+    }
+    console.log(`[life] --pick=open-part: 閉じた行の名前 ${closed.length}・開いた部品の行に替えた ${[...ledgerFrom.values()].filter((x) => x === "open_part").length}`);
+  }
   // 対象: コードで既定 off／段階 の物と、台帳で既定 off／記録だけ の物
   const names = [...new Set([...[...code.defaults].filter(([, d]) => d === "off" || d === "staged").map(([n]) => n), ...[...ledgerOf.values()].filter((l) => l.switch_default !== "on").map((l) => (l as LifeLedger & { switch_name: string }).switch_name)])].sort();
   // 設計知見: 名前の出る現行の行の id（題と本文から名前で絞る・id と名前だけ持ち帰る）
@@ -117,6 +136,7 @@ async function main() {
       mark: SWITCH_TARGET_MARK[sw] ?? def?.mark ?? null, dictN: dict?.switches[sw]?.withMaterial?.length ?? 0, effN: def?.eff?.length ?? 0, ragN: ragSet.size,
       lastExam: lastExam.get(sw) ?? null, reachedN: reachedOf.has(sw) ? reachedOf.get(sw)!.size : null,
       kbIds: [...new Set([...(ledger?.kb_ids ?? []).map((x) => String(x).slice(0, 8)), ...(kbOf.get(sw) ?? [])])],
+      ...(ledgerFrom.has(sw) ? { ledgerFrom: ledgerFrom.get(sw) } : {}),
     }, nowIso);
   });
   // 作った日: 候補の行だけ git の pickaxe（-S・1つ 6〜8秒）で名前が最初に入った commit の日を引き、<exam-cache>/switch-life-born.json に覚える（2回目からは読むだけ）。

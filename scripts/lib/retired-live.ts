@@ -61,12 +61,6 @@ export function groupDeadChildren(groupOn: ReadonlySet<string>, parentOn: (name:
   return out.sort((a, b) => (a.parent + a.child).localeCompare(b.parent + b.child));
 }
 
-/** コードの1行が「off でなければ on」で読む（既定 on）か。rule-code-drift.scanCodeDefaults が読めない入れ子の形（env.X ?? (env.NEXT_PUBLIC_X ?? "")）を拾う */
-export function readsAsDefaultOn(sw: string, src: string): boolean {
-  const re = new RegExp(`env\\.${sw}(?![A-Z0-9_])`);
-  return src.split(/\r?\n/).some((l) => re.test(l) && /!==\s*["'`]off["'`]/.test(l) && !/===\s*["'`]on["'`]/.test(l));
-}
-
 /** 型に分ける（listed＝段の名簿 STAGED_SWITCHES にある名前） */
 export function classifyRetiredLive(rows: ReadonlyArray<RetiredLiveLife>, mentions: ReadonlyMap<string, Mention>, dead: ReadonlyArray<DeadChild>, listed: ReadonlySet<string>): RetiredLiveRow[] {
   return rows.map((r) => {

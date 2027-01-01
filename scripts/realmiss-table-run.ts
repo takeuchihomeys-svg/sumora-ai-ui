@@ -30,7 +30,7 @@ import { countsText, decideNearPrep, markNearRan, movePrepResults, nearPrepArgv,
 import { examEnvFingerprintVsBase } from "./lib/exam-env-fp"; // 2026-12-31 統括役（#1698）: 表の下ごしらえの env の指紋（子の brain-exam の ENV_FP と同じ関数）
 import { decideNearResolve, LEAK_STOP_FILE, pendingCounts } from "./lib/exam-near-hook";
 import { examGraph, reach, workingFiles } from "./lib/exam-scope";
-import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
+import { AIX_TEXT_ENTRIES, assertNoExamTools, candidatesOf, testGatedNear, candTally, dropFingerprint, groupEnv, nameRe, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withParentOffMarks, withTableStages, type CandFacts, type CandIn, type CandOpts, type CandSet, type CandRow, type OverrideRow } from "./lib/realmiss-candidates";
 import { decideNetGate, materialNetHits, mergeNetStops, netStopRecsOf, readNetStops, NET_STOPS_FILE, type NetProblem } from "./lib/exam-net-gate";
 import { nullGroupsOf, nullGroupsSourceLine, type NullGroup, type NullRow } from "./lib/exam-null-watch";
 import { maskProblemScreening } from "./lib/exam-screening-mask";
@@ -43,6 +43,8 @@ import { FIXED_TAG } from "./lib/realmiss-table"; // 2027-01-01 W2（#2225）: �
 import { groupCapOfPlan, lastIncludedOf, missCycleText, onCostRatioOf, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced, type RatioNightIn } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
+import { SWITCH_PREREQ } from "./lib/exam-env-check"; // 2027-01-02 作業員W1（#2267）: 組の中で効かない子の印（前提の表は1つ）
+import { onSwitchesInDir, stagedAllNames } from "./lib/switch-mark-coverage"; // 既定 on の読みの正本
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
 import { hasCompareLine, nightKeyOfLabel, nightMissRotOf, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
 
@@ -164,9 +166,14 @@ async function gatherCandidates(save: boolean): Promise<CandFile> {
   const testGated = new Map<string, string>();
   for (const [n, ps] of readFiles) for (const p of ps) { if (p === "app/lib/switch-stage.ts") continue; const src = files.get(p); if (src && testGatedNear(src, n)) { testGated.set(n, p); break; } }
   const facts: CandFacts = { readFiles, examFiles, aixTextFiles, latestCommit, ownerAsks: asks.m, examEnvNames, testGated };
-  const set: CandSet = withAlsoOn(candidatesOf(ins, facts, opts), alsoOnNames(), ALSO_ON_WHY);
+  // 2027-01-02 作業員W1（統括役の決め #2267）: 前提の親が組にも本番の on（一生の on・既定 on）にも無い子に「測れない（親 X が off）」の印だけ（on・keepOff は変えない）
+  const insOf = new Map(ins.map((r) => [r.sw, r]));
+  const defaultOn = new Set([...onSwitchesInDir("app/lib"), ...stagedAllNames(STAGED_SWITCHES)]);
+  const marked = withParentOffMarks(withAlsoOn(candidatesOf(ins, facts, opts), alsoOnNames(), ALSO_ON_WHY), SWITCH_PREREQ, (n) => insOf.get(n)?.state === "on" || defaultOn.has(n));
+  const set: CandSet = { rows: marked.rows, on: marked.on, keepOff: marked.keepOff };
   const table = tableStageCheck(ovr, set);
-  const out: CandFile = { at: new Date().toISOString(), day: nightDay(), head: head(), life: { from: life.from, at: life.at }, opts, notes: [extra.note, asks.note, `コミットの題 ${subjects.length}件を見た`], tally: candTally(set.rows), on: set.on, keepOff: set.keepOff, rows: set.rows, table, dropFp: dropFingerprint([...set.on, ...set.keepOff]) };
+  const parentOffNote = `組の中で効かない子 ${marked.parentOff.length}${marked.parentOff.length ? `（${marked.parentOff.map((d) => `${d.child}←${d.parent}`).join("・")}＝測れないの印だけ）` : ""}`;
+  const out: CandFile = { at: new Date().toISOString(), day: nightDay(), head: head(), life: { from: life.from, at: life.at }, opts, notes: [extra.note, asks.note, `コミットの題 ${subjects.length}件を見た`, parentOffNote], tally: candTally(set.rows), on: set.on, keepOff: set.keepOff, rows: set.rows, table, dropFp: dropFingerprint([...set.on, ...set.keepOff]) };
   if (save) { const p = arg("candidates") || candFile(); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, JSON.stringify(out, null, 1)); }
   return out;
 }

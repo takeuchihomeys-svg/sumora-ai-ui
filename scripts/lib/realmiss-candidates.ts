@@ -17,6 +17,7 @@
 //   半分ずつ（pickHalf）: 候補を名前の順に並べ、a＝前の半分・b＝後ろの半分。"ab" は a の中の後ろの半分。on にしない方は =off を明示する
 import { NON_SWITCH_ENV } from "./exam-bisect";
 import { stampedLines } from "./stall-detectors"; // 2027-01-02 作業員W1（#2264）: 時刻の印の読みは止まりの見張りと同じ1つ
+import { groupDeadChildren, type DeadChild, type Prereq } from "./retired-live"; // 2027-01-02 作業員W1（#2267）: 組の中で効かない子の見分けは1つ
 
 export type CandState = "off" | "記録だけ" | "段階" | "on" | "凍結" | "退役" | "戻し口";
 export type CandLedger = { id: number; stage: string; title?: string | null; exam_result?: string | null; blocker?: string | null; next_step?: string | null };
@@ -243,6 +244,21 @@ export const SWITCH_NAME_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
  *   段の表にも無くコードの既定で読む物）は候補の集めに乗らない。統括役が決めた名前だけをここで候補に足す（黙って足さない・理由を行に残す）。
  *   外した物（keepOff）にあれば候補に移す。DROP の名前（on＋keepOff）は2つの組で同じ引数なら同じ＝指紋がそろう
  */
+/**
+ * 2027-01-02 作業員W1（統括役の決め #2267）: 全部 on の組に入った子で、前提の親（exam-env-check.SWITCH_PREREQ）が組にも本番の on にも無い物に
+ *   「測れない（親 X が off）」の印だけを付ける（純関数）。組の中身（on・keepOff・include）は変えない＝measured と why だけ。
+ *   効き目の数えで「効きなし」と取り違えないため（TSUNAGI_VIEWING_LINE←TSUNAGI_ONE_PLACE・BRAIN_DEEP_RECHECK_MULTI_ASK←BRAIN_DEEP_RECHECK は親が退役）
+ */
+export const PARENT_OFF_WHY = (parents: ReadonlyArray<string>) => `・測れない（親 ${parents.join("・")} が off）`;
+export function withParentOffMarks(set: CandSet, prereq: Prereq, parentOn: (name: string) => boolean): CandSet & { parentOff: DeadChild[] } {
+  const dead = groupDeadChildren(new Set(set.on), parentOn, prereq);
+  if (!dead.length) return { ...set, parentOff: [] };
+  const byChild = new Map<string, string[]>();
+  for (const d of dead) byChild.set(d.child, [...(byChild.get(d.child) ?? []), d.parent]);
+  const rows = set.rows.map((r) => (r.include && byChild.has(r.sw) ? { ...r, measured: false, why: `${r.why}${PARENT_OFF_WHY(byChild.get(r.sw)!)}` } : r));
+  return { rows, on: set.on, keepOff: set.keepOff, parentOff: dead };
+}
+
 export function withAlsoOn(set: CandSet, names: ReadonlyArray<string>, why: string): CandSet {
   const add = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
   const bad = add.filter((n) => !SWITCH_NAME_RE.test(n));

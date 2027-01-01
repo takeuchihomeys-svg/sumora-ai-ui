@@ -47,7 +47,9 @@ export const SWITCH_PREREQ: Record<string, { needs: Record<string, string>; why:
   COMPOSE_LEAD_JUDGE_FIRST: { needs: { BRAIN_SEVEN_FIELDS: "on" }, why: "compose-sentence-plan.ts:485 は leadTo=seven_read の時だけ（seven_read は brainSevenOn の時だけ）" },
   COMPOSE_DROP_DUPLICATES: { needs: { BRAIN_COMPOSE_BLUEPRINT: "on" }, why: "compose-blueprint.ts:339 composeBlueprintOn(env) && …" },
   COMPOSE_REWRITE: { needs: { BRAIN_COMPOSE_BLUEPRINT: "on" }, why: "compose-blueprint-server.ts:94 は両方 on の時だけ" },
-  TWO_MESSAGE_SEND_TEMPLATE: { needs: { TWO_MESSAGE_AFTER_AIX_T_DRAFT: "on" }, why: "ブレインの試験の AIX の後の下書きは T_DRAFT が無いと何も変わらない（作業員M 11/21）" },
+  // 2027-01-02 作業員W1（統括役の決め #2267 (a)）: TWO_MESSAGE_SEND_TEMPLATE ← TWO_MESSAGE_AFTER_AIX_T_DRAFT（作業員M 11/21）の行を外した。
+  //   親は今は既定 on（two-message-plan.ts afterAixTemplateDraftOn が !== "off" で読む）なのに、missingPrereqs は env・.env.local・本番の組しか見ない＝子だけ on の積みを誤って断っていた。
+  //   同じ型が戻らないよう、親が既定 on（switch-mark-coverage.onSwitchesInCode の形か段の既定 all）の行は試験（exam-env-check.test.ts）で止める
   // 2026-12-09 作業員C（統括役の頼み・11/29 の a-rn-ack-setup-not-today-1129／a-rn-greeting-sent-skip-1129 が親を入れずに off 同士で回っていた）:
   APPLY_ROUTE_ACK_SETUP_NOT_TODAY: { needs: { APPLY_ROUTE_NEXT_BY_TURN: "on" }, why: "apply-route-next.ts:135 withRefinedNext は APPLY_ROUTE_NEXT_BY_TURN が off なら何もしない" },
   APPLY_ROUTE_GREETING_SENT_SKIP: { needs: { APPLY_ROUTE_NEXT_BY_TURN: "on" }, why: "apply-route-next.ts:135 withRefinedNext は APPLY_ROUTE_NEXT_BY_TURN が off なら何もしない" },

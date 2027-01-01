@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyRetiredLive, groupDeadChildren, offInProd, openMentionsOf, readsAsDefaultOn, retiredLiveFix, retiredLiveLine, retiredLiveOf, RETIRED_LIVE_KINDS, swNameRe, titleRowKind, type OpenRow, type RetiredLiveLife } from "../retired-live";
+import { classifyRetiredLive, groupDeadChildren, offInProd, openMentionsOf, retiredLiveFix, retiredLiveLine, retiredLiveOf, RETIRED_LIVE_KINDS, swNameRe, titleRowKind, type OpenRow, type RetiredLiveLife } from "../retired-live";
 import { missingPrereqs, SWITCH_PREREQ } from "../exam-env-check";
 
 const L = (sw: string, o: Partial<RetiredLiveLife> = {}): RetiredLiveLife => ({ sw, state: "退役", code: "off", prod: null, staged: null, ledger: { id: 10, stage: "dropped" }, ...o });
@@ -59,13 +59,6 @@ assert.equal(titleRowKind({ switch_name: "", title: "A_LINE を本番で記録�
   const dead = groupDeadChildren(group, (n) => n === "PAR_C", prereq);
   assert.deepEqual(dead, [{ child: "KID_A", parent: "PAR_A" }], "B=親も組に・C=親が本番で on・D=子が組に無い");
 }
-
-// 既定 on の読み（「off でなければ on」）: 入れ子の ?? の形も拾う・=== "on" は既定 off・長い名前には当てない
-assert.equal(readsAsDefaultOn("PAR_DRAFT", 'return (env.PAR_DRAFT ?? (env.NEXT_PUBLIC_PAR_DRAFT ?? "")).trim().toLowerCase() !== "off";'), true);
-assert.equal(readsAsDefaultOn("PAR_DRAFT", 'return (env.PAR_DRAFT ?? "").trim().toLowerCase() === "on";'), false);
-assert.equal(readsAsDefaultOn("PAR_DRAFT", 'return (env.PAR_DRAFT_V2 ?? "").trim().toLowerCase() !== "off";'), false);
-{ const src = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "two-message-plan.ts"), "utf8");
-  assert.equal(readsAsDefaultOn("TWO_MESSAGE_AFTER_AIX_T_DRAFT", src), true, "実物: 前提の表の親 T_DRAFT は今は既定 on（組の中で効かない子に数えない）"); }
 
 // 型（上から先）と並び
 {

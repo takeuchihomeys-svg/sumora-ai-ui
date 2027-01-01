@@ -6,14 +6,14 @@
 //   書かない（台帳にも DB にも）。--json=<file> で表を書く
 // 実行: npx tsx --env-file=.env.local scripts/audit-retired-live.ts [--life=<json>] [--cand=<json>] [--no-db] [--json=<file>] [--top=20]
 import { createClient } from "@supabase/supabase-js";
-import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { scanStageReach } from "./lib/stage-coverage";
-import { scanCodeDefaults } from "./lib/rule-code-drift";
+import { onSwitchesInDir, stagedAllNames } from "./lib/switch-mark-coverage";
 import { SWITCH_PREREQ } from "./lib/exam-env-check";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
-import { classifyRetiredLive, groupDeadChildren, openMentionsOf, readsAsDefaultOn, retiredLiveFix, retiredLiveLine, retiredLiveOf, RETIRED_LIVE_KINDS, type OpenRow, type RetiredLiveLife } from "./lib/retired-live";
+import { classifyRetiredLive, groupDeadChildren, openMentionsOf, retiredLiveFix, retiredLiveLine, retiredLiveOf, RETIRED_LIVE_KINDS, type OpenRow, type RetiredLiveLife } from "./lib/retired-live";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -42,11 +42,9 @@ async function main() {
       for (const w of (data ?? []) as OpenRow[]) if (!seen.has(w.id)) { seen.add(w.id); open.push(w); }
     }
   }
-  // 親が効いている＝本番の env が on/all か、コードの既定が on（例: TWO_MESSAGE_AFTER_AIX_T_DRAFT は !== "off" で既定 on）
-  const codeDefaults = scanCodeDefaults(["app/lib", "app/api"]).defaults;
-  const srcs: string[] = []; const walk = (d: string) => { for (const f of readdirSync(d)) { if (f === "__tests__" || f === "node_modules") continue; const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) srcs.push(readFileSync(p, "utf8")); } };
-  walk("app/lib");
-  const parentOn = (n: string) => ["on", "all"].includes(String(prod[n] ?? "").trim().toLowerCase()) || codeDefaults.get(n) === "on" || srcs.some((s) => s.includes(n) && readsAsDefaultOn(n, s));
+  // 親が効いている＝本番の env が on/all か、コードの既定が on（読み方の正本 switch-mark-coverage: !== "off" の形・段の既定 all）
+  const defaultOn = new Set([...onSwitchesInDir("app/lib"), ...stagedAllNames(STAGED_SWITCHES)]);
+  const parentOn = (n: string) => ["on", "all"].includes(String(prod[n] ?? "").trim().toLowerCase()) || defaultOn.has(n);
   const dead = groupDeadChildren(new Set(cand.on), parentOn, SWITCH_PREREQ);
   const rows = classifyRetiredLive(live, openMentionsOf(live.map((r) => r.sw), open), dead, new Set(STAGED_SWITCHES.map((s) => s.name)));
   console.log(retiredLiveLine(rows, dead));
