@@ -12,6 +12,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRows } from "./lib/fetch-all-rows";
+import { splitTurnRows } from "./lib/turn-row-kind";
 import { solveProviderOf } from "./lib/full-record-solve";
 import { parseSolveRun, solvePartOf, solveRunFileOf } from "./lib/full-record-solve-night";
 import { SOLVE_BURST_PREV, SOLVE_GOLD_TABLE_COLS, solveBurstFirstOf, solveGoldShapeLineOf, solveGoldShapesOf, solveItemShapeOf, solveShapesFileBodyOf, solveShapesFileOf, type SolveGoldShape, type SolveTableRow } from "./lib/full-record-solve-both";
@@ -46,7 +47,8 @@ async function main(): Promise<number> {
     const part = ids.slice(i, i + SOLVE_SHAPES_CONV_CHUNK);
     rows.push(...await fetchAllRows<SolveTableRow>((a, z) => sb.from("conductor_turn_vectors").select(SOLVE_GOLD_TABLE_COLS).eq("writer", "takeuchi").in("conversation_id", part).order("source_key").range(a, z).overrideTypes<SolveTableRow[], { merge: false }>(), { label: "conductor_turn_vectors" }));
   }
-  const shapes = solveGoldShapesOf(rows);
+  // 2027-01-02 統括役（昼の束の turn-row-kind の名簿で落ちた所・名簿は統括役の物）: 表の行は正本 turn-row-kind で分けて本線だけを渡す（A3 と読めない型は外す・solveGoldShapesOf の中の線と同じ）
+  const shapes = solveGoldShapesOf(splitTurnRows(rows, (r) => r.turn).main);
   // 番ごとに送信の前の通（送り手と時刻だけ）→ お客様の束の最初の通 → 表の鍵
   const byItem = new Map<string, SolveGoldShape>();
   let noFull = 0, noBurst = 0;

@@ -11,6 +11,7 @@ import { dirname } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { dedupePressedAix } from "./lib/full-record-turns";
 import { nightOkJst, recordReachOf, takeuchiCoverageOf, takeuchiFreshDaysOf, takeuchiQualityRows, type TableWindowLite } from "./lib/exam-takeuchi-coverage";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -29,11 +30,13 @@ async function main() {
     .select("id, conversation_id, customer_turn_at, scene_key, verdict, writer:verdict_detail->>staff_writer").order("id").range(f, t) as unknown as PromiseLike<{ data: TurnRow[] | null; error: { message: string } | null }>, { label: "line_watch_turns" });
   if (te) throw new Error(`line_watch_turns: ${te.message}`);
   const turns = (turnsRaw ?? []).filter((r) => !isTest(r.conversation_id));
-  type RecRow = { conversation_id: string | null; said_at: string };
+  type RecRow = { kind: string; conversation_id: string | null; said_at: string; source_table: string | null; scene_raw: string | null };
   const { data: recsRaw, error: re } = await fetchAllRowsResult<RecRow>((f, t) => sb.from("takeuchi_records")
-    .select("conversation_id, said_at").in("kind", ["sent_line", "pressed_aix"]).is("retired_at", null).not("conversation_id", "is", null).order("said_at").range(f, t) as unknown as PromiseLike<{ data: RecRow[] | null; error: { message: string } | null }>, { label: "takeuchi_records" });
+    .select("kind, conversation_id, said_at, source_table, scene_raw").in("kind", ["sent_line", "pressed_aix"]).is("retired_at", null).not("conversation_id", "is", null).order("said_at").range(f, t) as unknown as PromiseLike<{ data: RecRow[] | null; error: { message: string } | null }>, { label: "takeuchi_records" });
   if (re) throw new Error(`takeuchi_records: ${re.message}`);
-  const recs = (recsRaw ?? []).filter((r) => !isTest(r.conversation_id)).map((r) => ({ conv: String(r.conversation_id), at: r.said_at }));
+  // 2027-01-02 統括役（takeuchi-press-readers の関所）: 押した AIX は AIX の送信の通ごとに1行ある（2通目以降は messages 由来の aix_unknown）＝関所を通さないと
+  //   record_reach の分母（記録）に1回の押しが「1＋通の数」で入る。full-record-turns と同じ dedupePressedAix で1回の押しにしてから数える
+  const recs = dedupePressedAix((recsRaw ?? []).filter((r) => !isTest(r.conversation_id))).kept.map((r) => ({ conv: String(r.conversation_id), at: r.said_at }));
   // 分母: 見張りの札で竹内さんの番（判定のある番）＋窓が messages で竹内さんと決めた番（takeuchiCoverageOf が窓から足す）
   const labeled = turns.filter((r) => r.writer === "takeuchi" && r.verdict != null).map((r) => ({ id: r.id, scene: r.scene_key }));
   const coverage = takeuchiCoverageOf({ labeled, windows });

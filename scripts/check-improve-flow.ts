@@ -977,13 +977,14 @@ export async function ownerAnswerFacts(sb: SupabaseClient, nowMs: number): Promi
   });
 }
 
-/** 2027-01-02 統括役（#2026 の続き・KB 79dca53b）: 閉じていない行の blocker × 確認事項の状態（小さい表の読み2回・確認事項 2000・blocker のある行 1000 まで） */
+/** 2027-01-02 統括役（#2026 の続き・KB 79dca53b）: 閉じていない行の blocker × 確認事項の状態（小さい表の読み2回・確認事項は全部〔1回 1000 行の上限を越えても fetchAllRowsResult で続けて読む〕・blocker のある行 1000 まで） */
 export async function questionBlockerFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["questionBlockers"]> {
-  const q = await sb.from("owner_questions").select("id, status, answered_at").order("id").range(0, 1999);
+  type QRow = { id: string; status: string | null; answered_at: string | null };
+  const q = await fetchAllRowsResult<QRow>((f, t) => sb.from("owner_questions").select("id, status, answered_at").order("id").range(f, t) as unknown as PromiseLike<{ data: QRow[] | null; error: { message: string } | null }>, { label: "owner_questions" });
   if (q.error) return null;
   const w = await sb.from("work_items").select("id, stage, owner, blocker").not("blocker", "is", null).not("stage", "in", "(done,dropped,on,passed)").order("id").range(0, 999);
   if (w.error) return null;
-  const qs = ((q.data ?? []) as Array<{ id: string; status: string | null; answered_at: string | null }>).map((r) => ({ q8: String(r.id).slice(0, 8).toLowerCase(), status: String(r.status ?? ""), answeredAt: r.answered_at ?? null }));
+  const qs = (q.data ?? []).map((r) => ({ q8: String(r.id).slice(0, 8).toLowerCase(), status: String(r.status ?? ""), answeredAt: r.answered_at ?? null }));
   return { rows: staleQuestionBlockers((w.data ?? []) as Array<{ id: number; stage: string; owner: string | null; blocker: string | null }>, qs, nowMs) };
 }
 
