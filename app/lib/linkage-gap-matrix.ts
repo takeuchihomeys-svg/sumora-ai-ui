@@ -62,7 +62,7 @@ const BASE_SOURCES: readonly GapSource[] = [
   { id: "viewing_calendar", name: "内覧の予定・カレンダー", owner: "作業員A", value: 19.8, valueBase: HAND,
     cells: { brain: { state: "on", note: "viewings・viewing_history" }, writer: { state: "unknown" }, aix2: { state: "unknown" } } },
   { id: "image_read", name: "画像の読み（送った・送られた物件の画像）", owner: "作業員A", value: 7.6, valueBase: HAND,
-    cells: { brain: { state: "off", switch: "SIP_JUDGE", note: "ツールの外で送った 176番を拾う側" }, writer: { state: "unknown" } } },
+    cells: { brain: { state: "off", switch: "SIP_WHY_TO_BRAIN", note: "ツールの外で送った物件（送った資料の読み）を拾う側・2027-01-02 #2266 で SIP_JUDGE から段階の名前へ" }, writer: { state: "unknown" } } },
   { id: "doc_read", name: "送った資料の読み", owner: "作業員A", value: 1.0, valueBase: HAND, cells: { brain: { state: "unknown" }, writer: { state: "unknown" } } },
   { id: "promise_ledger", name: "約束の台帳", owner: "作業員L", value: 21.8, valueBase: HAND, cells: { intake: { state: "on", switch: "CONDUCTOR_OVERDUE_PROMISES" }, brain: { state: "on", note: "期日超えの約束が統括の材料からブレインへ" }, writer: { state: "on", switch: "SITUATION_WRITER_NOTE", note: "開いている約束" }, aix2: { state: "off", switch: "SITUATION_WRITER_NOTE_AIX" }, final: { state: "unknown" } } },
   { id: "customer_memo", name: "顧客メモ", owner: "作業員A", value: null, valueBase: "語の網で数えられない", cells: { brain: { state: "unknown" } } },

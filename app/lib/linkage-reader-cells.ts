@@ -45,7 +45,7 @@ export const SOURCE_MARKS: Readonly<Record<string, readonly string[]>> = {
   quote_interest: ["customer_interest_points"],
   property_check: ["now_fulfillable", "TASK_RESULT_FROM_AIX", "\"line_tasks\""],
   viewing_calendar: ["\"viewings\"", "\"viewing_history\"", "\"calendar_events\""],
-  image_read: ["SIP_JUDGE", "\"image_details\"", "\"sent_image_properties\""],
+  image_read: ["SIP_JUDGE", "SIP_WHY_TO_BRAIN", "\"image_details\"", "\"sent_image_properties\""],
   doc_read: ["SENT_IMAGE_FACTS_TO_BRAIN", "sent-props-text"],
   promise_ledger: ["promise-calendar", "promise-tracker", "promise-reminders", "CONDUCTOR_OVERDUE_PROMISES", "\"sent_facts\"", "check_tag"],
   customer_memo: ["\"customer_memos\"", "customer-memo"],

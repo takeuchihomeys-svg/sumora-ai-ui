@@ -99,6 +99,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SENDBACK_WATCH_MARK", defaultStage: { kind: "off" } }, // 2026-12-10 作業員C（統括役の決め）: こちらの資料の送り返しの番の札 materials.reply.sendback {n, interest}（記録だけ・印の対象外）
   { name: "MEET_START_RECORD", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（KB 944f1baa→34c4e0e6・統括役の決め）: こちらが出した枠に当てた待ち合わせの開始時刻を materials.reply.meet_start {mark, ymd, start, reason}（記録だけ・60日の監査 読めた31・食い違い0）。meet-start-from-offer.meetStartWatchOf
   { name: "TIME_FACTS", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #276 時間の事実（今・曜日・祝日・営業・経過・期限）をブレインの材料へ（PROMISE_DEADLINE_WORDS と同じ作業ツリー）
+  { name: "SIP_WHY_TO_BRAIN", defaultStage: { kind: "off" } }, // 2027-01-02 作業員W1（台帳 #2266・#790 の子・統括役の決め）: 送った資料の読み（sent_image_properties.facts・選んだ channel だけ）を判定に通し、送った物件の合う点・気になる点をブレインの「選んだ理由」の1行へ（印 pickup_why・pickup_why_sip。売上サポの送った印が 11/23 の週から付かない代わり・AIX の2通目は SIP_JUDGE のまま）
   { name: "PICKUP_WHY_PENDING_MATCH", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #791 選んだのに送った印が付かない pending の行を送った AIX の物件名で読み手へ（印 pickup_why_pending）
   { name: "PROMISE_READ_UNIFIED", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #152 約束の読みを promise-read に1つに（書き手の側6か所・印 promise_read_unified・notExam）
   { name: "VIEWING_SAME_DAY_ADD_ON", defaultStage: { kind: "off" } }, // 2026-12-10 作業員D（統括役の決め・env だけで読んでいた物を名簿へ）: #224 確定した内覧の当日の追加の内見（notExam・YUMA で1回）
