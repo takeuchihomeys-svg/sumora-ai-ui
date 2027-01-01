@@ -10,6 +10,12 @@
 //   頭の【線】と持ち主の行を残して結びの塊（「今（… の数え・scripts/lib/weakness-bridge-run.ts」の行から下）だけ今の数に替える（weakBundlePatch・
 //   共通の純関数 scripts/lib/ledger-next-merge.ts）。updated_at は段が todo の行だけ進める（作り中の束の行の止まりを投げ出しの見張りから隠さない）。
 //   そのため束の新しさ（weakBundleGaps の「束が古い」）は、updated_at と塊の数えの時刻（weakBlockStampMs）の新しい方で見る。
+//
+// 2027-01-01 作業員W2（台帳 #2178・統括役 01/01 10時台「朝の1行は weakness-bridge の行に足してよい。つなぎは別のコミットにする。触る前の一言は、この文で済みとする」）:
+//   表の出た回数（occurrences）は通算で減らない（12/27 の分けの前の数も残る）＝今出ている弱い所の順に並ばず、直す順を誤る。
+//   夜の入口（cron link-brain-watch）が晩ごとに残す鍵ごとの数（weaknesses.byKey・0e4bd92aa）を朝が直近14日の窓の分だけ足し
+//   （scripts/lib/weakness-night-counts.ts の recentCountsOf・読むのは scripts/lib/weakness-bridge-run.ts）、束の行ごとに「直近14日 N回」を通算と並べる。
+//   並びは今までどおり通算の多い順（上位10件）。並びの外で直近に出ている物は3つまで別の1行に出す。夜の記録が1晩も無い時・止めた時は前と同じ字。
 import { autoTouch, mergeAutoBlock } from "./ledger-next-merge";
 
 export type WeakRow = { key: string; title: string | null; area: string | null; status: string; occurrences: number | null; last_seen: string | null };
@@ -56,12 +62,34 @@ export function weakBundleTitle(b: WeakBundle): string {
 }
 export const weakBundleHead = (b: Pick<WeakBundle, "label">) => `${WEAK_TITLE_HEAD}${b.label}（`;
 
-/** 束の next_step の今の中身（上位 top 件・古い物の数） */
-export function weakBundleNext(b: WeakBundle, stamp: string, top = 10): string {
-  const xs = b.active.slice(0, top).map((r) => `・${r.key}（${r.occurrences ?? 0}回・最後 ${String(r.last_seen ?? "").slice(5, 10)}）${(r.title ?? "").replace(/\s+/g, " ").slice(0, 60)}`);
+/** 直近の夜の数（#2178）: 鍵ごとの数（テストの会話を除く）と、足した晩・埋めた晩・欠けの晩・窓の時間 */
+export type WeakRecent = { days: number; byKey: Readonly<Record<string, number>>; nights: number; filled: number; missing: number; hours: number };
+/** 直近の数を束に出すか（夜の記録が1晩も無い時は出さない＝前と同じ字） */
+export const weakRecentOn = (r: WeakRecent | null | undefined): r is WeakRecent => !!r && r.nights > 0;
+/** 直近の数の出所の注 */
+export const weakRecentNote = (r: WeakRecent): string => `直近${r.days}日の数は夜の入口の記録 ${r.nights}晩（テストの会話を除く・埋め ${r.filled}・欠け ${r.missing}・窓 ${r.hours}時間）`;
+/** 朝の切替（既定 on・止める WEAK_BRIDGE_RECENT_COUNTS=off＝夜の入口の記録を読まず、束は前と同じ字） */
+export function weakRecentCountsOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
+  return (env.WEAK_BRIDGE_RECENT_COUNTS ?? "").trim().toLowerCase() !== "off";
+}
+/** 並びの外で直近に出ている物を出す数 */
+export const WEAK_OUTSIDE_MAX = 3;
+/** 全部の束の開いた行のうち、直近の数の多い順（0回は入れない・朝の1行に出す） */
+export function weakRecentTop(bundles: ReadonlyArray<Pick<WeakBundle, "active">>, r: WeakRecent, n = 3): Array<{ key: string; n: number; occ: number }> {
+  return bundles.flatMap((b) => b.active).map((x) => ({ key: x.key, n: r.byKey[x.key] ?? 0, occ: x.occurrences ?? 0 })).filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)).slice(0, n);
+}
+
+/** 束の next_step の今の中身（上位 top 件・古い物の数）。recent（直近の夜の数・#2178）がある時は、行ごとに直近の数と、並びの外で直近に出ている物も出す */
+export function weakBundleNext(b: WeakBundle, stamp: string, top = 10, recent: WeakRecent | null = null): string {
+  const rc = weakRecentOn(recent) ? recent : null;
+  const xs = b.active.slice(0, top).map((r) => `・${r.key}（${r.occurrences ?? 0}回${rc ? `・直近${rc.days}日 ${rc.byKey[r.key] ?? 0}回` : ""}・最後 ${String(r.last_seen ?? "").slice(5, 10)}）${(r.title ?? "").replace(/\s+/g, " ").slice(0, 60)}`);
+  const outside = rc ? b.active.slice(top).filter((r) => (rc.byKey[r.key] ?? 0) > 0)
+    .sort((x, y) => (rc.byKey[y.key] ?? 0) - (rc.byKey[x.key] ?? 0) || x.key.localeCompare(y.key)).slice(0, WEAK_OUTSIDE_MAX) : [];
   return [
-    `今（${stamp} の数え・scripts/lib/weakness-bridge-run.ts・#1837 ③）: 直近${WEAK_ACTIVE_DAYS}日に出た ${b.active.length}件のうち上位 ${xs.length}件`,
+    `今（${stamp} の数え・scripts/lib/weakness-bridge-run.ts・#1837 ③）: 直近${WEAK_ACTIVE_DAYS}日に出た ${b.active.length}件のうち上位 ${xs.length}件${rc ? `（並びは通算の多い順・${weakRecentNote(rc)}）` : ""}`,
     ...xs,
+    rc && outside.length ? `並びの外で直近に出ている物: ${outside.map((r) => `${r.key}（直近${rc.days}日 ${rc.byKey[r.key] ?? 0}回・通算 ${r.occurrences ?? 0}回）`).join("・")}` : "",
     b.stale ? `古い物（${WEAK_ACTIVE_DAYS}日出ていない・開いたまま）${b.stale}件＝直ったか測っていない。直ったと数で言える物だけ持ち主が fixed に` : "",
   ].filter(Boolean).join("\n");
 }
@@ -72,8 +100,8 @@ export const isWeakBlockStart = (line: string): boolean => WEAK_BLOCK_START_RE.t
 
 /** 束の行に書く物（純関数）: 今ある行（prev）には題・next_step（頭の【線】と持ち主の行は残し、結びの塊だけ今の数に）・updated_at（todo の行だけ）。
  *  新しく作る行（prev が null）は塊だけの next_step と updated_at */
-export function weakBundlePatch(b: WeakBundle, stamp: string, prev: { stage?: string | null; next_step?: string | null } | null, nowIso: string): { title: string; next_step: string; updated_at?: string } {
-  const block = weakBundleNext(b, stamp);
+export function weakBundlePatch(b: WeakBundle, stamp: string, prev: { stage?: string | null; next_step?: string | null } | null, nowIso: string, recent: WeakRecent | null = null): { title: string; next_step: string; updated_at?: string } {
+  const block = weakBundleNext(b, stamp, 10, recent);
   if (!prev) return { title: weakBundleTitle(b), next_step: block, updated_at: nowIso };
   return { title: weakBundleTitle(b), next_step: mergeAutoBlock(prev.next_step, block, isWeakBlockStart), ...autoTouch(prev.stage, nowIso) };
 }
