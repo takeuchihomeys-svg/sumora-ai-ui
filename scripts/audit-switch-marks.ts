@@ -3,9 +3,10 @@
 //   --write-allowlist で今の物を許しの一覧（scripts/lib/switch-mark-allowlist.json）に書く（初回だけ・以後は足さない＝新しいスイッチはテストで止まる）。
 //   --order（.env.local が要る・台帳 work_items を読む軽い読み）で、印の無いスイッチのうち off のまま試験の候補に並ぶ物を、値打ちの高い順（台帳の優先・段・古さ）に並べる。
 // 実行: npx tsx scripts/audit-switch-marks.ts [--write-allowlist] ／ npx tsx --env-file=.env.local scripts/audit-switch-marks.ts --order [--top=20]
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { offSwitchesInDir, markCoverage } from "./lib/switch-mark-coverage";
+import { offSwitchesInDir, markCoverage, stagedOffNames, markCheckSwitches, stagedAllowReason } from "./lib/switch-mark-coverage";
+import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { SWITCH_REACH } from "./lib/exam-switch-reach";
 import { SNAPSHOT_NEED, SWITCH_TARGET_MARK, writerMarkTable } from "./lib/exam-snapshot-need";
 import { switchDutyGate, switchDutyLine, dutyCoverageRateLine, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
@@ -157,13 +158,13 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   RETURNING_OPENING_WIDE: "久しぶりのお客様の最初の返事の挨拶の行の決めだけ（greeting.resolveGreeting）・材料の行ではない・効きは下書きの書き出しで見る（W1 12/24・竹内さんの決め ed425c2f）",
   REPLY_BREAKS_BY_LENGTH: "返信の出口で空行（空白）だけを整える（reply-breaks・字は消さない）・材料の行ではない・効きは出口の記録 breaksByLength で見る（W1 12/24・竹内さんの決め ad98546a）",
   // 2027-01-02 作業員W2（#2253 の3歩目の続き・統括役の決め 01/02）: app に名が無い試験の道具のスイッチ 10（作ったまま off・本番のブレインの材料ではない＝受け持ち表の外）
-  EXAM_GUARD_SKIP_NEVER_PASSED: "試験の道具だけ（scripts/exam-conductor.ts・一度も合格していない守りを外す試験の関所・app に読む所なし）・ブレインの材料に入らない（#1619）",
+  EXAM_GUARD_SKIP_NEVER_PASSED: "試験の道具だけ（scripts/exam-conductor.ts・一度も合格していない守りを外す試験の手前の点検・app に読む所なし）・ブレインの材料に入らない（#1619）",
   EXAM_STAGE_FROM_PROBLEM: "試験の道具だけ（scripts/brain-exam.ts・試験の段を問題の本当の段にする・app に読む所なし）・ブレインの材料に入らない（#1520）",
   EXAM_NIGHT_BASE_FIRST: "試験の道具だけ（scripts/exam-conductor.ts・夜の基準を先に流す・app に読む所なし）・ブレインの材料に入らない（#1621）",
   EXAM_NIGHT_PLAN: "試験の道具だけ（scripts/exam-conductor.ts・晩の積み計画から積む・app に読む所なし）・ブレインの材料に入らない（#1657）",
   EXAM_NIGHT_BASE_FOLLOW: "試験の道具だけ（scripts/exam-conductor.ts・基準の後追い・app に読む所なし）・ブレインの材料に入らない（#1658）",
   CONDUCTOR_LESSONS_FROM_EXAM: "試験の道具だけ（scripts/exam-lessons-shadow.ts・試験から統括の教訓の下書きを作る・app に読む所なし）・ブレインの材料に入らない（#1661）",
-  EXAM_ADD_SKIP_BRAIN_NULL: "試験の道具だけ（scripts/exam-conductor.ts・一度も解けない問題を積む前に外す試験の関所・app に読む所なし）・ブレインの材料に入らない（#1618）",
+  EXAM_ADD_SKIP_BRAIN_NULL: "試験の道具だけ（scripts/exam-conductor.ts・一度も解けない問題を積む前に外す試験の手前の点検・app に読む所なし）・ブレインの材料に入らない（#1618）",
   EXAM_COMPARE_LINE_EFF: "試験の道具だけ（scripts/exam-conductor.ts・比べた問題の線の判定・app に読む所なし）・ブレインの材料に入らない（#1620）",
   EXAM_AUTO_BASELINE: "試験の道具だけ（scripts/build-exam-foundation.ts・試験の基準を自動で積む・app に読む所なし）・ブレインの材料に入らない（#1656）",
   EXAM_PROBLEM_RAG: "試験の道具だけ（scripts/exam-problem-rag.ts・試験の問題を近さで選ぶ記録・app に読む所なし）・ブレインの材料に入らない（#1660）",
@@ -176,11 +177,26 @@ export function coveredSwitches(): Set<string> {
 export function loadAllowlist(file = ALLOWLIST_FILE): Set<string> {
   try { return new Set((JSON.parse(readFileSync(file, "utf8")) as { switches?: string[] }).switches ?? []); } catch { return new Set(); }
 }
+/** 2027-01-02 作業員W2（#2253 の4歩目・問1＝ア）: 2枚目の許しの一覧＝今ある段で読む既定 off の印なし（名→理由・警告だけ・ここに足さない＝新しいスイッチは印を付ける） */
+export const STAGED_ALLOWLIST_FILE = join(__dirname, "lib", "switch-mark-allowlist-staged.json");
+export type StagedAllowFile = { note: string; at: string; n: number; switches: Record<string, string> };
+export function loadStagedAllowlist(file = STAGED_ALLOWLIST_FILE): Map<string, string> {
+  try { return new Map(Object.entries((JSON.parse(readFileSync(file, "utf8")) as StagedAllowFile).switches ?? {})); } catch { return new Map(); }
+}
+/** 印の点検の許し（1枚目 ∪ 2枚目） */
+export function loadAllAllowlists(): Set<string> { return new Set([...loadAllowlist(), ...loadStagedAllowlist().keys()]); }
+/** 印の点検に入れる既定 off の全部（app/lib の env で読む形 ∪ 段で読む既定 off） */
+export function markCheckSwitchesNow(appLibDir = join(__dirname, "..", "app", "lib")): string[] {
+  return markCheckSwitches(offSwitchesInDir(appLibDir), stagedOffNames(STAGED_SWITCHES));
+}
 
 if (require.main === module) (async () => {
   const off = offSwitchesInDir(join(__dirname, "..", "app", "lib"));
-  const cov = markCoverage(off, coveredSwitches(), loadAllowlist());
-  console.log(`既定 off のスイッチ ${off.length}: 印・要る材料あり ${cov.covered.length}・印なし（今ある物・警告）${cov.allowed.length}・印なし（新しい・止める）${cov.fresh.length}${cov.fresh.length ? `（${cov.fresh.slice(0, 10).join(",")}）` : ""}`);
+  // 2027-01-02 作業員W2（問1＝ア）: 印の点検は env で読む形 ∪ 段で読む既定 off・許しは2枚（受け持ち表の関所の数は今まで通り env で読む形だけ）
+  const offAll = markCheckSwitchesNow();
+  const cov = markCoverage(offAll, coveredSwitches(), loadAllAllowlists());
+  console.log(`（印の点検: env で読む形 ${off.length}・段で読む既定 off ${stagedOffNames(STAGED_SWITCHES).length}・合わせて ${offAll.length}）`);
+  console.log(`既定 off のスイッチ ${offAll.length}: 印・要る材料あり ${cov.covered.length}・印なし（今ある物・警告）${cov.allowed.length}・印なし（新しい・止める）${cov.fresh.length}${cov.fresh.length ? `（${cov.fresh.slice(0, 10).join(",")}）` : ""}`);
   // 2026-12-07 作業員L 2代目（統括役の頼み 2）: 段上げの前の関所（受け持ち表に行があるか）を既定 off のスイッチ全部に当てた数（関所は audit-night-results の自動で on の判定に入る）
   const dg = switchDutyGate(off, { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT });
   console.log(switchDutyLine(dg));
@@ -192,6 +208,20 @@ if (require.main === module) (async () => {
     else { writeFileSync(f, JSON.stringify({ note: "2026-12-07 作業員L 2代目（統括役の決め）: この時点で受け持ち表に行の無い既定 off のスイッチ（段上げの関所は警告だけ）。ここに足さない＝12/08 以降の新しいスイッチは表に載せてから on。表に載せたら消してよい", switches: dg.stop.map((x) => x.sw).sort() }, null, 1)); console.log(`書いた: ${f}`); }
   }
   if (process.argv.includes("--duty")) for (const x of dg.stop) console.log(`  ・${x.sw}: ${x.why}`);
+  // 2枚目の許しの一覧（今ある段で読む印なし・理由つき）を書く（初回だけ・以後は足さない）
+  if (process.argv.includes("--write-staged-allowlist")) {
+    if (existsSync(STAGED_ALLOWLIST_FILE)) console.log("2枚目の許しの一覧は既にある＝足さない（新しい段で読むスイッチには印を付ける決まり）");
+    else {
+      const fresh = markCoverage(offAll, coveredSwitches(), loadAllowlist()).fresh;
+      const walk = (d: string, out: string[] = []): string[] => { for (const f of readdirSync(d)) { if (f === "__tests__" || f === "node_modules") continue; const p = join(d, f); if (statSync(p).isDirectory()) walk(p, out); else if (/\.tsx?$/.test(f) && !/switch-stage\.ts$/.test(f)) out.push(readFileSync(p, "utf8")); } return out; };
+      const app = walk(join(__dirname, "..", "app")).join("\n");
+      const byName = new Map(STAGED_SWITCHES.map((s) => [s.name, s]));
+      const switches = Object.fromEntries(fresh.map((sw) => [sw, stagedAllowReason({ loadTimeOnly: !!byName.get(sw)?.loadTimeOnly, inAppOutsideStage: new RegExp(`(?<![A-Z0-9_])${sw}(?![A-Z0-9_])`).test(app) })]));
+      const body: StagedAllowFile = { note: "2027-01-02 作業員W2（#2253 の4歩目・統括役の決め 問1＝ア）: 段で読む既定 off を印の点検に入れた時に、今ある印の無いスイッチ（警告だけ）。ここに足さない＝新しく段で読むスイッチを足す時は material_marks の印と SWITCH_TARGET_MARK を付ける", at: "2027-01-02", n: fresh.length, switches };
+      writeFileSync(STAGED_ALLOWLIST_FILE, JSON.stringify(body, null, 1) + "\n");
+      console.log(`2枚目の許しの一覧を書いた: ${fresh.length}本`);
+    }
+  }
   if (process.argv.includes("--write-allowlist")) {
     if (existsSync(ALLOWLIST_FILE)) { console.log("許しの一覧は既にある＝足さない（新しいスイッチには印を付ける決まり）"); }
     else { writeFileSync(ALLOWLIST_FILE, JSON.stringify({ note: "2026-11-27 作業員L: この時点で既定 off で印の無いスイッチ（警告だけ）。ここに足さない＝新しいスイッチは material_marks の印と SWITCH_TARGET_MARK を付ける（統括役の決め）", switches: [...cov.allowed, ...cov.fresh].sort() }, null, 1)); console.log(`書いた: ${ALLOWLIST_FILE}`); }

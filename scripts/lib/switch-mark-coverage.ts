@@ -2,6 +2,10 @@
 // 2026-11-27 作業員L（統括役の決め③「新しく既定 off の部品を作る時は、材料に入った番に material_marks の印を付け、SWITCH_TARGET_MARK にも足す」）:
 //   app/lib の「=== "on"」で読むスイッチ（既定 off の形）を集め、印か要る材料の行（SWITCH_TARGET_MARK・SWITCH_REACH の mark／needs・SNAPSHOT_NEED）が無い物を出す。
 //   今ある物は許しの一覧（switch-mark-allowlist.json）で警告だけ。一覧に無い新しいスイッチは、テスト（switch-mark-coverage.test.ts）で止める。
+// 2027-01-02 作業員W2（#2253 の4歩目・統括役の決め 01/02 問1＝ア）: 段で読む既定 off（app/lib/switch-stage の STAGED_SWITCHES の defaultStage off）も点検に入れる。
+//   前は env を "on" と比べる形だけを拾い、段で読むスイッチ（g("NAME", env, { kind: "off" }) の形）は点検の外だった（on-ready の「印が無い訳」で 段で読む 47／候補 88）。
+//   今ある段で読む印なしは2枚目の許しの一覧（switch-mark-allowlist-staged.json・理由つき）で警告だけ。新しく足した段で読むスイッチは印か許しが無ければテストで止める。
+//   形（CLAUDE.md 8 ①）: 合流（env で読む形 ∪ 段で読む既定 off → 1つの点検）。入れ物: 許しの一覧を2枚に（1枚目は 11/27 の名の並び・2枚目は名→理由）
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -23,6 +27,20 @@ export function offSwitchesInDir(dir: string): string[] {
   };
   walk(dir);
   return [...out].sort();
+}
+/** 段で読む既定 off の名（STAGED_SWITCHES のうち defaultStage が off の物・重ねない・並べる） */
+export function stagedOffNames(list: ReadonlyArray<{ name: string; defaultStage: { kind: string } }>): string[] {
+  return [...new Set(list.filter((s) => s.defaultStage.kind === "off").map((s) => s.name))].sort();
+}
+/** 印の点検に入れる既定 off の全部（env で読む形 ∪ 段で読む既定 off） */
+export function markCheckSwitches(envOff: readonly string[], stagedOff: readonly string[]): string[] {
+  return [...new Set([...envOff, ...stagedOff])].sort();
+}
+/** 2枚目の許しの一覧の理由（純関数・今ある段で読む印なしを書く時だけ使う） */
+export function stagedAllowReason(o: { loadTimeOnly?: boolean; inAppOutsideStage: boolean }): string {
+  const head = "段で読む既定 off・印なし（11/27 の印の点検は env で読む形だけ＝点検の外だった・01/02 の棚卸しで警告だけ）";
+  if (!o.inAppOutsideStage) return `${head}・app の段の名簿の外に読む所が無い`;
+  return o.loadTimeOnly ? `${head}・読み込み時の定数（loadTimeOnly）` : head;
 }
 /** 部品でない切り替え（試験の道具・確かめの回の印）は数えない */
 // 2026-12-03 作業員L 2代目（merge-1203c）: API_SWITCH_STAGE_ENTRY（D）は段階の入れ物に入るかを決める切り替え＝入れ物の外で読むので段階では読めない（env だけ）。部品ではないので数えない。ROLLOUT_STALE_OK（D・12/03 merge-1203g）も段の表そのものの読み方の切り替え＝同じ

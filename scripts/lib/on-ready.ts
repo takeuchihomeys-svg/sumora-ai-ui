@@ -296,7 +296,7 @@ export function onReadyBreakdown(rs: readonly OnReady[], top = 4): OnReadyBreakd
  */
 export type MarkGuard = "allowlist" | "staged_outside" | "env_checked" | "not_in_app" | "other";
 export const MARK_GUARD_JA: Readonly<Record<MarkGuard, string>> = {
-  allowlist: "許しの一覧（11/27 の今ある物・警告だけ）", staged_outside: "段で読む（印の点検の外）", env_checked: "env で読む（点検の中・新しければ試験で止まる）",
+  allowlist: "許しの一覧（11/27 と 01/02 の今ある物・警告だけ）", staged_outside: "段で読む（01/02 から点検の中・許しも印も無い＝試験で止まる）", env_checked: "env で読む（点検の中・新しければ試験で止まる）",
   not_in_app: "app に無い（試験の道具など・本番の部品でない）", other: "ほかの読み方",
 };
 export function markGuardOf(sw: string, o: { allow: ReadonlySet<string>; envChecked: ReadonlySet<string>; stagedRead: ReadonlySet<string>; inApp: ReadonlySet<string> }): MarkGuard {
@@ -305,6 +305,32 @@ export function markGuardOf(sw: string, o: { allow: ReadonlySet<string>; envChec
   if (o.stagedRead.has(sw)) return "staged_outside";
   if (!o.inApp.has(sw)) return "not_in_app";
   return "other";
+}
+
+/** ある点検を除いた5つが全部通った候補の数（⑥ の見立ての元が無い朝に「⑥ だけ待ち」を数える・#2253 の4歩目） */
+export function readyExceptOf(rs: readonly OnReady[], except: OnCheckId): number {
+  return rs.filter((r) => r.candidate && ON_CHECKS.every((c) => c === except || r.checks[c].state === "ok")).length;
+}
+/**
+ * 2027-01-02 作業員W2（#2253 の4歩目・統括役の決め 問3＝ア）: 朝の1枚（self-improve）の節と quality_daily の1行。
+ *   value＝6つ全部通った数・n＝候補の数。⑥ の元（st2Source）が無い朝は ⑥ が全部「分からない」＝value は 0 になるので、⑥ を除く数も detail と行に出す。
+ *   st2Source は置き場の札だけ（パスを入れない＝端末の名前を DB に書かない）
+ */
+export const ON_READY_METRIC = "core:on_ready";
+export type OnReadyRunInfo = { readyExceptSt2: number; st2Source: string | null; timing: boolean };
+export function onReadySheetLines(b: OnReadyBreakdown, o: OnReadyRunInfo): string[] {
+  return [
+    "### 芯: on にする前の関所（作ったまま off の行ごとの6つの点検・#2253・数えるだけ）",
+    ...onReadyLines(b),
+    `  ⑥ を除く5つが通った ${o.readyExceptSt2}${o.st2Source ? `（⑥ の元: ${o.st2Source}）` : "（⑥ 第2の竹内の見立ての元が無い＝⑥ は全部「分からない」・6つとも通った は 0 になる）"}${o.timing ? "" : "・① の正解の時点は読んでいない"}`,
+  ];
+}
+export function onReadyDailyRow(b: OnReadyBreakdown, o: OnReadyRunInfo & { day: string }) {
+  return {
+    day: o.day, metric: ON_READY_METRIC, scope: "all", value: b.ready, n: b.candidates,
+    source: "scripts/self-improve.ts（on にする前の関所・scripts/on-ready.ts）",
+    detail: { total: b.total, candidates: b.candidates, ready: b.ready, readyExceptSt2: o.readyExceptSt2, lackBy: b.lackBy, unknownBy: b.unknownBy, out: b.out, lackCount: b.lackCount, st2Source: o.st2Source, timing: o.timing },
+  };
 }
 
 /** 朝の1枚・報告の行（数と訳の型だけ・題や会話は出さない） */
