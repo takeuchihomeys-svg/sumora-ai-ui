@@ -297,6 +297,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   "scripts/grasp-hit-daily.ts": { why: "把握の欄ごとの当たり（--hit の時だけ・竹内さんの本線の番だけ・本線の外の行は数だけ出す）", marks: ["${TURN_ROW_SELECT}", "const split = splitTurnRows(tv, (r) => r.turn);", "const tally = graspHitTallyOf(split.main.map(graspTurnInOfRow), nowMs);"] },
   // 2027-01-01 作業員W2（#1639 ②・統括役 01/01 03:0x「ほかの読み手と同じ形にしてください…名簿の SPLIT の1行（why と marks）も同じコミットに」）: 取っておく竹内さんの番の選び
   "scripts/st2-holdout-build.ts": { why: "第2の竹内の取っておく番の選び（夜だけ・本線の行だけ・試験の問題のマスの当ても本線の行で・A3 は数だけ出力と置き場の counts.a3 に）", marks: ["select(`${VEC_COLS}, ${TURN_ROW_SELECT}`)", "const vecSplit = splitTurnRows(read, (r) => r.turn);"] },
+  // 2027-01-01 統括役（今夜の束で落ちた所・作業員W1 の #2217 外れの層 2ebf67dd4・名簿は統括役の物）: 外れの層の晩の読み（本線の行だけ・A3 は外す）
+  "scripts/lib/miss-layer-read.ts": { why: "外れの層と連携の切れ目の晩の読み（本線の行だけ・A3 は外す）", marks: ["export const MISS_LAYER_TABLE_SELECT = `conversation_id, turn_at, route_node, scene, customer_kind, act_kind, aix_type, direction, writer, ${TURN_ROW_SELECT}`;", "const sp = splitTurnRows(own, (r) => r.turn);"] },
 };
 // 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）
 const EXEMPT: Readonly<Record<string, string>> = A3_READER_EXEMPT;

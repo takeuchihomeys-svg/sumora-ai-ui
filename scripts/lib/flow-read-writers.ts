@@ -49,6 +49,7 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "exam_matmiss", writer: "scripts/exam-conductor.ts", chain: "conductor", note: "係が依頼の終わりに書く（exam_matmiss:leg:*）" },
   { head: "fc_health", writer: "scripts/audit-final-check-health.ts", chain: "night", note: "qualityChainNightSteps" },
   { head: "forecast", writer: "scripts/self-improve.ts", chain: "self_improve", note: "forecast:no_forecast_p01（scripts/lib/metric-map-server.ts の mapDaily・型の帳面 #1601 が読む）" },
+  { head: "foundation_gap", writer: "scripts/foundation-gap-ledger.ts", chain: "night", note: "nightZeroCostSteps（土台の穴を台帳へ・foundation_gap:summary。foundation_gap:fact_root／miss_layer は同じ晩の audit-fact-root・audit-miss-layer が書く・#2221・2027-01-01 統括役）" },
   { head: "growth", writer: "scripts/self-improve.ts", chain: "self_improve" },
   { head: "loop", writer: "scripts/audit-loop-joints.ts", chain: "night" },
   { head: "map_axis", writer: "scripts/audit-map-axis.ts", chain: "night" },
