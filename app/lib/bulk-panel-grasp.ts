@@ -28,7 +28,7 @@ export const PANEL_PHASE_WORDS = panelPhaseWords();
 const RAW_PHASE_JA: Record<string, string> = {
   handoff: "客完了→次のお客さんへ",
   ready_next: "客完了→次のお客さんへ",
-  list_done: "物件取得完了",
+  list_done: "物件送付完了",
   clear: PANEL_PHASE_WORDS.reset.now,
   next_clear: PANEL_PHASE_WORDS.reset.now,
   fill: PANEL_PHASE_WORDS.fill.now,

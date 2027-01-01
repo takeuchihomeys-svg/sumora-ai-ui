@@ -6,6 +6,14 @@
 
 ---
 
+## 2027-01-01 拡張 2.8.400（パネルの「いま」を「物件取得最中」→「物件送付中」に＝送付中と分かるように）
+- **症状**: 竹内さん「てかこれちゃんと送付したってこと把握してるんかな？送付したっていうところ。そこの部分も多分弱いんかもしれん。物件送付中とかって分かってないような気がする。送付してるとかって。すごく完了してた方」。パネルの list 段（PDFを押して送付する段）の「いま」が「物件取得最中」で、送付しているのか資料を取っているのかが画面で分からなかった。
+- **根本原因**: 流れの地図（`loop-flow-map.ts`）の list 段の `panel.now` が「物件取得最中」で、送付を表す言葉が無かった。また、リセット暴走を止める門（`background.js` `_bulkPhaseLooksPostSearch`／`bulk-dl.js` `_isPostSearchFlowNow` など）が「物件取得」に依存しており、言葉を変えると門が効かなくなる（波及を塞ぐ必要がある）。
+- **直し**: ① `loop-flow-map.ts` の sort／list／next_page の panel を「物件送付」「物件送付中」に変更し、`scripts/gen-panel-words.ts` で `page-script.js`／`bulk-panel-grasp.js` に再生成。② `bulk-panel-grasp`（TS/JS）の `RAW_PHASE_JA.list_done` を「物件送付完了」に。③ `now-wait-sync-rules.ts` の sort_lag／sort_resume_lag を「物件送付中」に。④ `auto-procedure-rules.ts` のルールを「物件送付完了」に。⑤ 判定ロジックの門（`background.js` `_bulkPhaseLooksPostSearch`、`bulk-dl.js` `_isPostSearchFlowNow`／`_syncNowFromWaitId`／`_apiHandoffAlreadyPast`／`_armNowNextSoftSync`）に「物件送付」を追加し、送付中も門が正しく効くように。⑥ `ext-reflect-bottlenecks.ts` の auditBad を「物件送付中」に同期。
+- **試験**: `reset-runaway-logic-v28346`／`reset-grasp-defer-acquire-v28359` に「物件送付中」のケースを追加（送付中も post-search と判定されることを検証）。`zero-count-and-pause-v2298` の版正規表現を `2.8.4xx` 以降も通るよう `[3-9]\d\d` に（版 bump 追随）。`ext-test-all` 424本（青420・赤4・新赤0）。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.400 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「送付中の『いま』が『物件送付中』と出る」を確かめる）。
+
 ## 2027-01-01 拡張 2.8.399（送付0件でも「送付済み」と誤判定するのを修正＝送付の把握の正本を batch_done に）
 - **症状**: 竹内さん「さっきまでできてたのに、できなくなってしまった。今とこもりょういちさんってひとでとまってしまって、二人目のお客さんに行かへんようになってる。一人目のお客さんのところ終わって、リセットしたってところもちゃんと把握の部分入ってないし、次のお客さんに進めれるようになってない」「てかこれちゃんと送付したってこと把握してるんかな？送付したっていうところ。そこの部分も多分弱いんかもしれん。物件送付中とかって分かってないような気がする。送付してるとかって。すごく完了してた方」。
 - **本番DBの実データ**: run 1819（2.8.398・りょういち=1/2・13:46）。`bulk_pos 1/2`→リセット→条件入力→273秒で検索クリック→347秒で `sw_restart_restored`（SWが落ちた）→`sw_lost_inflight 最後の心拍 21秒前・段=wait_fill_done`→350秒 `kick_advance_finished「送付済みのあと一括ループが途切れていた→sw_restart_before_search・結果は残して回を閉じる」`→finish ok。result は `count=大阪289棟447戸 / sent_count=0 / property_count=289`。**289件見つかったのに送付0件**なのに「送付済み」として回が閉じられ、次客（優海）へ進まなかった。

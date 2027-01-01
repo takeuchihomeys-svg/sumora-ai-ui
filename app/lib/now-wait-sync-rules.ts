@@ -25,8 +25,8 @@ export const NOW_FROM_WAIT: Readonly<Record<string, string>> = {
   reset_insure: "リセット保険の待ち",
   reset_hidden: "タブ非表示のためリセット待ち",
   search_to_sort: "検索後、結果表示を待っている最中",
-  sort_lag: "物件取得最中", // 地図 panel.list.now（押したあと）
-  sort_resume_lag: "物件取得最中", // 地図 panel.list.now
+  sort_lag: "物件送付中", // 地図 panel.list.now（押したあと）
+  sort_resume_lag: "物件送付中", // 地図 panel.list.now
   acquire_after_search: "検索後、物件取得の開始を待っている",
   api_reload: "条件をAPIから読み直している最中",
   api_reload_gap: "条件読み直し後、入れる待ち",

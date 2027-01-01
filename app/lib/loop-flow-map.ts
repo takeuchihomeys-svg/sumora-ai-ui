@@ -287,11 +287,11 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
   },
   {
     id: "sort",
-    panel: [{ phase: "sort", now: "並べ替え最中", next: "物件取得（全部送付済みなら次ページへ）", short: "並べ替え", then: ["list"], switchTo: "list" }],
+    panel: [{ phase: "sort", now: "並べ替え最中", next: "物件送付（全部送付済みなら次ページへ）", short: "並べ替え", then: ["list"], switchTo: "list" }],
     kind: "step",
     label: "並べ替え（AD→高→低・①〜③）",
     /** ③の文の末尾に、この文をそのまま載せる（手で要約しない。checkListPlaybookStrength が見張る） */
-    playbook: "押した時点で並べ替えは完了。押したあとは15〜20秒あけてから一覧を取る（並べ替えの後はラグがあるため）。ページが読み直されても、読み直した一覧ではもう一度並べ替えず、読み直しのあとも15〜20秒あけてから④物件取得へ進む。パネルは「物件取得最中」（「並べ替え最中」のままにしない）",
+    playbook: "押した時点で並べ替えは完了。押したあとは15〜20秒あけてから一覧を取る（並べ替えの後はラグがあるため）。ページが読み直されても、読み直した一覧ではもう一度並べ替えず、読み直しのあとも15〜20秒あけてから④物件取得へ進む。パネルは「物件送付中」（「並べ替え最中」のままにしない）",
     next: ["list_press", "b_zero", "b_zero_acquire"],
     evidence: { file: "bulk-dl.js", token: "_sortByAdLikeHuman" },
     audit: ["dl:sort_done", "dl:sort_pressed"],
@@ -313,7 +313,7 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
   },
   {
     id: "list_press",
-    panel: [{ phase: "list", now: "物件取得最中", next: "全部送付済みなら次ページへ・無ければ客完了", short: "物件取得", then: ["all_sent", "done"] }],
+    panel: [{ phase: "list", now: "物件送付中", next: "全部送付済みなら次ページへ・無ければ客完了", short: "物件送付", then: ["all_sent", "done"] }],
     kind: "step",
     label: "印刷用PDFを押す（④）",
     playbook: "並べ替え後に印刷用PDFを押す（物件取得・1件ずつ）。並べ替え完了（高→低を押したあとの読み直し）を把握してから押す",
@@ -339,7 +339,7 @@ export const LOOP_FLOW_NODES: ReadonlyArray<FlowNode> = [
     id: "b_all_sent_next",
     panel: [
       { phase: "all_sent", now: "全部送付済み→次ページへ", next: "次ページ（無ければ客完了→リセット）", short: "送付済み", then: ["next_page", "done"] },
-      { phase: "next_page", now: "次ページへ移動中", next: "物件取得（送付済み以外の行）", short: "次ページ", then: ["list"] },
+      { phase: "next_page", now: "次ページへ移動中", next: "物件送付（送付済み以外の行）", short: "次ページ", then: ["list"] },
     ],
     kind: "branch",
     label: "この頁が全部送付済み→次へ",
@@ -956,7 +956,7 @@ export function checkListPlaybookStrength(
   if (s3 && !/高→低/.test(s3)) out.push("③に高→低が無い");
   if (s4 && !/順に行う手ではない/.test(s4)) out.push("④が、場合分けは順に行う手ではない、と言っていない");
   const blob = steps.join("\n");
-  for (const w of ["並べ替えは完了", "読み直した一覧", "④物件取得", "物件取得最中", "並べ替え最中"]) {
+  for (const w of ["並べ替えは完了", "読み直した一覧", "④物件取得", "物件送付中", "並べ替え最中"]) {
     if (!blob.includes(w)) out.push(`手順書の一覧に「${w}」が無い`);
   }
   // 0件の分かれ道（把握→客完了）が手順書に載っているか（地図だけ濃くして手に出ない抜けを止める）

@@ -23,7 +23,7 @@ import { flowNode, LOOP_FLOW_NODES, pressLine } from "./loop-flow-map";
  *   拡張（manifest.json）の版を上げたら、この一覧を見直してからここも同じ版にする。
  *   上げ忘れはテスト（auto-procedure-rules.test.ts）が止める＝直したのに手順書が古いまま、を出さない。
  */
-export const AUTO_RULES_REVIEWED_UP_TO = "2.8.399";
+export const AUTO_RULES_REVIEWED_UP_TO = "2.8.400";
 
 /** 決まりが効く場面（手順書の場面＋自動だけの場面） */
 export type RuleScene = "switch" | "clear" | "area" | "cond" | "pet" | "search" | "list" | "press";
@@ -1428,7 +1428,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "customer_loop_one_by_one",
     scene: "search",
-    text: "外しはリセットで空にする（reset_replaces_clear）。物件取得完了→外す→新条件入れ→検索→並び替え→物件取得→次客を1段ずつ理解する。loop_phase_grasp／loop_who_grasp／loop_task_list／loop_advanceでいま客・次客・いま段・次段・タスク一覧・完了→次へを残す。並べ替えもループ段。BG一括もseries_done後にloop_advance。手順書flow_seriesにclear_then_fillを含む",
+    text: "外しはリセットで空にする（reset_replaces_clear）。物件送付完了→外す→新条件入れ→検索→並び替え→物件取得→次客を1段ずつ理解する。loop_phase_grasp／loop_who_grasp／loop_task_list／loop_advanceでいま客・次客・いま段・次段・タスク一覧・完了→次へを残す。並べ替えもループ段。BG一括もseries_done後にloop_advance。手順書flow_seriesにclear_then_fillを含む",
     since: "2.8.222",
     kb: "62c86c80",
     marker: "_graspCustomerLoopPhase",
@@ -1664,7 +1664,7 @@ export const AUTO_RULES: AutoRule[] = [
   {
     id: "list_one_page_grasp_advance",
     scene: "list",
-    text: "一覧が1ページのみの時は『1ページのみ』と把握し、次ページを押すで止まらない。td.pagerの数字が1つだけ／次にonclick無し＝最終。物件を見終わったら次＝物件取得完了→外す（handoff）。印 list_page_one_only／list_no_next_advance。見た目の『次』セルに騙されない",
+    text: "一覧が1ページのみの時は『1ページのみ』と把握し、次ページを押すで止まらない。td.pagerの数字が1つだけ／次にonclick無し＝最終。物件を見終わったら次＝物件送付完了→外す（handoff）。印 list_page_one_only／list_no_next_advance。見た目の『次』セルに騙されない",
     since: "2.8.234",
     kb: "1522940d",
     marker: "_readPagerState",

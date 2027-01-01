@@ -190,7 +190,8 @@ function _bulkPhaseLooksPostSearch(st) {
     if (/検索結果0件|物件なしと把握|客完了→リセット/.test(act)) return false;
     if (/リセットを押す|リセット後|空を確か|空確認後|条件を読み直/.test(act)) return false;
     // ★ 2.8.359: 本番文言は「物件を取得している最中」（を入り）。旧「物件取得」だけだと門に当たらず取得中にリセット把握が交ざった
-    if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|印刷用PDF|全部送付/.test(act)) return true;
+    // ★ 2.8.400: パネルの list 段の「いま」を「物件送付中」にした（竹内さん「物件送付中と分かるように」）。送付中も post-search に含める
+    if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|物件送付|印刷用PDF|全部送付/.test(act)) return true;
     return false;
   } catch (_) { return false; }
 }

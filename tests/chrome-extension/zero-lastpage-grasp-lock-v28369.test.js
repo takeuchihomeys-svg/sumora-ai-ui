@@ -34,7 +34,7 @@ ok("0件把握で鍵", /_lockResetGrasp\("zero"\)/.test(dl));
 ok("客完了で鍵", /_lockResetGrasp\(why \|\| "customer_done"\)/.test(dl));
 ok("acquire_wait_end は0件なら物件取得へ戻さない", /待ち終わりで0件／客完了済みなら物件取得へ戻さない/.test(dl));
 ok("announce done はリセット押す最中", /done→reset_press/.test(dl));
-ok("now-action は鍵中に潰さない", /0件後の「次客へ切り替える」「物件取得最中」でリセット把握を潰さない/.test(dl));
+ok("now-action は鍵中に潰さない", /0件後の「次客へ切り替える」「物件送付中」でリセット把握を潰さない/.test(dl));
 ok("task-grasp も鍵中に潰さない", /task_grasp /.test(dl) && /now_lock_reset_block/.test(dl));
 ok("最終頁の次無しは照合残にしない", /次ボタン無し・最終頁として把握/.test(dl));
 ok("kick は running なら同じ客", /kick_hold_running/.test(bg) && /同じ客を続ける/.test(bg));

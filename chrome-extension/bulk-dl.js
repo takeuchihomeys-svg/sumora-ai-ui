@@ -3862,7 +3862,7 @@
       }
       if (e.data.from === "axlx-now-action") {
         // ★ 2.8.348: 把握 null のまま代入すると握りつぶされ、いまだけ一覧件数に落ちる
-        // ★ 2.8.369: 0件後の「次客へ切り替える」「物件取得最中」でリセット把握を潰さない
+        // ★ 2.8.369: 0件後の「次客へ切り替える」「物件送付中」でリセット把握を潰さない
         var _na = String(e.data.currentAction || "").slice(0, 28);
         if (_resetGraspLock && !_actionLooksResetChain(_na) && !/条件を入れ|検索を押す/.test(_na)) {
           try { _liveDlStep("now_lock_reset_block", ("now_action " + _na).slice(0, 40)); } catch (_) {}
@@ -4077,7 +4077,8 @@
       if (/リセットを押す|リセット後|空を確か|空確認後|条件を読み直/.test(act0)) return false;
       if (/^(search_to_sort|sort_lag|sort_resume_lag|acquire_after_search)$/.test(wid0)) return true;
       // ★ 2.8.359: 本番は「物件を取得している最中」。を入りも門に当てる
-      if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|印刷用PDF|全部送付/.test(act0)) return true;
+      // ★ 2.8.400: パネル list 段の「いま」＝「物件送付中」も門に当てる
+      if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|物件送付|印刷用PDF|全部送付/.test(act0)) return true;
       return false;
     } catch (_) { return false; }
   }
@@ -4281,7 +4282,7 @@
     reset_insure: "リセット保険の待ち",
     reset_hidden: "タブ非表示のためリセット待ち",
     search_to_sort: "検索後、結果表示を待っている最中",
-    sort_lag: "", // → _panelWord("list","now") 押したあと＝物件取得
+    sort_lag: "", // → _panelWord("list","now") 押したあと＝物件送付
     sort_resume_lag: "", // → _panelWord("list","now")
     acquire_after_search: "検索後、物件取得の開始を待っている",
     api_reload: "条件をAPIから読み直している最中",
@@ -4307,7 +4308,7 @@
       // ★ 2.8.337: 非表示リセット待ちを API読込などで上書きしない（画面は0件のまま・押せていない）
       if (String(_waitIdNow || "") === "reset_hidden" && String(id) !== "reset_hidden") return false;
       // ★ 2.8.369: 0件／客完了後のリセット把握を、並べ替え後の物件取得待ちで潰さない
-      if (_resetGraspLock && /物件取得|並べ替え|検索後|結果表示/.test(n) && !_actionLooksResetChain(n)) return false;
+      if (_resetGraspLock && /物件取得|物件送付|並べ替え|検索後|結果表示/.test(n) && !_actionLooksResetChain(n)) return false;
       var cur = String(_bulkGraspState.currentAction || "");
       if (cur === n) return false;
       _bulkGraspState.currentAction = n;
@@ -4383,7 +4384,7 @@
   function _apiHandoffAlreadyPast() {
     try {
       var act = String((_bulkGraspState && (_bulkGraspState.currentAction || _bulkGraspState.taskNow)) || _nowTextRaw || "");
-      return /条件をAPIから読み直|条件を1つずつ|検索を押|並べ替え|物件取得|印刷用PDF|一括完了/.test(act);
+      return /条件をAPIから読み直|条件を1つずつ|検索を押|並べ替え|物件取得|物件送付|印刷用PDF|一括完了/.test(act);
     } catch (_) { return false; }
   }
   function _kickApiHandoff(why) {
@@ -4694,7 +4695,7 @@
         try {
           if (!_bulkGraspState || !(Number(_bulkGraspState.total) > 0)) return;
           var act = String(_bulkGraspState.currentAction || _nowTextRaw || "");
-          if (!/全部送付済み|物件取得最中/.test(act)) return;
+          if (!/全部送付済み|物件送付中/.test(act)) return;
           if (!_pressNoteSaysNextPressed()) return;
           _announcePhase("next_page", "next_soft");
           try { _liveDlStep("now_next_soft_sync", "次へ把握あり約" + Math.round(ms / 1000) + "秒→next_page " + String(why || "").slice(0, 16)); } catch (_) {}

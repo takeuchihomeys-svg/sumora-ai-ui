@@ -44,6 +44,10 @@ assert(
   looks({ axlx_bulk_grasp: { currentAction: "物件取得最中" } }) === true,
   "いま=物件取得（を無し）も post-search",
 );
+assert(
+  looks({ axlx_bulk_grasp: { currentAction: "物件送付中" } }) === true,
+  "いま=物件送付中も post-search",
+);
 
 assert(/function _announceResetGrasp\(/.test(bg), "押す前に把握をリセットへ");
 assert(/_announceResetGrasp\(phase\)/.test(bg), "resetWithInsurance から呼ぶ");

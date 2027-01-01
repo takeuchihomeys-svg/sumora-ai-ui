@@ -46,6 +46,7 @@ next-env.d.ts
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 .claude/*.lock
+.claude/worktrees/
 
 .env*
 scripts/_tmp-*.ts
