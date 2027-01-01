@@ -291,6 +291,8 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AIX_TIERS_INTENDED_LAYOUTS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（C の数え: 第二の段の理由の間取りが本番でほぼ空）: 検索の記録の filled が無い時、intended の間取りを読む
   { name: "AIX_TIERS_IMAGE_LAYOUTS", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A: 送る画像の読み（台帳・無ければ読む・全部で8秒まで）の間取りを第二の段の照らしに足す
   { name: "AIX_IMAGE_LEDGER_PREFETCH", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（統括役 OK）: 物件の AIX で画像を選んだ時に読み（台帳）を前倒しで始め、表 image_read_ledgers に残して押下・送った後は URL で引く（画面は NEXT_PUBLIC_AIX_IMAGE_LEDGER_PREFETCH も要る）
+  { name: "AIX_LEDGER_CANON", defaultStage: { kind: "off" } }, // 2027-01-01 作業員W2（#2223・竹内さん 01/01「AIX ツール通ってる資料やったら、そこに聞いたら分かる」・KB 9eb64800）: AIX を通った資料の画像は AIX の台帳（表 image_read_ledgers・生成ログ）を正本に、送った後の記録（sent_image_properties.facts）と詳しい読み（image_details）が読み直さず同じ読みを引く（ledger-canon.ts）
+  { name: "DOC_DATES", defaultStage: { kind: "off" } }, // 2027-01-01 作業員W2（#2222・竹内さん 01/01「資料の期間とか時期とか日時…決まってるのがあるんやったら把握する土台」・KB ee5156c5）: 資料の書き写しから入居可能日・退去予定日・内覧できる日・竣工予定・フリーレントの期間・募集や特典の期限・賃料発生日を決まった手で読み、書いていない種類は「分からない」として残す（doc-dates.ts・純関数）
   { name: "AIX_PROPERTY_FACTS_LEDGER", defaultStage: { kind: "off" } }, // 2026-12-03 作業員A（#476）: 売上サポの行が無い物件オススメに、押下で読んだ台帳の設備の言葉だけを事実の行で（読み終わっている時だけ・待たない）
   { name: "BRAIN_AREA_OWN_WORDS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A: ブレインの橋・条件ブレインの希望エリアの書き込みにも P4_AREA_OWN_WORDS と同じ判定（地名の無い発言で書かない・condition-write-arbiter-server の入口）
   { name: "P4_AREA_OWN_WORDS", defaultStage: { kind: "off" } }, // 2026-12-05 作業員A（竹内さん 12/05 最優先）: P4 の抜き出した希望エリアの地名がお客様のその発言の字に無い（前のスタッフの物件の文の地名）時は希望エリアを書き換えない（路線・地域の言い方は止めない）

@@ -88,6 +88,7 @@ export async function recordSentImageProperty(opts: {
     // 2026-10-14 確信度のゲート（reading-gate-server.ts）に渡す: 名前の直しの結果・1件の画像か
     let nameFixResult: import("@/app/lib/property-name-fix").NameFixResult | null = null;
     let singleItem = false;
+    let retriedThin = false;   // 2027-01-01 作業員W2（#2223）: 欄の少ない読みを読み直して替えた（台帳の印を付けない）
     if (prev?.property_name) {
       item = { propertyName: prev.property_name, roomNumber: prev.room_no ?? "" };
       out.read = "reused";
@@ -160,7 +161,7 @@ export async function recordSentImageProperty(opts: {
           const again = await readPropertyImage(imageUrl, { timeoutMs: SENT_IMAGE_READ_TIMEOUT_MS }).catch(() => null);
           const pick = pickRicher(read.items[0], again?.isProperty && again.items.length === 1 ? again.items[0] : null);
           console.log(JSON.stringify({ tag: "sent-image-read:retry-thin", conversationId, used: pick.used, retryTokens: again?.usage ?? null }));
-          if (pick.used === "retry") { item = pick.item; read.items[0] = pick.item; }
+          if (pick.used === "retry") { item = pick.item; read.items[0] = pick.item; retriedThin = true; }
         }
       }
       // 2026-10-14 竹内さん「物件名はシリーズ名＋地名…化けは正しい地名に直す（候補が1つの時だけ）」:
@@ -186,7 +187,9 @@ export async function recordSentImageProperty(opts: {
           const { checkReadAmounts } = await import("@/app/lib/reading-amounts");
           const g = checkReadAmounts(f);
           if (g.changes.length) console.log(JSON.stringify({ tag: "read-amount-guard", imageUrl: imageUrl.slice(-40), changes: g.changes }));
-          if (Object.keys(g.facts).length) freshFacts = { ...g.facts, src: "image", model: process.env.PROPERTY_IMAGE_MODEL ?? "deepseek-flash" };
+          // 2027-01-01 作業員W2（#2223・AIX_LEDGER_CANON の時だけ）: AIX の台帳から来た読みには read_from=ledger を付ける（監査 aix_ledger:reuse が数える・src は変えない）
+          const { ledgerCanonOn, isLedgerRead, withLedgerMark } = await import("@/app/lib/ledger-canon");
+          if (Object.keys(g.facts).length) freshFacts = withLedgerMark({ ...g.facts, src: "image", model: process.env.PROPERTY_IMAGE_MODEL ?? "deepseek-flash" }, isLedgerRead(read.raw) && !retriedThin, ledgerCanonOn());
         } catch { /* 値が読めなくても物件の記録は続ける */ }
       }
     }

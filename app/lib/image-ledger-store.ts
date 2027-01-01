@@ -26,6 +26,29 @@ export async function storedRowByUrl(url: string): Promise<StoredRow | null> {
   } catch { return null; }
 }
 
+/**
+ * 2027-01-01 作業員W2（#2223・AIX_LEDGER_CANON の時だけ呼ばれる）: 読み終えた行を会話の id つきで引く（URL・指紋）。
+ *   指紋は同じ画像が別の URL で上がった時（表の中で 102組 241行）に使い回すため。読みの途中（ledger null）は引かない
+ */
+export type CanonRow = { ledger: ImageLedger; conversation_id: string | null };
+export async function canonRowByUrl(url: string): Promise<CanonRow | null> {
+  if (!url) return null;
+  try {
+    const { data, error } = await (await db()).from("image_read_ledgers").select("ledger, conversation_id").eq("image_url", url).not("ledger", "is", null).maybeSingle();
+    if (error || !data) return null;
+    return data as CanonRow;
+  } catch { return null; }
+}
+export async function canonRowByHash(hash: string | null): Promise<CanonRow | null> {
+  if (!hash) return null;
+  try {
+    const { data, error } = await (await db()).from("image_read_ledgers").select("ledger, conversation_id").eq("hash", hash).not("ledger", "is", null)
+      .order("created_at", { ascending: false }).limit(1);
+    if (error || !data?.length) return null;
+    return data[0] as CanonRow;
+  } catch { return null; }
+}
+
 /** 前倒しの読みを始めた印（読みの途中・ledger null）。既に行があれば触らない */
 export async function markPrefetchStarted(url: string, conversationId: string, pickedAt: string | null): Promise<void> {
   try {

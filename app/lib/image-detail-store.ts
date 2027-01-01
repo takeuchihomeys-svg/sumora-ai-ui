@@ -102,6 +102,27 @@ async function detailFromPickupByProperty(imageUrl: string, conversationId: stri
 }
 
 /**
+ * 2027-01-01 作業員W2（#2223）: AIX の台帳（ledger-canon・AIX_LEDGER_CANON の時だけ）から image_details の1行を写す。
+ * 物件の資料で条件の行がある台帳だけ（それ以外は null＝今まで通り読む）。model は ledger:<台帳のモデル>（/api/aix/action の写しと同じ形）
+ */
+async function detailFromLedger(imageUrl: string, conversationId: string | null, part: ImagePart | null): Promise<ImageDetail | null> {
+  try {
+    const { ledgerCanonOn, detailRowFromLedger } = await import("./ledger-canon");
+    if (!ledgerCanonOn()) return null;
+    const { findStoredLedger } = await import("./image-read-ledger");
+    const row = detailRowFromLedger(await findStoredLedger({ url: imageUrl, conversationId }), imageUrl, conversationId);
+    if (!row) return null;
+    const pt = imageDetailPartOn() ? partForDetail(row.kind, part) : null;
+    const { error } = await supabase.from("image_details").upsert({ ...row, ...(pt ? { part: pt } : {}) }, { onConflict: "image_url" });
+    console.log(JSON.stringify({ tag: "image-detail:read", conversationId, kind: row.kind, lines: row.lines.length, source: "ledger", error: error?.message ?? null }));
+    return { kind: row.kind, lines: row.lines };
+  } catch (e) {
+    console.warn("[image-detail] ledger copy failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/**
  * 2026-09-29 検証の反証への直し: AIX【物件ピックアップした】【物件オススメ】の生成（/api/aix/action）は、
  * 送る画像の URL（再アップロード済み）と売上サポの行（pickup_ids・同じ並び）を両方知っている。
  * そこで**生成の時に**行の image_lines（無ければ文字層の読み取り・$0.001）を送る画像の URL で image_details に写しておく。
@@ -193,7 +214,12 @@ export async function ensureImageDetail(
     // 2026-09-29 API 費用（その2）: AIX の送付・オススメは URL でも行 ID でも行に結べない事が多い（9/29 夕方の送付は全部）。
     //   物件名・号室（記録済みか、recordSentImageProperty と共有する推論なしの読み取り1回）でその会話の売上サポの行に結ぶ
     //   （detailFromPickupByProperty・7日で 283枚中 78枚）。結べない時だけ画像を読む（下の書き写しの2段）。
-    const fromPickup = await detailFromPickupRow(imageUrl, conversationId)
+    const fromPickupRow = await detailFromPickupRow(imageUrl, conversationId);
+    // 2027-01-01 作業員W2（#2223・AIX_LEDGER_CANON 既定 off）: 売上サポの行に URL・行 ID で結べない時、AIX の台帳（表・生成ログ）があれば
+    //   書き写しを読み直さずに台帳の条件の行を写す（30日で台帳があった 427枚のうち 275枚が読み直しだった）。off は通らない＝今まで通り
+    const fromLedger = fromPickupRow ? null : await detailFromLedger(imageUrl, conversationId, opts?.part ?? null);
+    if (fromLedger) return fromLedger;
+    const fromPickup = fromPickupRow
       ?? await detailFromPickupByProperty(imageUrl, conversationId);
     // 2026-09-29（B・その2）結べない画像は「書き写し（推論なし）→ 文字の読み取り（推論なし）」（readPropertyImageDetailByTranscript）。
     //   監査 scripts/audit-image-read-grounding.ts（ocr）・scripts/audit-sent-image-transcribe.ts。失敗した時だけ旧の画像読み（推論 low）に倒す。
