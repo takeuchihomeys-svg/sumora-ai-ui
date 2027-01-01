@@ -53,7 +53,8 @@ export const PLAYBOOK_MAX_STEPS = 12;
 // 32（2026-11-27 竹内さん「押して空になったことを確実に確かめる。1で完了／2は保険（通知が来ない時だけ・60〜90秒後・確かめ→押し直し1回）／空とみなして次へは無くす」）
 // 37（2026-11-27 竹内さん「手ごとに押したことの把握を流れの地図から付ける・町と構造も手に足す（入れ物を先に直す）」）: リアプロの録画の手に、地図の押す物（playbookStep）と結んで grasp／when を持たせ、手の文に載せる。町・構造は客に要る時だけの手（when）で、録画に無ければ地図から足す（from: "map"）。ITANDI には付けない。
 // 38（2026-11-28 竹内さん「沿線までせんたくすると駅までちゃんと選択するように手順書にいれる ここ(中津～本町)とでているので中津駅から本町駅までの間の駅をすべてせんたくする」）: 地図の入力の手に「駅（沿線の次に駅まで選ぶ）」を足し、駅の場面の手（station_id[]）に区間の駅を全部選ぶ把握を載せる（録画に無ければ駅の設定へ進むの後ろに足す）。
-export const PLAYBOOK_BUILD_V = 45; // 2.8.388: 第1希望・第2希望の完了を把握してから、つぎの行動へ
+export const PLAYBOOK_BUILD_V = 46; // 2.8.400: 沿線名（〜線）を値として手順から外す（未分類の警告を止める）
+// 45 2.8.388: 第1希望・第2希望の完了を把握してから、つぎの行動へ
 // 41 2.8.332: リセット後は settle 30〜34秒→empty_check 20〜30秒（待つだけ＝空とみなすを廃す・LOOP_WAITS 正本）
 // 40（2.8.331）: 第2希望は客完了→リセット→読み直し→入れ（次客と同じ流れ・地図 b_tier2）
 // 31（2026-11-27 竹内さん「まとめてなおす・ちゃんと手順書も反映」）: 押した結果（検索・高→低・リセット・確かめられなかった押し）を枠に出す。手順書の検索・並べ替え・リセットの手に載せた（拡張 2.8.326）。
@@ -602,7 +603,8 @@ export function cleanPlaybookName(raw: string): string {
 
 /**
  * 値（お客様の検索の中身）かどうか。手順からは外す。
- *   区・市・郡・町・村の名前（大阪市西区・千林町 など）／間取り（2K・3LDK・ワンルーム）／数字・単位。
+ *   区・市・郡・町・村の名前（大阪市西区・千林町 など）／間取り（2K・3LDK・ワンルーム）／数字・単位／
+ *   沿線名（大阪市高速軌道中央線・大阪環状線 など「〜線」で終わる）。
  *   ⚠ 「確定してリストへ」「沿線・駅絞り込み＋」のような欄の名前は当てない（末尾が区・市などでも、欄の語を含むなら欄）。
  */
 export function isPlaybookValue(raw: string): boolean {
@@ -614,6 +616,9 @@ export function isPlaybookValue(raw: string): boolean {
   // 金額・割合の選択肢（例: 「…初回総賃料50％月額1.5％」）は値
   if (/[％%]|円|万/.test(n) && /[0-9０-９]/.test(n)) return true;
   if (n.length <= 14 && /[区市郡町村]$/.test(n) && !/[＋]|検索|設定|リスト|絞り込み|一覧/.test(n)) return true;
+  // 沿線名（「〜線」で終わる・実測: station 場面の label.one_line が「大阪市高速軌道中央線」等で未分類になっていた）。
+  //   ⚠ 「駅の設定へ進む」「沿線・駅絞り込み＋」など欄の語を含む物は当てない。
+  if (/線$/.test(n) && !/[＋]|検索|設定|リスト|絞り込み|一覧|へ進む|へ戻る/.test(n)) return true;
   return false;
 }
 
@@ -884,7 +889,10 @@ export function buildPlaybook(bundle: BundleLike, site?: string | null): Playboo
   const cleanPoints: NonNullable<BundleLike["points"]> = {};
   for (const [k, p] of Object.entries(bundle.points ?? {})) {
     if (!p || !isAllowedMotionFieldName(k, siteKind)) continue;
-    if (!PLAYBOOK_FIELD_JA[cleanPlaybookName(k)] && isPlaybookValue(k)) continue;
+    // 沿線名（〜線）は値として手順から外すが、label.one_line / one_station / one_city は押す位置の集約元
+    // （route_id[] / station_id[] / city_code[] の位置を label からまとめる）なので、値でも残す。
+    const isAggSource = /label\.one_(?:line|station|city)(?:[^a-zA-Z0-9_]|$)/.test(k);
+    if (!PLAYBOOK_FIELD_JA[cleanPlaybookName(k)] && isPlaybookValue(k) && !isAggSource) continue;
     const rawN = Number(p.n) || 0;
     if (rawN > 5000 && p.x === 0.5 && p.y === 0.5) continue;
     cleanPoints[k] = rawN > 500 ? { ...p, n: 500 } : p;

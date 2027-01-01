@@ -27,6 +27,10 @@ console.log("■ 値の判定（手順から外すもの）");
   ok("飾り（左の・｜タグ）を落としてから判定", isPlaybookValue("左の大阪市西区｜label.one_city") && !isPlaybookValue("左の確定してリストへ｜span"));
   ok("末尾が区でも『設定・リスト・絞り込み』を含むのは値ではない", !isPlaybookValue("駅の設定へ進む") && !isPlaybookValue("区の絞り込み"));
   ok("金額・割合の選択肢は値（実データ: 初回総賃料50％月額1.5％）", isPlaybookValue("エステム保証初回総賃料50％月額1.5％") && isPlaybookValue("賃料10万円"));
+  // 実データ（station 場面の label.one_line）: 沿線名（〜線）は値。飾り・路線名が混ざっていても外す
+  ok("沿線名は値（大阪市高速軌道中央線・大阪環状線・大阪モノレール彩都線）", isPlaybookValue("大阪市高速軌道中央線") && isPlaybookValue("大阪環状線") && isPlaybookValue("大阪モノレール彩都線"));
+  ok("沿線名は飾り（左の・｜label.one_line）を落として値", isPlaybookValue("左の大阪市高速軌道中央線｜label.one_line") && isPlaybookValue("大阪市高速軌道千日前線｜label.one_line"));
+  ok("駅名（〜駅）は値ではなく、欄の語（駅の設定へ進む）も値ではない", !isPlaybookValue("中津駅") && !isPlaybookValue("駅の設定へ進む"));
 }
 
 console.log("■ 欄の名前（人が読む形・連続の畳み）");
