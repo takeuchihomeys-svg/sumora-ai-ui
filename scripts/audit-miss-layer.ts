@@ -18,6 +18,7 @@ import {
   missLayerTally, missLayerLinesOf, missLayerQdRows, missLayerOwnedQdRows, missLayerOwnedBy, ownedDaysOf, checkMissLayerMark, MISS_LAYER_TITLE_HEAD,
   type LedgerItem, type MissLayerMark, type MissLayerQdRow, type MissLayerTally,
 } from "../app/lib/miss-layer";
+import { foundationGapLinesOf, foundationGapNightOf, foundationGapQdRow, missLayerGapTypesOf } from "../app/lib/foundation-gap";
 import { readProdMissLayers, readMissLayerTable, readMissLayerTree } from "./lib/miss-layer-read";
 import { examMissFilesOf, examMissLayerOf, type ExamMissRow, type ExamSpecLite } from "./lib/miss-layer-exam";
 
@@ -99,6 +100,7 @@ async function main() {
   if (histErr) { console.error(`quality_daily: ${histErr.message}`); process.exitCode = 1; }
   const ownedDays = ownedDaysOf(mainDay, ownedAll, (hist ?? []).map((x) => ({ day: String(x.day).slice(0, 10), value: x.value == null ? null : Number(x.value) })));
 
+  const gapTypes = missLayerGapTypesOf(prod.marks);
   // ── 朝の1枚 ──
   const broken = [...prodMarks, ...examRows.map((x) => x.mark)].map((m) => checkMissLayerMark(m)).filter((b) => b.length);
   console.log(`外れの層（${fromDay}〜${mainDay}・LLM 0）: 本番 ${prod.read.watch}番（判断の記録 ${prod.read.decisions}・押した AIX ${prod.read.presses}・表の行 ${prod.read.tableRows}・木の節 ${prod.read.treeNodes}${prod.treeDay ? `（${prod.treeDay}）` : ""}・試しの会話を外した ${prod.read.test}）`);
@@ -108,6 +110,7 @@ async function main() {
     for (const l of missLayerLinesOf(te, { label: `試験（${examInfo.night ? `本物の外れの表 main の組 ${String(examInfo.night)}` : "答案の全部"}・${String(examInfo.files)}ファイル）`, owned: ownE })) console.log(l);
     console.log(`    注（外れ・一致）: ${noteLine(noteCount(examRows.map((x) => x.mark)))}`);
   } else console.log(`- 試験: 答案を読めない（${JSON.stringify(examInfo)}）`);
+  for (const l of foundationGapLinesOf(gapTypes, { label: "本番の土台の穴（木・駅・部品 × 持つ／届く）" })) console.log(l);
   console.log(`- 一番多い所に台帳の行と持ち主: ${ownedAll ? "ある" : "無い"}（続いた朝 ${ownedDays}）・壊れた印 ${broken.length}${broken.length ? `（${[...new Set(broken.flat())].slice(0, 3).join("・")}）` : ""}`);
   if (broken.length) process.exitCode = 1;
 
@@ -130,6 +133,8 @@ async function main() {
       ...missLayerQdRows(tp, { day: mainDay, scope: "takeuchi", source: SOURCE, owned: ownP, extra: { read: prod.read, from: fromDay } }),
       ...(te ? missLayerQdRows(te, { day: mainDay, scope: "exam", source: SOURCE, owned: ownE, extra: { night: examInfo.night ?? null, files: examInfo.files ?? null } }) : []),
       ...missLayerOwnedQdRows({ day: mainDay, owned: ownedAll, days: ownedDays, source: SOURCE, detail: { takeuchi: ownP?.id ?? null, exam: ownE?.id ?? null } }),
+      // 2027-01-01 作業員W1（#2221・問3）: 土台の穴の型（木・駅・部品 × 持つ／届く・本番の外れの番・会話 id8）＝#1879 の晩の仕事が台帳へ写す（REACH_GAP_FOUNDATION=on の時）
+      foundationGapQdRow({ day: foundationGapNightOf(now), source: "miss_layer", types: gapTypes, script: SOURCE, extra: { mainDay } }),
     ];
     const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
     if (error) { console.error(`quality_daily: ${error.message}`); process.exitCode = 1; }

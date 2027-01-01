@@ -14,6 +14,7 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { isTestConversation } from "../app/lib/test-conversations";
 import { factRootsOf, factRootTally, factRootLinesOf, factRootQdRows, factRootOwnedBy, factRootOwnedQdRows, FACT_ROOT_TITLE_HEAD, FACT_ROOT_JA, type FactRootItem } from "../app/lib/fact-root";
 import { ownedDaysOf, type LedgerItem } from "../app/lib/miss-layer";
+import { factRootGapTypesOf, foundationGapLinesOf, foundationGapNightOf, foundationGapQdRow } from "../app/lib/foundation-gap";
 import { factRootInputOf, type FrExample, type FrMsg, type FrRecords, type FrWatchRow } from "./lib/fact-root-prod";
 import { classifyMiss, isTextMiss, MISS_CAUSE_JA, type MissCause, type MissRow } from "../app/lib/line-watch-miss-cause";
 
@@ -106,6 +107,9 @@ async function main() {
   for (const l of factRootLinesOf(tDiff, { label: "fact_diff の番（食い違いが金額・日時・物件）" })) console.log(l);
   for (const l of factRootLinesOf(tAll, { label: "事実の種類がある番の全部（片側・名前も）" })) console.log(l);
   for (const l of factRootLinesOf(tTk, { label: "竹内さんの番" })) console.log(l);
+  // 2027-01-01 #2221 問3: 土台の穴の型（土台が無い・取り切れていない・材料に載らない × 種類・会話 id8）＝#1879 の晩の仕事が台帳へ写す（REACH_GAP_FOUNDATION=on の時）
+  const gapTypes = factRootGapTypesOf(outs);
+  for (const l of foundationGapLinesOf(gapTypes, { label: "本番の土台の穴（事実の根）" })) console.log(l);
   for (const l of causeLines(causeAll, "全員")) console.log(l);
   for (const l of causeLines(causeTk, "竹内さん")) console.log(l);
 
@@ -131,7 +135,8 @@ async function main() {
     const ownedDays = ownedDaysOf(day, !!ownAll, (hist ?? []).map((x) => ({ day: String(x.day).slice(0, 10), value: x.value == null ? null : Number(x.value) })));
     const q = [...factRootQdRows(tTk, { day, scope: "takeuchi", source: SOURCE, owned: ownTk ? { id: ownTk.id, owner: ownTk.owner } : null, extra: { days, missCause: causeTk } }),
       ...factRootQdRows(tAll, { day, scope: "all", source: SOURCE, owned: ownAll ? { id: ownAll.id, owner: ownAll.owner } : null, extra: { days, missCause: causeAll } }),
-      ...factRootOwnedQdRows({ day, scope: "all", owned: !!ownAll, days: ownedDays, source: SOURCE, detail: ownAll ? { id: ownAll.id, owner: ownAll.owner, root: tAll.top?.root ?? null } : { root: tAll.top?.root ?? null } })];
+      ...factRootOwnedQdRows({ day, scope: "all", owned: !!ownAll, days: ownedDays, source: SOURCE, detail: ownAll ? { id: ownAll.id, owner: ownAll.owner, root: tAll.top?.root ?? null } : { root: tAll.top?.root ?? null } }),
+      foundationGapQdRow({ day: foundationGapNightOf(now), source: "fact_root", types: gapTypes, script: SOURCE, extra: { days } })];
     const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
     if (error) { console.error(`quality_daily: ${error.message}`); process.exitCode = 1; } else console.log(`quality_daily: ${q.length}行（${day}）`);
   }

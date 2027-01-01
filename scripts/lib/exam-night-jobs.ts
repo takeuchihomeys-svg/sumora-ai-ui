@@ -515,6 +515,9 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   （scripts/audit-fact-root.ts・quality_daily fact_root:*（scope takeuchi／all）・一番多い根の台帳の行 fact_root:top_owned_days・原因の分けの off/on の並べ）。
     //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ（--write は台本の中の門で 22〜9時だけ）・json は exam-cache/fact-root/<日>.json。返信の外れの連鎖のすぐ後
     { name: "事実の違いの根（quality_daily fact_root:*・#2221・LLM 0）", args: ["scripts/audit-fact-root.ts", "--days=30", "--json", "--write"], timeoutMin: 10 },
+    // 2027-01-01 作業員W1（#2221・竹内さん 01/01「足りていない土台みつかればいれるようにする」・KB 99b8b6b5・統括役 問3＝ア）: 事実の根が書いた同じ晩の土台の穴の型
+    //   （quality_daily foundation_gap:*）を型ごとに1行の台帳へ（#1879 と同じ作り方と閉じ方・lib は reach-gap-run）。書くのは REACH_GAP_FOUNDATION=on の時だけ（off は計画を出すだけ）。LLM 0
+    { name: "土台の穴を台帳へ（foundation-gap-ledger・#2221・LLM 0）", args: ["scripts/foundation-gap-ledger.ts", "--apply"], timeoutMin: 5 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },
