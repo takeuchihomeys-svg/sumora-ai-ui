@@ -15,6 +15,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+import { readAsEnvSwitch } from "./lib/decisions-reflected"; // 2027-01-02 統括役: 定数の名前をスイッチと数えない・別の1行
 import { daysSince, classifyEnvSwitch, type EnvClass, defaultOnInCode, termsCoOccur, keyTerms, switchesByComment, switchStageEntries, switchesCitingKbOf, classifyDecision, worthOrder, maskNames, id8sIn, cosine, STATUS_JA, type Decision, type LedgerRow, type SwitchState, type Verdict, type Status } from "./lib/decisions-reflected";
 
 const argv = process.argv.slice(2);
@@ -118,7 +119,8 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
     if (stateCache.has(name)) return stateCache.get(name)!;
     let s: SwitchState;
     // 環境の名前として読まれている物だけ（env.X・"X"）。12/06 夜: 定数の LEARN_MECHANISMS・DETAIL_DEGREE をスイッチ off と数えた
-    if (!code.includes(`env.${name}`) && !code.includes(`"${name}"`)) s = "absent";
+    // 2027-01-02 統括役: 字が `"X"` であるだけではスイッチにしない（readAsEnvSwitch・KEEP_STEP／RULE_STEP の決め 10本が止めたままに落ちていた）。段の名簿・段の表にある名前は今まで通り
+    if (!staged.has(name) && !ovMap.has(name) && !readAsEnvSwitch(name, code)) s = "absent";
     // 12/11 作業員D（b）: pct:N は「一部だけ」（前は on に数えた）。yuma は off と同じ（本番のお客様には出ない）
     else if (ovMap.has(name)) { const st = ovMap.get(name)!; s = /^(?:off|yuma)$/i.test(st) ? "off" : isPct(st) ? "partial" : "on"; labelOf.set(name, st); }
     else if (prodEnv[name] != null) s = ["off", "0", "false", ""].includes(String(prodEnv[name]).trim().toLowerCase()) ? "off" : "on";

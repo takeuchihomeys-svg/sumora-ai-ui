@@ -224,6 +224,22 @@ export function id8sIn(code: string): Set<string> {
   return new Set(code.match(ID8_RE) ?? []);
 }
 
+/**
+ * 2027-01-02 統括役（流れの点検「台帳の行の無い決め 135本」の本番の数え）: コードの中で環境のスイッチとして読まれているか。
+ *   前は `env.X` か `"X"` の字がコードのどこかにあればスイッチにしていて、定数の名前を文字で渡すだけの所
+ *   （KEEP_STEP・RULE_STEP＝readRegexVar(files.searchAudit, "KEEP_STEP")・点検の段の名前）まで「作ったまま off のスイッチ」に数え、
+ *   決め 10本がスイッチの無い「止めたまま」に落ちていた（01/02 の数え: 台帳の行の無い止めたまま 137本のうち KEEP_STEP 6・KEEP_STEP+RULE_STEP 2・RULE_STEP 2）。
+ *   読む形: env.X・env["X"]・段の読み（stagedOn・stagedOnGlobal・stageOn・stageOnNow・prodStageOf・switchStateOf の1つ目の文字）。
+ *   段の名簿・段の表・本番の env の写しにある名前は呼ぶ側が先に on/off を決める（ここは名簿の外の名前だけを見る）
+ */
+export function readAsEnvSwitch(name: string, code: string): boolean {
+  if (!/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(name)) return false;
+  // 鍵・宛先の名前は env で読まれてもスイッチでない（01/02 の数えで SCREENING_ADMIN_SUPABASE_SERVICE_ROLE_KEY の決め 2本が止めたままに落ちていた）
+  if (/_(?:KEY|SECRET|TOKEN|URL|PASSWORD|API_KEY)$/.test(name)) return false;
+  if (code.includes(`env.${name}`) || code.includes(`env["${name}"]`) || code.includes(`env['${name}']`)) return true;
+  return new RegExp(`\\b(?:stagedOn|stagedOnGlobal|stageOn|stageOnNow|prodStageOf|switchStateOf)\\(\\s*["'\`]${name}["'\`]`).test(code);
+}
+
 /** 既定 on の形（「(env.X ?? "")...!== "off"」・scripts/audit-off-switch-inventory.ts と同じ。あちらは取り込むと動くので写す） */
 export function defaultOnInCode(name: string, code: string): boolean {
   return new RegExp(`${name}\\s*\\?\\?\\s*""\\)[^\\n]{0,60}!==\\s*"off"`).test(code)

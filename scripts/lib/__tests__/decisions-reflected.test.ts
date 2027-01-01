@@ -1,5 +1,6 @@
 // 竹内さんの決めが本番に入っているかの分け方（2026-12-06 作業員C）
 // 実行: npx tsx scripts/lib/__tests__/decisions-reflected.test.ts
+import { readAsEnvSwitch } from "../decisions-reflected"; // 2027-01-02 統括役・別の1行
 import { classifyDecision, switchesIn, maskNames, quotedPhrases, defaultOnInCode, worthOrder, type Ctx, type Decision, keyTerms, termsCoOccur, switchesByComment, switchStageEntries, switchesCitingKbOf, KB_SUPERSEDED_AFTER_RE, daysSince, partialOkHint, classifyEnvSwitch, isDecisionRow, switchesNear, type SwitchState, type LedgerRow } from "../decisions-reflected";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean, extra: unknown = "") => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`, extra); } };
@@ -103,6 +104,25 @@ t("既定 on の形（三項で off だけ止める）", defaultOnInCode("CHECK_
   const bodyOff = classifyDecision({ ...kbD, text: "TSUNAGI_ONE_PLACE で" }, base({ switchState: st({ TSUNAGI_ONE_PLACE: "off", REPLY_BREAKS_BY_LENGTH: "off" }), switchesCitingKb: reg, ledgerOf: () => [row(1435, "on")] }));
   t("本文のスイッチが off なら台帳が on でも今までどおり止めたまま（食い違いを出す）", bodyOff.status === "built_off" && /TSUNAGI_ONE_PLACE/.test(bodyOff.why) && /食い違う/.test(bodyOff.why), bodyOff);
   t("本文の off＋注記の on なら入っている（d6391352＝KEEP_WARM は off・KEEP_WARM_BUSY が on）", classifyDecision({ ...kbD, text: "TSUNAGI_ONE_PLACE で" }, base({ switchState: st({ TSUNAGI_ONE_PLACE: "off", REPLY_BREAKS_BY_LENGTH: "on" }), switchesCitingKb: reg })).status === "in");
+}
+// 2027-01-02 統括役（台帳の行の無い決め 137本のうち、定数の名前をスイッチと数えた 54本）: 環境のスイッチとして読む形だけをスイッチにする
+{
+  const code = [
+    'const keepRe = readRegexVar(files.searchAudit, "KEEP_STEP");',
+    'if (j.reasonCodes.includes("AD_HIGH")) score -= 3;',
+    'code: "SENSITIVE_CASE", pass: "meta"',
+    'const key = process.env.SCREENING_ADMIN_SUPABASE_SERVICE_ROLE_KEY;',
+    'if (process.env.BRAIN_OWNER_BOOK === "on") cards = book();',
+    'const on = stagedOn("WRITER_OWNER_BOOK", convId);',
+    'const x = ss.stagedOn(\'REPLY_BREAKS_BY_LENGTH\', id);',
+    'if (await stageOnNow("BRAIN_DEMOTE_CLOSED_ACK")) {}',
+    'const v = env["EXAM_NIGHT_FOO"];',
+  ].join("\n");
+  t("env.X の読み → スイッチ", readAsEnvSwitch("BRAIN_OWNER_BOOK", code));
+  t("段の読み stagedOn・ss.stagedOn・stageOnNow・env[\"X\"] → スイッチ", ["WRITER_OWNER_BOOK", "REPLY_BREAKS_BY_LENGTH", "BRAIN_DEMOTE_CLOSED_ACK", "EXAM_NIGHT_FOO"].every((n) => readAsEnvSwitch(n, code)));
+  t("定数の名前を文字で渡すだけ（readRegexVar・理由の札・最終の点検の札）→ スイッチでない", ["KEEP_STEP", "AD_HIGH", "SENSITIVE_CASE"].every((n) => !readAsEnvSwitch(n, code)));
+  t("鍵の名前は env で読まれてもスイッチでない", !readAsEnvSwitch("SCREENING_ADMIN_SUPABASE_SERVICE_ROLE_KEY", code) && !readAsEnvSwitch("BLOB_READ_WRITE_TOKEN", "process.env.BLOB_READ_WRITE_TOKEN"));
+  t("名前の形でない物は見ない", !readAsEnvSwitch("brainOwnerBook", "env.brainOwnerBook") && !readAsEnvSwitch("KEEP", "env.KEEP"));
 }
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);
