@@ -11,7 +11,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { lastLineByTask, silentThreads, droppedWithoutReason, ownerDroppedUnconfirmed } from "./lib/stall-detectors";
+import { lastLineByTask, silentThreads, droppedWithoutReason, ownerDroppedUnconfirmed, taskLedgerIds, threadHoldOf } from "./lib/stall-detectors";
 
 const D = 86_400_000;
 const CLOSED_LEDGER = new Set(["on", "done", "dropped"]);
@@ -19,13 +19,23 @@ type LogRow = { task: string; status: string; created_at: string; actor: string 
 type Ledger = { id: number; stage: string; work_log_task: string | null; title: string; blocker?: string | null; next_step?: string | null; origin?: string | null };
 
 /** 台帳が閉じたのに work_log が途中（progress・started・blocked）のままの作業に足す閉じる行（純関数） */
-export function sweepPlan(threads: ReadonlyArray<{ task: string; status: string }>, ledger: ReadonlyArray<Ledger>): Array<{ task: string; ledgerId: number; ledgerStage: string; status: "done" | "stopped" | "review" }> {
+export function sweepPlan(threads: ReadonlyArray<{ task: string; status: string }>, ledger: ReadonlyArray<Ledger>, nameLinkTasks?: ReadonlySet<string>): Array<{ task: string; ledgerId: number; ledgerStage: string; status: "done" | "stopped" | "review"; link: "work_log_task" | "task_id" }> {
   const byTask = new Map<string, Ledger[]>();
   for (const l of ledger) if (l.work_log_task) byTask.set(l.work_log_task, [...(byTask.get(l.work_log_task) ?? []), l]);
-  const out: Array<{ task: string; ledgerId: number; ledgerStage: string; status: "done" | "stopped" | "review" }> = [];
+  const byId = new Map<number, Ledger>(ledger.map((l) => [l.id, l]));
+  const out: Array<{ task: string; ledgerId: number; ledgerStage: string; status: "done" | "stopped" | "review"; link: "work_log_task" | "task_id" }> = [];
   for (const t of threads) {
     if (!["progress", "started", "blocked"].includes(t.status)) continue;
-    const ls = byTask.get(t.task) ?? [];
+    let ls = byTask.get(t.task) ?? [];
+    let link: "work_log_task" | "task_id" = "work_log_task";
+    // 2027-01-02 統括役（流れの点検 work_log_unclosed）: work_log_task で結べない作業は作業名の「#番号」で結ぶ（番号の行が全部台帳にある時だけ・
+    //   01/02 の本番で途中のまま3日を超えた 576作業のうち work_log_task で結べたのは 1・作業名の番号1つで結べるのは 368＝閉じた行 50・開いた行 318）
+    //   作業名の番号で結ぶのは nameLinkTasks（途中のまま3日を超えた作業）だけ＝今動いている作業が作業名に書いた閉じた行の番号で閉じられない
+    if (!ls.length && nameLinkTasks?.has(t.task)) {
+      const ids = taskLedgerIds(t.task);
+      const rows = ids.map((id) => byId.get(id));
+      if (ids.length && rows.every((r): r is Ledger => !!r)) { ls = rows as Ledger[]; link = "task_id"; }
+    }
     // 同じ作業名に台帳が2行以上あれば、全部閉じている時だけ閉じる（1つでも開いていれば続いている）
     if (!ls.length || ls.some((l) => !CLOSED_LEDGER.has(l.stage))) continue;
     const last = [...ls].sort((a, b) => b.id - a.id)[0];
@@ -33,7 +43,7 @@ export function sweepPlan(threads: ReadonlyArray<{ task: string; status: string 
     // 竹内さんの頼みを確認なしで閉じた行（12/23 の #1446 の17行・e5927f92）も閉じない＝竹内さんの答えが来るまで線を残す
     const one = [{ blocker: last.blocker ?? null, next_step: last.next_step ?? null, origin: last.origin ?? null, title: last.title }];
     const noReason = last.stage === "dropped" && (droppedWithoutReason(one).length > 0 || ownerDroppedUnconfirmed(one).length > 0);
-    out.push({ task: t.task, ledgerId: last.id, ledgerStage: last.stage, status: noReason ? "review" : last.stage === "dropped" ? "stopped" : "done" });
+    out.push({ task: t.task, ledgerId: last.id, ledgerStage: last.stage, status: noReason ? "review" : last.stage === "dropped" ? "stopped" : "done", link });
   }
   return out;
 }
@@ -58,14 +68,28 @@ if (process.argv[1]?.endsWith("work-log-sweep.ts")) {
   const apply = process.argv.includes("--apply"), exportList = process.argv.includes("--export");
   (async () => {
     const now = Date.now();
-    const { logs, ledger } = await readAll(sb);
+    const { logs, ledger: ledger0 } = await readAll(sb);
+    // 2027-01-02 統括役: 作業名の「#番号」の行も読む（work_log_task の無い行・段と理由の欄だけ・200ずつ）
+    const ledger = [...ledger0];
+    {
+      const have = new Set(ledger0.map((l) => l.id));
+      const want = [...new Set(lastLineByTask(logs).flatMap((t) => taskLedgerIds(t.task)))].filter((id) => !have.has(id));
+      for (let i = 0; i < want.length; i += 200) {
+        const { data, error } = await sb.from("work_items").select("id, stage, work_log_task, title, blocker, next_step, origin").in("id", want.slice(i, i + 200));
+        if (error) throw new Error(`work_items（作業名の番号）: ${error.message}`);
+        ledger.push(...((data ?? []) as Ledger[]));
+      }
+    }
     const threads = lastLineByTask(logs);
-    const all = sweepPlan(threads, ledger);
+    const silent = silentThreads(threads, now);
+    const all = sweepPlan(threads, ledger, new Set(silent.map((t) => t.task)));
     const plan = all.filter((p) => p.status !== "review");
     const review = all.filter((p) => p.status === "review");
     const linked = new Set(ledger.map((l) => l.work_log_task));
-    const silent = silentThreads(threads, now);
-    const unledgered = silent.filter((t) => !linked.has(t.task));
+    const stageById = new Map<number, string>(ledger.map((l) => [l.id, l.stage]));
+    const held = silent.filter((t) => !linked.has(t.task) && threadHoldOf(t.task, stageById) === "held");
+    const unledgered = silent.filter((t) => !linked.has(t.task) && threadHoldOf(t.task, stageById) === "loose");
+    console.log(`  作業名の「#番号」で台帳の開いた行が持つ作業 ${held.length}（台帳の側で見張る）・どこにも結ばれていない作業 ${unledgered.length}`);
     console.log(`作業 ${threads.length}・途中のまま3日超え ${silent.length}（台帳に行が無い ${unledgered.length}）・台帳が閉じたのに途中のまま ${plan.length}`);
     for (const p of plan.slice(0, 8)) console.log(`  閉じる: 「${p.task.slice(0, 40)}」← 台帳 #${p.ledgerId} ${p.ledgerStage}`);
     if (plan.length > 8) console.log(`  …ほか ${plan.length - 8}`);
@@ -76,7 +100,7 @@ if (process.argv[1]?.endsWith("work-log-sweep.ts")) {
         summary: `台帳 #${p.ledgerId} が ${p.ledgerStage} になっているので、この作業の線を閉じる（work-log-sweep・KB c6a9eb08）`,
         next_step: p.status === "done" ? "なし（台帳の通り終わり）" : "なし（台帳で dropped＝やらないと決めた・理由は台帳の行）",
         actor: "統括役（棚卸し）",
-        evidence: { by: "work-log-sweep", ledger_id: p.ledgerId, ledger_stage: p.ledgerStage, kb_ids: ["c6a9eb08"] },
+        evidence: { by: "work-log-sweep", ledger_id: p.ledgerId, ledger_stage: p.ledgerStage, link: p.link, kb_ids: ["c6a9eb08"] },
       }));
       for (let i = 0; i < rows.length; i += 100) {
         const { error } = await sb.from("work_log").insert(rows.slice(i, i + 100));

@@ -51,6 +51,32 @@ export function silentThreads(threads: ReadonlyArray<ThreadLast>, nowMs: number)
   return threads.filter((t) => (t.status === "progress" || t.status === "started") && nowMs - Date.parse(t.at) > 3 * D).sort((a, b) => a.at.localeCompare(b.at));
 }
 
+/**
+ * 2027-01-02 統括役（流れの点検 work_log_unclosed・01/02 00:38 の赤 576）: 作業名の「#番号」＝台帳の行（2〜5桁・重ねない・#L-W 等の字は数えない）。
+ *   本番の実物: 途中のまま3日を超えた 576作業のうち、台帳の work_log_task で結べたのは 1作業だけで、368作業は作業名に台帳の番号が1つある
+ *   （閉じた行 50・開いた行 318）。work_log_task だけで結ぶと、台帳が持っている作業も台帳が閉じた作業も「黙って止まった」に数えていた。
+ */
+export function taskLedgerIds(task: string | null | undefined): number[] {
+  return [...new Set([...String(task ?? "").matchAll(/#(\d{2,5})(?!\d)/g)].map((m) => Number(m[1])))];
+}
+
+/** 台帳の閉じた段（整理 work-log-sweep と同じ） */
+export const THREAD_LEDGER_CLOSED: ReadonlySet<string> = new Set(["on", "done", "dropped"]);
+
+/**
+ * 途中の作業を台帳との結びで分ける（純関数・stageById＝作業名の番号の行の段・読めた物だけ）:
+ *   closed＝作業名の番号の行が全部台帳にあり全部閉じた（整理 work-log-sweep --apply で閉じる）／
+ *   held＝番号の行のどれかが開いている（台帳の側の見張り＝投げ出し・todo のまま・柱の外で数える）／
+ *   loose＝番号が無い・番号の行が台帳に無い（誰も持っていない＝赤にする）
+ */
+export function threadHoldOf(task: string, stageById: ReadonlyMap<number, string>): "closed" | "held" | "loose" {
+  const ids = taskLedgerIds(task);
+  const stages = ids.map((id) => stageById.get(id)).filter((s): s is string => typeof s === "string");
+  if (!stages.length) return "loose";
+  if (stages.some((s) => !THREAD_LEDGER_CLOSED.has(s))) return "held";
+  return stages.length === ids.length ? "closed" : "loose";
+}
+
 /** 物差しの流れ: 昨日（days[0]）の行の数を、その前の14日の3番目に多い日（1〜2日の入れ直しの山に引っ張られない）と比べる */
 export function metricsFlow(days: ReadonlyArray<{ day: string; rows: number }>): { lastDay: string; last: number; baseDay: string | null; base: number; pct: number } | null {
   if (days.length < 8) return null;

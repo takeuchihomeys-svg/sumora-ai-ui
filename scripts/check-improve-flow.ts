@@ -34,6 +34,7 @@ import { needsSameHourProbe, sameHourProbeWindows } from "./lib/stall-detectors"
 import { nightBaseOnceOf } from "./lib/stall-detectors"; // 12/27 統括役（#1951）: 夜の基準の二重の数え
 import { examRunSpans, reflogMoves, movesDuringRuns } from "./lib/stall-detectors"; // 2026-12-27 統括役（#1939）: 試験の最中の作業ツリーの動き・別の1行
 import { conductorWaits, type ConductorWait } from "./lib/stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
+import { silentThreads as silentThreadsOf, taskLedgerIds } from "./lib/stall-detectors"; // 2027-01-02 統括役（work_log_unclosed）: 作業名の #番号の行の段・別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
 import { queueHeadOrderOf, queueLongWaitsOf, type QueueWaitJob } from "./lib/stall-detectors"; // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し・対の後ろの版・長く待つ依頼・別の1行
 import { timeGatesOpenAt } from "./lib/exam-conductor-core"; // 2027-01-01 作業員W2（#2196）: 長く待つは係の時刻の関所が開いていた時間だけ数える
@@ -708,6 +709,19 @@ export async function metricFloatingFacts(sb: SupabaseClient): Promise<NonNullab
   return { value: Number(r.value), n: r.n ?? null, day: String(r.day).slice(0, 10) };
 }
 
+/** 2027-01-02 統括役（work_log_unclosed・01/02 00:38 の赤 576）: 途中のまま3日を超えた作業の作業名の「#番号」の行の段（id と段だけ・200ずつ）。読めなければ null */
+export async function threadLedgerFacts(sb: SupabaseClient, threads: ThreadLast[] | null, nowMs: number): Promise<Record<string, string> | null> {
+  if (!threads) return null;
+  const ids = [...new Set(silentThreadsOf(threads, nowMs).flatMap((t) => taskLedgerIds(t.task)))];
+  const out: Record<string, string> = {};
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await sb.from("work_items").select("id, stage").in("id", ids.slice(i, i + 200));
+    if (error) return null;
+    for (const r of (data ?? []) as Array<{ id: number; stage: string }>) out[String(r.id)] = r.stage;
+  }
+  return out;
+}
+
 /** work_log の作業ごとの最後の行（全部で千行ほど・1,000行ずつ・名前と状態と時刻だけ） */
 export async function threadFacts(sb: SupabaseClient, maxRows = 20_000): Promise<ThreadLast[] | null> {
   const rows: Array<{ task: string; status: string; created_at: string; actor: string | null }> = [];
@@ -1377,6 +1391,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   ]);
   const returnRows = await returnRowsFacts(sb).catch(() => null); // 2026-12-29 統括役（#2063）
   const workers = await workerFacts(sb, nowMs, ledgerOpen).catch(() => null);
+  const threadLedger = await threadLedgerFacts(sb, threads, nowMs).catch(() => null); // 2027-01-02 統括役（work_log_unclosed）
   const secondTakeuchi = await secondTakeuchiFacts(sb, nowMs).catch(() => null);
   const ownerTurnN = await ownerTurnNFacts(sb, nowMs).catch(() => null);
   const forecastHealth = await forecastHealthFacts(sb, nowMs).catch(() => null);
@@ -1462,6 +1477,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     mapPillar: pillarLedger ? pillarLedger.mapPillar : null, // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
     conductorOkWait: pillarLedger ? pillarLedger.conductorOkWait : null, // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちで12時間を越えた行
     threads,
+    threadLedger,
     workers,
     metrics,
     secondTakeuchi,

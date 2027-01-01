@@ -595,6 +595,24 @@ t("実物⑬: 途中のまま3日を超えた work_log の作業＝赤・待ち�
   assert.equal(r.state, "bad");
   assert.ok(r.why.includes("閉じていない作業 1") && r.why.includes("30日超 1"));
 });
+// 2027-01-02 統括役（01/02 00:38 の赤 576）: 作業名の #番号で台帳に結ぶ。開いた行が持つ作業は台帳の側で見張る＝ここでは赤にしない
+t("実物⑬b: 途中の作業のうち台帳の開いた行が持つ物は数えず、結び先の無い物と台帳が閉じた物だけ赤・段が読めなければ前の数え方", () => {
+  const at = "2026-12-20T00:00:00Z";
+  const threads = [
+    { task: "#2253 の1歩目（W2）", status: "progress", at, actor: "W2" },
+    { task: "#1487 の続き（W2）", status: "progress", at, actor: "W2" },
+    { task: "夜の試験の前倒し（10/24 run-queue）", status: "progress", at: "2026-10-24T00:00:00Z", actor: "session" },
+  ];
+  const r = st({ ...green, threads, threadLedger: { "2253": "todo", "1487": "done" } }, "work_log_unclosed");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.startsWith("途中（progress・started）のまま3日を超えて閉じていない作業 2（"), r.why);
+  assert.ok(r.why.includes("台帳の開いた行が持つ作業 1") && r.why.includes("台帳が閉じたのに途中 1"), r.why);
+  const held = st({ ...green, threads: threads.slice(0, 1), threadLedger: { "2253": "testing" } }, "work_log_unclosed");
+  assert.equal(held.state, "ok", "台帳の開いた行が持つだけなら緑");
+  assert.ok(held.why.includes("台帳の開いた行が持っている"), held.why);
+  const none = st({ ...green, threads, threadLedger: null }, "work_log_unclosed");
+  assert.ok(none.state === "bad" && none.why.includes("閉じていない作業 3"), "段が読めなければ前の数え方（全部赤）");
+});
 t("実物⑭: building を持つ作業員の最後の動きが6時間より前＝赤", () => {
   const r = st({ ...green, workers: [{ name: "W1", building: 3, lastMoveAt: "2026-12-22T17:00:00Z" }] }, "workers_moving");
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("W1") && r.why.includes("9時間前"));

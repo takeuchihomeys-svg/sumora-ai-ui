@@ -17,6 +17,7 @@
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 // 2026-12-24 作業員W1（#1600）: 朝の報告の竹内さんの番の物差しが読める数か（owner_turn_metric_readable）。下の import の行は W2 も足すので別の1行にした
 import { lowNStreak, OWNER_TURN_MEASURES, type NightBaseOnceNight } from "./stall-detectors";
+import { threadHoldOf } from "./stall-detectors"; // 2027-01-02 統括役（work_log_unclosed・作業名の #番号で台帳に結ぶ）
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
 import { CONDUCTOR_WAIT_HOURS, type ConductorWait } from "./stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
@@ -170,6 +171,8 @@ export type FlowFacts = {
   closeLine?: CloseLineFacts | null;
   /** work_log の作業ごとの最後の行（途中のまま閉じていない作業を数える元）。読めなければ null */
   threads?: ThreadLast[] | null;
+  /** 2027-01-02 統括役（work_log_unclosed）: 途中のまま3日を超えた作業の作業名の「#番号」の行の段（id→段・読めた行だけ）。読めなければ null（前の数え方＝全部赤） */
+  threadLedger?: Record<string, string> | null;
   /** 今の作業員（3日以内に動いた building・testing の持ち主・統括役は除く）ごとの building の数と最後の動き（work_log の行・台帳の更新）。読めなければ null */
   workers?: Array<{ name: string; building: number; lastMoveAt: string | null }> | null;
   /** quality_daily の日ごとの行の数（JST の昨日から新しい順に15日）と、昨日・多い日の種類（metric の「:」の前）。読めなければ null */
@@ -1557,11 +1560,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     next: "scripts/work-log-sweep.ts --apply で台帳が閉じた作業を閉じる→残りは作業名ごとに 続ける（台帳の行につなぐ・作る）／閉じる（stopped＋理由）を決める（--export の一覧で棚卸し）。新しく足す時は --item=<台帳の id> でつなぐ",
     judge: (f) => {
       if (!f.threads) return { state: "unknown", why: "work_log を読めなかった" };
-      const s = silentThreads(f.threads, f.nowMs);
-      if (!s.length) return { state: "ok", why: `途中のまま3日を超えた作業は無い（作業 ${f.threads.length}）` };
+      const s0 = silentThreads(f.threads, f.nowMs);
+      if (!s0.length) return { state: "ok", why: `途中のまま3日を超えた作業は無い（作業 ${f.threads.length}）` };
+      // 2027-01-02 統括役（01/02 00:38 の赤 576）: 作業名の「#番号」で台帳に結ぶ（threadHoldOf）。台帳の開いた行が持つ作業（held）は台帳の側の見張り
+      //   （投げ出し・todo のまま・柱の外）で数え、ここでは結び先の無い作業（loose）と台帳が閉じたのに途中の作業（closed＝work-log-sweep --apply）だけ赤にする
+      const st = f.threadLedger ? new Map<number, string>(Object.entries(f.threadLedger).map(([k, v]) => [Number(k), v])) : null;
+      const hold = st ? s0.map((t) => threadHoldOf(t.task, st)) : null;
+      const s = hold ? s0.filter((_, i) => hold[i] !== "held") : s0;
+      const heldN = hold ? hold.filter((h) => h === "held").length : 0, closedN = hold ? hold.filter((h) => h === "closed").length : 0;
+      const tail = hold ? `・台帳の開いた行が持つ作業 ${heldN}（作業名の #番号・台帳の側で見張る）・台帳が閉じたのに途中 ${closedN}（work-log-sweep --apply で閉じる）` : "";
+      if (!s.length) return { state: "ok", why: `途中のまま3日を超えた作業 ${s0.length} はどれも台帳の開いた行が持っている（作業名の #番号・台帳の側で見張る）` };
       const recent = s.filter((t) => f.nowMs - Date.parse(t.at) <= 30 * 24 * H).length;
       const old = s[0];
-      return { state: "bad", why: `途中（progress・started）のまま3日を超えて閉じていない作業 ${s.length}（3〜30日 ${recent}・30日超 ${s.length - recent}・一番古いのは ${new Date(Date.parse(old.at) + 9 * H).toISOString().slice(5, 10)}「${old.task.slice(0, 24)}」）` };
+      return { state: "bad", why: `途中（progress・started）のまま3日を超えて閉じていない作業 ${s.length}（3〜30日 ${recent}・30日超 ${s.length - recent}・一番古いのは ${new Date(Date.parse(old.at) + 9 * H).toISOString().slice(5, 10)}「${old.task.slice(0, 24)}」）${tail}` };
     },
   },
   {

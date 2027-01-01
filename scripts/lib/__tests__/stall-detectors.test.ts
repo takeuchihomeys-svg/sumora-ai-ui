@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { abandonedLedger, lastLineByTask, silentThreads, metricsFlow, cronCadence, unloggedCrons, countByOwner, droppedWithoutReason, ownerDroppedUnconfirmed, sectionFailsOfLines, sectionFailStreak, familyStalls, mergeFamilyDays, writerWhereOf, type CronRun, type LedgerRow } from "../stall-detectors";
 import { sweepPlan } from "../../work-log-sweep";
+import { taskLedgerIds, threadHoldOf } from "../stall-detectors"; // 2027-01-02 統括役（work_log_unclosed・作業名の #番号で台帳に結ぶ）・別の1行
 import { stopReasonBlocker } from "../../work-items";
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import { closeNextStep, FLOW_LINE_MARK } from "../flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
@@ -651,4 +652,36 @@ t("作業員: 台帳の「W1」と work_log の「作業員W1」は同じ人・�
     assert.equal(conductorWaits([rowOf(1, "")], N0).length, 0);
   });
 }
+// 2027-01-02 統括役（流れの点検 01/02 00:38 の赤 576・本番: 作業名に番号1つ 368＝閉じた行 50・開いた行 318・work_log_task で結べたのは 1）
+t("作業名の #番号: 2〜5桁だけ・重ねない・#L-W や No.41 は数えない", () => {
+  assert.deepEqual(taskLedgerIds("#1487 の続き 段の表が2回とも落ちた後の空の控え"), [1487]);
+  assert.deepEqual(taskLedgerIds("#2253 の1歩目（#2235 の見立て・#2253 の続き）"), [2253, 2235]);
+  assert.deepEqual(taskLedgerIds("#L-W の倉庫・No.41 の9番・#1 だけ・#123456 は桁が多い"), []);
+  assert.deepEqual(taskLedgerIds(null), []);
+});
+t("作業名の #番号で台帳に結ぶ: 全部閉じた＝closed・どれか開いた＝held・番号が無い／台帳に無い＝loose", () => {
+  const st = new Map<number, string>([[1487, "done"], [1491, "on"], [2253, "todo"], [1966, "testing"], [2009, "dropped"]]);
+  assert.equal(threadHoldOf("#1487 の続き", st), "closed");
+  assert.equal(threadHoldOf("#1491 と #2009（見積は返信の約束が先）", st), "closed");
+  assert.equal(threadHoldOf("#2253 の1歩目", st), "held");
+  assert.equal(threadHoldOf("#1487 の後で #1966 を進める", st), "held", "1つでも開いていれば台帳が持つ");
+  assert.equal(threadHoldOf("夜の試験の前倒し（10/24 run-queue）", st), "loose");
+  assert.equal(threadHoldOf("#9999 は台帳に無い", st), "loose");
+  assert.equal(threadHoldOf("#1487 と #9999（片方が台帳に無い）", st), "loose", "全部読めない時は閉じたと決めない");
+});
+t("棚卸し: work_log_task の無い作業は、3日を超えた物だけ作業名の #番号で結んで閉じる（今動く作業は番号で閉じない）", () => {
+  const threads = [{ task: "#1487 の続き（W2）", status: "progress" }, { task: "#1491 見積（W1）", status: "progress" }, { task: "#2253 の1歩目", status: "progress" }, { task: "#1487 を見て今やる（統括役）", status: "progress" }, { task: "#1487 と #9999", status: "progress" }];
+  const ledger = [
+    { id: 1487, stage: "done", work_log_task: null, title: "a" },
+    { id: 1491, stage: "dropped", work_log_task: null, title: "b", blocker: "置き換わり: #1500 が持つ", next_step: "" },
+    { id: 2253, stage: "todo", work_log_task: null, title: "c" },
+  ];
+  const old = new Set(["#1487 の続き（W2）", "#1491 見積（W1）", "#2253 の1歩目", "#1487 と #9999"]);
+  const plan = sweepPlan(threads, ledger, old);
+  assert.deepEqual(plan.map((p) => [p.task, p.status, p.link]), [["#1487 の続き（W2）", "done", "task_id"], ["#1491 見積（W1）", "stopped", "task_id"]]);
+  assert.deepEqual(sweepPlan(threads, ledger).length, 0, "名簿を渡さなければ番号では結ばない（前の形）");
+  // work_log_task の結びが先（番号より前・前の試験と同じ）
+  const l2 = [{ id: 7, stage: "todo", work_log_task: "#1487 の続き（W2）", title: "x" }, ...ledger];
+  assert.deepEqual(sweepPlan(threads, l2, old).map((p) => p.task), ["#1491 見積（W1）"], "work_log_task で開いた行に結ばれた作業は番号で閉じない");
+});
 console.log(`stall-detectors: ${ok} ok`);
