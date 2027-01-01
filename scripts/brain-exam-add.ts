@@ -56,6 +56,7 @@ import { decisionGateRefusal } from "./lib/exam-problem-decisions-server";
 import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE, type ExamOutcome, type ExamStrategy } from "./lib/exam-strategy-fields";
 // 2026-12-26 W2（台帳 #1835・統括役 12/26 18時台・KB 70417c22 の (3)）: 問題に結んだ第2の竹内の考えの id（表 takeuchi_thought_problems の写し）を thoughts 欄に・共有の置き場には置かない
 import { carryThoughts, readThoughtLinks, thoughtsFillLine, withProblemThoughts, withoutThoughts } from "./lib/exam-problem-thoughts";
+import { timeShiftBuildWhy, type ShiftMsg } from "./lib/exam-time-shift"; // 2027-01-02 W2（#2254）: 正解の時点のずれ（既定は弾かない）
 import { mirrorSpecFields, problemFieldsOn } from "./lib/problem-field-reach"; // 2026-12-26 W2（#1887）: spec の問題の中身でない欄を作り直しでも写す
 
 /** 2026-11-07 統括役: 番号は spec と使った id の控えの両方の最大＋1（外した id を別の番に使い回さない・exam-id-ledger） */
@@ -204,7 +205,11 @@ const oneLine = (s: string) => String(s ?? "").replace(/\n/g, "⏎");
 type Msg = { id: number | string; sender: string; text: string | null; created_at: string; is_aix_generated: boolean | null; staff_writer?: string | null; line_message_id?: string | null; quoted_message_id?: string | null; image_url?: string | null; image_type?: string | null };
 
 /** 1問の会話を作る。作れない時は理由（文字列）を返す */
-export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string> {
+/**
+ * 2027-01-02 W2（#2254）: opts.goldAt＝正解の最初の送信の時刻（呼ぶ側が知っている時だけ・全部の記録の解き直し／取っておいた組＝竹内さんの番の送信）。
+ *   無ければ切れの後の最初のこちらの通を正解の時点として、正解の時点のずれ（scripts/lib/exam-time-shift.ts）を見る。既定は弾かない（EXAM_TIME_SHIFT_DROP=on の時だけ作らない）
+ */
+export async function buildProblem(spec: ExamSpec, opts: { goldAt?: string | null } = {}): Promise<ExamProblem | string> {
   if (isTestConversation(spec.conv)) return "テスト・社内の会話";
   const gateIn = await loadExamGateInput(sb, spec.conv);
   { const why = examTurnApplicationReason(gateIn, spec.at, { allowAfterReject: true }); if (why) return `申込の門: ${why}`; /* 2026-12-02 作業員C: 審査の否決の後の切り替えの番は通す（竹内さんの決め・狭い通し道） */ }
@@ -246,6 +251,9 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
   // こちらの文の呼び名は番の後の竹内さんの文も含めて集める（正解の文の伏せにも使う）
   const { data: after } = await sb.from("messages").select("id, sender, text, created_at, is_aix_generated, staff_writer").eq("conversation_id", spec.conv).gt("created_at", spec.at).order("created_at").limit(12);
   const afterMsgs = (after ?? []) as Msg[];
+  // 2027-01-02 W2（#2254・統括役 01/02）: 正解の時点のずれ＝切れ（お客様の通）の後にお客様の通・こちらの別の通・24時間以上の空きがあり、正解が切れの直後の一手でない問題。
+  //   既定は数えるだけ（scripts/exam-time-shift.ts が組ごとに数える）＝ここは何もしない。EXAM_TIME_SHIFT_DROP=on の時だけ作らない（訳は「正解の時点のずれ: 〜」）
+  { const why = await timeShiftBuildWhy({ cutAt: spec.at, goldAt: opts.goldAt ?? null, after: afterMsgs, limit: 12, readBetween: async (a, b, n) => ((await sb.from("messages").select("sender, created_at, staff_writer").eq("conversation_id", spec.conv).gt("created_at", a).lt("created_at", b).order("created_at").limit(n)).data ?? []) as ShiftMsg[] }); if (why) return why; }
   const names = addressNamesOf([...msgs, ...afterMsgs].filter((m) => m.sender !== "customer").map((m) => m.text ?? ""));
   const mask = (s: string | null) => maskExamText(s, name, names);
   const at = ms(spec.at);
