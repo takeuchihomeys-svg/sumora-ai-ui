@@ -16,6 +16,7 @@
 //   （段 todo・done_at 空・next_step の頭に「[MM/DD HH:MM 再発] …」・commits と kb_ids はそのまま・1晩に1回まで・reach-gap の2晩目待ちの回はしない）。
 //   理由（統括役）: 済んだ行は柱の今・次・床・並べから全部外れる＝印だけでは再発した赤が柱の列に出ずにまた沈む。開き直した行は次の回から書き手が自分の開いた行として持つ。
 //   束の3本（決めの橋・弱い所・pillar-intake の束）は題に数と時刻が入る＝題の頭（記号を残して比べる）で済んだ行も照らす。pillar-intake は同じ柱の行だけ
+//   同じ晩の続き: 弱い所の束も開き直す側（統括役「済んだ束に止めた1行が付くだけだと、その分野が柱の列から外れて沈みます（KB 47a264e1）」）＝開き直すのは4本
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { insertGateOf, stopNoteOf, reopenNoteOf, mergeNoteOf, redoNoteOf, withHeadLine, redoneTonight, isReopenedDone, REDETECT_MERGE_MARK, REDETECT_STOP_MARK, type GuardRow, type StageRow, type InsertGateResult } from "./redetect-guard";
@@ -26,7 +27,8 @@ export const DIRECT_CHILD_WRITERS: ReadonlyArray<{ file: string; tool: string; r
   { file: "scripts/exam-fix-loop.ts", tool: "exam-fix-loop", reopenOnDone: false },
   { file: "scripts/lib/decision-bridge-run.ts", tool: "decision-bridge-run", reopenOnDone: true },
   { file: "scripts/lib/reach-gap-run.ts", tool: "reach-gap-run", reopenOnDone: true },
-  { file: "scripts/lib/weakness-bridge-run.ts", tool: "weakness-bridge-run", reopenOnDone: false },
+  // 弱い所の束は毎朝の弱い所の表の数え直しで閉じる（済んだ束の分野に新しい弱い所が出たら開き直す・統括役 01/01 21時台の答え「弱い所の束は「ア」です。開き直す側（イの形）に」）
+  { file: "scripts/lib/weakness-bridge-run.ts", tool: "weakness-bridge-run", reopenOnDone: true },
   { file: "scripts/pillar-intake.ts", tool: "pillar-intake", reopenOnDone: false },
 ];
 

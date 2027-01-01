@@ -113,11 +113,11 @@ t("入口: 済んだ行のスイッチが本番で on でない → 開いた扱
     work_items: [{ id: 31, title: "試しの直しのスイッチを本番へ", stage: "done", switch_name: "TEST_GATE_SW", switch_default: "off", done_at: "2026-12-30T00:00:00Z", next_step: "済んだ" }],
     rollout_overrides: [{ switch_name: "TEST_GATE_SW", stage }],
   });
-  const off = mk("off"), ctx1 = gateCtxOf("weakness-bridge-run");
+  const off = mk("off"), ctx1 = gateCtxOf("pillar-intake");
   assert.equal(await gateAllowsInsert(off.sb, ctx1, { title: "試しの直しのスイッチを本番へ", origin: "found_gap" }), false);
   assert.ok(lastLine(nextOf(off, 31)).includes(REDETECT_REOPEN_MARK) && lastLine(nextOf(off, 31)).includes("TEST_GATE_SW"));
   assert.equal(isReopenedDone({ stage: "done", next_step: nextOf(off, 31) }), true);
-  const on = mk("all"), ctx2 = gateCtxOf("weakness-bridge-run");
+  const on = mk("all"), ctx2 = gateCtxOf("pillar-intake");
   assert.equal(await gateAllowsInsert(on.sb, ctx2, { title: "試しの直しのスイッチを本番へ", origin: "found_gap" }), false);
   assert.ok(lastLine(nextOf(on, 31)).includes(REDETECT_STOP_MARK));
 });
@@ -295,11 +295,11 @@ t("自己点検: scripts/ と app/ で parent_id 付きで work_items に insert
     assert.ok(new RegExp(`gateCtxOf\\("${w.tool}"`).test(src), `${w.file}: 道具名 ${w.tool} の入口を作っていない`);
   }
   assert.equal(DIRECT_CHILD_WRITERS.length, 6);
-  assert.deepEqual(DIRECT_CHILD_WRITERS.filter((w) => w.reopenOnDone).map((w) => w.tool), ["check-improve-flow", "decision-bridge-run", "reach-gap-run"], "測って閉じる3本だけ開き直す");
+  assert.deepEqual(DIRECT_CHILD_WRITERS.filter((w) => w.reopenOnDone).map((w) => w.tool), ["check-improve-flow", "decision-bridge-run", "reach-gap-run", "weakness-bridge-run"], "測って閉じる3本と弱い所の束だけ開き直す");
 });
 
 // ───────── ⑤ 束の3本（統括役 22時前の選択 ア）: 題に数や時刻だけが違う物を頭で照らす ─────────
-t("weakness-bridge-run（束のア）: 数だけが違う題の済んだ束に当たって止まる（作らない・済んだ行に止めた1行）", async () => {
+t("weakness-bridge-run（束のア＋開き直す側）: 数だけが違う題の済んだ束に当たる → 作らずに開き直す（段 todo・再発の1行）・同じ晩の2回目は止めた1行", async () => {
   const mkW = (key: string, occ: number): WeakRow => ({ key, title: "試しの弱い所", area: "試しの分野", status: "open", occurrences: occ, last_seen: NOW_ISO } as WeakRow);
   const now1 = [mkW("tmp_gate_weak_1", 3)];
   const before2 = weaknessBundles([mkW("tmp_gate_weak_1", 2), mkW("tmp_gate_weak_2", 5)], Date.now())[0];
@@ -307,9 +307,14 @@ t("weakness-bridge-run（束のア）: 数だけが違う題の済んだ束に�
   assert.notEqual(weakBundleTitle(before2), weakBundleTitle(b), "数だけが違う題");
   const db = memDb({ brain_weaknesses: now1.map((w) => ({ ...w })), work_items: [{ id: b.pillar, title: "【絶対・柱】試しの柱", stage: "building", owner: "統括役" }, { id: 98, title: weakBundleTitle(before2), stage: "done", done_at: "2026-12-30T00:00:00Z", next_step: "済んだ" }] });
   const run = await syncWeaknessBundles(db.sb, { env: { WEAK_BRIDGE_RECENT_COUNTS: "off" } });
-  assert.deepEqual([run.created, wiInserts(db.log).length], [[], 0]);
-  assert.ok(lastLine(nextOf(db, 98)).includes(`${REDETECT_STOP_MARK}（weakness-bridge-run`));
-  assert.equal(rowOf(db, 98).stage, "done", "止める書き手は開き直さない");
+  assert.deepEqual([run.created, wiInserts(db.log).length, rowOf(db, 98).stage, rowOf(db, 98).done_at], [[], 0, "todo", null]);
+  assert.match(nextOf(db, 98).split("\n")[0], /^\[\d{2}\/\d{2} \d{2}:\d{2} 再発\] 済んだ行を、同じ題の赤でまた開いた（weakness-bridge-run・前の済み 12\/30・/);
+  assert.match(String(run.gate), /再発で開き直した 1/);
+  // 誰かが同じ晩にまた済みにした後、また出た → 1晩に1回まで（止めた1行・作らない）
+  Object.assign(rowOf(db, 98), { stage: "done", done_at: NOW_ISO });
+  await syncWeaknessBundles(db.sb, { env: { WEAK_BRIDGE_RECENT_COUNTS: "off" } });
+  assert.deepEqual([rowOf(db, 98).stage, wiInserts(db.log).length], ["done", 0]);
+  assert.ok(lastLine(nextOf(db, 98)).includes(`${REDETECT_STOP_MARK}（weakness-bridge-run`) && lastLine(nextOf(db, 98)).includes("1晩に1回まで"));
 });
 t("decision-bridge-run（束のア＋イ）: 数だけが違う題の済んだ束に当たる → 作らずに開き直す", async () => {
   const item = (id: string, title: string) => ({ d: { kbId: id, title, createdAt: "2026-12-20T00:00:00Z" }, v: { ledger: [] }, days: 5 });
