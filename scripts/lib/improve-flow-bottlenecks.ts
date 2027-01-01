@@ -26,7 +26,8 @@ import { COST_WATCH_STALE_HOURS } from "./cost-record-watch"; // 2027-01-01 作�
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
-import { SHADOW_GATE_MIN_LOST, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
+import { SHADOW_GATE_MIN_LOST, SHADOW_GATE_PROD_MIN, shadowOnLostNeedsAction, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
+import { hasKbMark, kbMarkTally } from "./owner-question-principles"; // 2027-01-01 統括役（#2005 (5'')）: 聞く前に設計知見の決めを引いた印
 import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
@@ -95,13 +96,13 @@ export type FlowFacts = {
   talkingWhileSkipped: Array<{ id8: string; status: string; lastAt: string }> | null;
   /** 竹内さんへの確認事項の台帳（owner_questions）: 未回答の問いの最後に見せた・触った時刻（updated_at）・最後に足した時刻・
    *  答え待ちの作業の記録（work_log の waiting_owner・3日）・晩の口の控え（owner-questions-pending.json のうち台帳に無い行）。読めなければ null */
-  ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
+  ownerQuestions: { open: Array<{ id8: string; touchedAt: string; aiVerdict?: string | null }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
   /** 7日に答えた確認事項 × source_ref の台帳の行（2026-12-26 統括役 #1888）。読めなければ null */
   ownerAnswers?: AnswerItemFact[] | null;
   /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
   fourCounts?: { row: FourCountsFact | null } | null;
   /** 2026-12-27 統括役（#1879）: 連携の切れの輪の計画（scripts/lib/reach-gap-run.ts の reachGapFacts・読めない時は null） */
-  reachGaps?: { plan: ReachGapPlan } | null;
+  reachGaps?: { plan: ReachGapPlan; foundation?: import("./foundation-gap-rows").FoundationGapPlan | null } | null;
   rankHits?: RankHitsFacts | null;
   /** 竹内さんの指摘の帳面（owner_pointers）: 受けたまま3日を超える行の数と一番古い時刻・7日で足した行・7日で設計知見に入れた竹内さんの決定の行。読めなければ null */
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
@@ -1035,10 +1036,15 @@ export function shadowGateVerdict(f: ShadowGateFact | null | undefined): FlowJud
   if (f === undefined) return { state: "unknown", why: "影の関所の材料を集めていない（collectFlowFacts の shadowGate）" };
   if (f === null) return { state: "unknown", why: "本番の影の比べの行（shadow_brain_runs の off_hit・on_hit）が読めない" };
   if (f.rows === 0) return { state: "unknown", why: "採点済みの影の行が0（影が回っていない・関所が働かない）" };
+  // 2027-01-01 10時台 統括役（#2183 ③）: 赤は手が要る物だけ（本番と同じ provider の行で負け・provider を分けていない・段が all で測り直しの道が無い）。
+  //   一部 on で本番と違うモデルの行も含めた負けは「測り直し中」（#2185 の OpenAI の対でたまる）・印が広い物は watch（shadow-stage-gate の決め ②）
   const block = f.onLost.filter((x) => x.state === "block"), watch = f.onLost.filter((x) => x.state === "watch");
-  const names = (xs: ReadonlyArray<ShadowOnLost>) => xs.slice(0, 6).map((x) => `${x.name}（${x.stage}・減 ${x.tally.lost}・増 ${x.tally.gained}）`).join("・") + (xs.length > 6 ? `ほか ${xs.length - 6}` : "");
-  if (block.length) return { state: "bad", why: `on のまま本番の影で負け ${block.length}本: ${names(block)}${watch.length ? `｜負け気味 ${watch.length}本` : ""}（採点済み ${f.rows}行・線 減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増）` };
-  return { state: "ok", why: `on のまま負け 0${watch.length ? `（負け気味 ${watch.length}本: ${names(watch)}）` : ""}・採点済み ${f.rows}行・段上げで上げない ${f.blocked}本` };
+  const act = block.filter((x) => shadowOnLostNeedsAction(x)), measuring = block.filter((x) => !shadowOnLostNeedsAction(x));
+  const basisJa = (x: ShadowOnLost) => (x.basis === "prod" ? "本番の provider" : x.basis === "mixed" ? "違うモデルも含む" : "");
+  const names = (xs: ReadonlyArray<ShadowOnLost>) => xs.slice(0, 6).map((x) => `${x.name}（${x.stage}・減 ${x.tally.lost}・増 ${x.tally.gained}${basisJa(x) ? `・${basisJa(x)}` : ""}${x.broadMark ? `・印が広い ${x.broadMark}` : ""}）`).join("・") + (xs.length > 6 ? `ほか ${xs.length - 6}` : "");
+  const tail = `${measuring.length ? `｜測り直し中 ${measuring.length}本: ${names(measuring)}` : ""}${watch.length ? `｜負け気味 ${watch.length}本: ${names(watch)}` : ""}`;
+  if (act.length) return { state: "bad", why: `on のまま本番の影で負け ${act.length}本: ${names(act)}${tail}（採点済み ${f.rows}行・線 減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・本番の provider の行が ${SHADOW_GATE_PROD_MIN}番以上ならその行だけ）` };
+  return { state: "ok", why: `on のまま負けで手が要る物 0${tail}・採点済み ${f.rows}行・段上げで上げない ${f.blocked}本` };
 }
 
 export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: number): FlowJudgement {
@@ -1093,9 +1099,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   段上げ・自動の on の前の関所は app/lib/shadow-stage-gate.ts（stage-up-candidates・audit-night-results --apply）。この行は on のまま負けを見張る
     id: "shadow_lost_but_on",
     label: "本番の影の比べで負けたスイッチを on のままにしない（段上げ・自動の on の前に影の当たりを見る）",
-    must: `影で負け（減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・全期間）のスイッチが本番の段（表 → コードの既定）で off 以外に無い`,
+    must: `影で負け（減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・全期間・本番の provider の行が ${SHADOW_GATE_PROD_MIN}番以上ならその行だけ・印を2本以上で共有する物は数えない）のスイッチが、本番の段（表 → コードの既定）で off 以外に無い（一部 on で本番と違うモデルの行も含めた負けは測り直し中＝赤にしない）`,
     owner: "統括役",
-    next: "朝の段上げの1枚の「on のまま本番の影で負け」を読み、戻す（rollout_overrides を off に＝影が回り直す）か、本番と同じ物で測り直す（#2182 の竹内さんの選択）かを決めて台帳 #2183 に書く。竹内さんの決めの部品のスイッチは戻す前に竹内さんに聞く",
+    next: "朝の段上げの1枚の「on のまま本番の影で負け」を読み、負けの番を本番の DB（shadow_brain_runs の off／on の一手・provider・対象の印 shadow_targets.target_mark）で確かめてから、戻す（一部 on に下げると影が本番の provider で回り直す）か、全部 on のままにする訳（印が広い・作り比べで材料が変わらない等）を台帳 #2183 に書く。竹内さんの決めの部品のスイッチは戻す前に竹内さんに聞く。印が広い物は、そのスイッチが材料を変えた時だけ出る印に細かくする（影の費用も減る）",
     kb: ["ef2faeff"],
     ledgerItem: 2183,
     judge: (f) => shadowGateVerdict(f.shadowGate),
@@ -1265,6 +1271,30 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (stale.length) bad.push(`7日を超えて見せていない未回答 ${stale.length}問（一番古いのは ${md(stale[0])}）`);
       if (bad.length) return { state: "bad", why: bad.join("／") };
       return { state: "ok", why: `未回答 ${q.open.length}問はどれも7日以内に見せた・控えの残り無し${q.waitingOwner3d ? `・答え待ちの作業 ${q.waitingOwner3d}行は台帳の問いと一緒に動いている` : ""}` };
+    },
+  },
+  {
+    // 2027-01-01 統括役（#2005 (5'')）: 12/31 の確認事項 69749c06 は、設計知見の決め（退去予定の扱い 3b053f2f ほか近い3本）を引かずに予想と問いが作られ、
+    //   決めで答えが出る所まで竹内さんに聞きかけた。聞く前に原則の欄へ〔KB: id8 P段 題〕（近い決め・raw 0.40 以上・近い順に3つまで）か〔KB: なし〕を付ける。
+    //   予想の行が無い問い（ai_verdict が空）はこの行では数えない（予想の有無は別の決まり）。読めない予想の行は赤（12/31 に手で書いた形が読めなかった）
+    id: "owner_question_kb_mark",
+    label: "竹内さんへの未回答の確認事項が、聞く前に設計知見の決めを引いた印を持っている（決めで答えが出る問いを聞いていない）",
+    must: "未回答の確認事項のうち予想の行（ai_verdict）がある物は、読める形で、原則の欄に〔KB: id8 P段 題〕か〔KB: なし〕の印がある",
+    owner: "統括役",
+    next: "scripts/owner-question-principles.ts で近い決めの候補を見る→--fix で原則の欄に印を書く（予想・軸・自信は変えない）→決めで答えが出る問いは竹内さんに聞かずに閉じる（答えに決めの id を書く）。読めない予想の行は「予想: …｜軸: …｜原則: …｜自信: 高|中|低」の形に直してから --fix",
+    judge: (f) => {
+      const q = f.ownerQuestions;
+      if (!q) return { state: "unknown", why: "確認事項の台帳を読めなかった" };
+      if (q.open.some((o) => o.aiVerdict === undefined)) return { state: "unknown", why: "確認事項の予想の行を読めなかった（古い読み）" };
+      const withPred = q.open.filter((o) => o.aiVerdict != null && String(o.aiVerdict).trim() !== "");
+      const unreadable = withPred.filter((o) => kbMarkTally([{ ai_verdict: o.aiVerdict }]).noVerdict === 1);
+      const unmarked = withPred.filter((o) => kbMarkTally([{ ai_verdict: o.aiVerdict }]).unmarked === 1);
+      const bad: string[] = [];
+      if (unmarked.length) bad.push(`決めを引いた印の無い未回答 ${unmarked.length}問（${head(unmarked.map((o) => o.id8), 5)}）`);
+      if (unreadable.length) bad.push(`予想の行が読めない未回答 ${unreadable.length}問（${head(unreadable.map((o) => o.id8), 5)}）`);
+      if (bad.length) return { state: "bad", why: bad.join("／") };
+      const marked = withPred.filter((o) => hasKbMark(o.aiVerdict)).length;
+      return { state: "ok", why: `予想のある未回答 ${withPred.length}問はどれも決めを引いた印がある（印 ${marked}・予想の無い問い ${q.open.length - withPred.length}）` };
     },
   },
   {
@@ -2498,10 +2528,12 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "地図の先読み（駅＋細かい状態からの次の駅の当たり）が素朴な基準（駅だけ）を上回っている",
     // 2026-12-29 作業員W2（#1966 ⑤・統括役 12/29 12時台の決め「赤は「読む段が駅でなく、素朴を下回る時」だけ」・KB 12f57af9）: value は読む段（1手先 駅×場面・2手先 駅）の数（map-check@2）。
     //   読む段と value の段の食い違いも赤（統括役が入れてよいとした W2 の地図の案）。前の版の行（value_level なし）は ？。題（label）は台帳 #2052 の題の鍵なので変えない
-    must: "quality_daily の backdata:map:next1・next2 で、次の駅の当たりを読む段（1手先 駅×場面＝分けて測る・2手先 駅だけ）で数え（その会話を除いて数える・数の足りない段は駅→全部へ戻す・分母 50 以上）、読む段が駅でない手先は素朴な基準（駅だけ・同じく会話ごと除く）を下回らない・value の段（value_level）が読む段（read）と同じ。申込に届いた割合 backdata:map:reach は数だけ（赤の線なし）",
+    // 2027-01-01 作業員W2（#2098 ⑧・KB b1092e9e が b10cab56 を置き換える・map-check@3）: value は時刻そろえ（その番の時に本番が読めた表だけ・夜の作り直しの遅れ・
+    //   同じ会話の前の番は使う）。古い数え（その会話を除く）は行の detail.loo に参考として並べる（赤は当てない）。線と比べ方（読む段・素朴・食い違い）は同じ
+    must: "quality_daily の backdata:map:next1・next2 で、次の駅の当たりを読む段（1手先 駅×場面＝分けて測る・2手先 駅だけ）で数え（時刻をそろえて数える＝その番の時に本番が読めた表だけ・数の足りない段は駅→全部へ戻す・分母 50 以上）、読む段が駅でない手先は素朴な基準（駅だけ・同じ表・同じ番）を下回らない・value の段（value_level）が読む段（read）と同じ。申込に届いた割合 backdata:map:reach は数だけ（赤の線なし）",
     owner: "作業員W2",
-    next: "素朴な基準を下回る段: #1964 の指標の作り手（枝ごとの次の駅の分かれ方・申込に届く割合・止まりやすさを全部の記録から毎朝作り、数の足りる段まで戻す・芯の数え方は会話ごと除く）と #1966 ⓪-2 の形の比べ（細かい状態の形が2手先の見込みを悪くしていないか）。読む段と value の段の食い違い: map-shape-compare の SHAPE_READ_LEVEL と、朝の数が数える段（shapeReadHitOf・nextShape の段）をそろえる",
-    kb: ["b10cab56", "8fb3a5e7"],
+    next: "素朴な基準を下回る段: #1964 の指標の作り手（枝ごとの次の駅の分かれ方・申込に届く割合・止まりやすさを全部の記録から毎朝作り、数の足りる段まで戻す・芯の数え方は時刻そろえ＝KB b1092e9e）と #1966 ⓪-2 の形の比べ（細かい状態の形が2手先の見込みを悪くしていないか）。読む段と value の段の食い違い: map-shape-compare の SHAPE_READ_LEVEL と、朝の数が数える段（shapeReadHitOf・nextShape の段）をそろえる",
+    kb: ["b1092e9e", "8fb3a5e7"],
     judge: (f) => mapFlowVerdict(f.backdata, "foresight"),
   },
   {

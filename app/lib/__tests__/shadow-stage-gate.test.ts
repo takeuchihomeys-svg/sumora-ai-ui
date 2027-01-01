@@ -1,6 +1,7 @@
 // 実行: npx tsx app/lib/__tests__/shadow-stage-gate.test.ts
 // 2027-01-01 統括役（#2183・KB ef2faeff）: 段上げの影の関所（純関数）。数は本番の shadow_brain_runs（12/08〜12/29・採点済み 160行）の実際の形
-import { shadowTallies, shadowGateVerdictOf, shadowGateBlocks, shadowOnLost, shadowOnLostLines, stageIsOn, shadowTallyText, SHADOW_GATE_MIN_LOST, SHADOW_GATE_WINDOW_DAYS, type ShadowHitRow } from "../shadow-stage-gate";
+import { shadowTallies, shadowGateVerdictOf, shadowGateBlocks, shadowOnLost, shadowOnLostLines, stageIsOn, shadowTallyText, SHADOW_GATE_MIN_LOST, SHADOW_GATE_WINDOW_DAYS, type ShadowHitRow,
+  SHADOW_GATE_PROD_MIN, prodBrainProviderOf, shadowGateVerdicts, shadowBroadMarks, shadowOnLostNeedsAction, shadowProviderKey } from "../shadow-stage-gate";
 import { stageUpCandidates, stageUpMorningLines } from "../stage-up-candidates";
 
 let pass = 0, fail = 0;
@@ -98,6 +99,71 @@ console.log("段上げの候補につなぐ");
   t("朝の1行に「本番の影で負け 2」・名前ごとの上げない行・on のまま負けの行", lines[0].includes("本番の影で負け 2") && lines.some((l) => l.includes("上げない（本番の影で負け・#2183）: PREF_MAP_BRAIN（今 pct:50・30時間）")) && lines.some((l) => l.includes("負け CONDITION_TIERS_BARE_UNITS（今 all）")), JSON.stringify(lines));
   const plain = stageUpCandidates(rows, NOW);
   t("shadow を渡さなければ今まで通り（影の行も字も無い）", plain.shadowLost.length === 0 && plain.candidates.length === 2 && !stageUpMorningLines(plain).some((l) => l.includes("影")), JSON.stringify(stageUpMorningLines(plain)));
+}
+
+// 2027-01-01 10時台 統括役（#2183 の決め ①②③）: provider で分ける・印が広い物は止めない・手が要る物だけ赤
+console.log("本番のブレインの送り先（段の表 BRAIN_PROVIDER_OPENAI）");
+{
+  t("all・yuma は openai／off と pct 50 未満は claude／pct 50 以上は openai", prodBrainProviderOf("all") === "openai" && prodBrainProviderOf("yuma") === "openai" && prodBrainProviderOf(" OFF ") === "claude" && prodBrainProviderOf("pct:10") === "claude" && prodBrainProviderOf("pct:50") === "openai");
+  t("行が無い・空の字は null（分けない＝表を渡さない呼び方で claude と取り違えない）", prodBrainProviderOf(undefined) === null && prodBrainProviderOf(null) === null && prodBrainProviderOf("  ") === null);
+}
+
+/** provider と印を付けた行 */
+const withP = (xs: ShadowHitRow[], provider: string, mark?: string, shared?: number): ShadowHitRow[] => xs.map((r) => ({ ...r, provider, ...(mark ? { target_mark: mark, mark_shared_n: shared ?? 1 } : {}) }));
+// 本番の形（01/01 10時台に DB で読んだ）: 負けの4番は全部 DeepSeek の頃・BARE_UNITS は印 condition_tiers を3本で共有・PREF_MAP_BRAIN の印 pref_map_material は1本だけ
+const REAL_P: ShadowHitRow[] = [
+  ...withP(rowsOf("PREF_MAP_BRAIN", 7, 2, 0, 4), "deepseek", "pref_map_material", 1),
+  ...withP(rowsOf("CONDITION_TIERS_BARE_UNITS", 1, 2, 0, 3), "deepseek", "condition_tiers", 3),
+  ...withP(rowsOf("CONDITION_TIERS_IMAGE", 2, 4, 0, 10), "deepseek", "condition_tiers", 3),
+  ...withP(rowsOf("SENT_CONFIRMED_NOTE", 2, 6, 0, 4), "deepseek", "sent_confirmed", 1),
+];
+const OA = { prodProvider: "openai" } as const;
+
+console.log("provider で分ける（① 本番と同じ provider の行が 5番以上ならその行だけ）");
+{
+  const v = shadowGateVerdicts(REAL_P, OA);
+  const p = v.get("PREF_MAP_BRAIN")!;
+  t("openai の行が0＝本番と違うモデルの行も含めて判定（block のまま・basis mixed・理由に 0番と5番）", p.state === "block" && p.basis === "mixed" && p.why.includes("本番（openai）の行は 0番") && p.why.includes(`${SHADOW_GATE_PROD_MIN}番に届かない`), JSON.stringify(p));
+  const more = [...REAL_P, ...withP(rowsOf("PREF_MAP_BRAIN", 3, 0, 1, 1), "openai", "pref_map_material", 1)];
+  const q = shadowGateVerdicts(more, OA).get("PREF_MAP_BRAIN")!;
+  t("openai の採点済みが5番（増 1・減 0）＝その行だけで判定して ok（DeepSeek の減 2 では止めない）", q.state === "ok" && q.basis === "prod" && q.why.includes("本番と同じ openai の行だけで判定（全部の行 18番）"), JSON.stringify(q));
+  const four = [...REAL_P, ...withP(rowsOf("PREF_MAP_BRAIN", 3, 0, 1, 0), "openai", "pref_map_material", 1)];
+  t("openai の行が4番（下限の手前）は全部の行で判定（block・mixed）", shadowGateVerdicts(four, OA).get("PREF_MAP_BRAIN")!.state === "block" && shadowGateVerdicts(four, OA).get("PREF_MAP_BRAIN")!.basis === "mixed");
+  const prodLoses = [...withP(rowsOf("Z", 2, 0, 1, 0), "deepseek"), ...withP(rowsOf("Z", 2, 3, 0, 0), "openai")];
+  t("openai の行で負け（減 3・増 0）なら DeepSeek で勝っていても block（basis prod）", shadowGateVerdicts(prodLoses, OA).get("Z")!.state === "block" && shadowGateVerdicts(prodLoses, OA).get("Z")!.basis === "prod");
+  const none = shadowGateVerdicts(REAL_P, {}).get("PREF_MAP_BRAIN")!;
+  t("opts を渡さなければ今まで通り（全部の行・basis all・理由に provider の字なし）", none.state === "block" && none.basis === "all" && !none.why.includes("openai"), JSON.stringify(none));
+  t("provider の字はそろえる（大文字・空白・空）", shadowProviderKey(" OpenAI ") === "openai" && shadowProviderKey("") === "?" && shadowProviderKey(null) === "?");
+}
+
+console.log("印が広い物は止めない（② 対象の印を2本以上で共有）");
+{
+  const v = shadowGateVerdicts(REAL_P, OA);
+  const b = v.get("CONDITION_TIERS_BARE_UNITS")!;
+  t("BARE_UNITS（condition_tiers を3本で共有・減 2）は block → watch・理由に印の名前", b.state === "watch" && b.broadMark === "condition_tiers" && b.why.includes("印が広い（影の対象の印 condition_tiers"), JSON.stringify(b));
+  t("印が1本だけの物（SENT_CONFIRMED_NOTE 減 6）は block のまま", v.get("SENT_CONFIRMED_NOTE")!.state === "block" && !v.get("SENT_CONFIRMED_NOTE")!.broadMark);
+  t("印の付いていない行（読み手が印を読めない時）は今まで通り", shadowGateVerdicts(REAL, OA).get("CONDITION_TIERS_BARE_UNITS")!.state === "block");
+  t("共有の数から印を決める（mark_shared_n ≧2 だけ）", eq([...shadowBroadMarks(REAL_P).entries()].sort(), [["CONDITION_TIERS_BARE_UNITS", "condition_tiers"], ["CONDITION_TIERS_IMAGE", "condition_tiers"]]), JSON.stringify([...shadowBroadMarks(REAL_P).entries()]));
+  const blocks = shadowGateBlocks(REAL_P, NOW, undefined, OA);
+  t("段上げで上げない名前: PREF_MAP_BRAIN・SENT_CONFIRMED_NOTE（印が広い2本は上げ止めにしない）", eq([...blocks.keys()].sort(), ["PREF_MAP_BRAIN", "SENT_CONFIRMED_NOTE"]), JSON.stringify([...blocks.keys()]));
+}
+
+console.log("on のまま負けの手が要る物（③ 一部 on の mixed は測り直し中）");
+{
+  const stage = new Map<string, string>([["PREF_MAP_BRAIN", "pct:50"], ["CONDITION_TIERS_BARE_UNITS", "all"], ["SENT_CONFIRMED_NOTE", "all"]]);
+  const xs = shadowOnLost(REAL_P, stage, OA);
+  t("本番の今の形: SENT_CONFIRMED_NOTE（仮に all）＝block・PREF_MAP_BRAIN（pct:50）＝block・BARE_UNITS＝watch",
+    eq(xs.map((x) => [x.name, x.state, x.basis]), [["SENT_CONFIRMED_NOTE", "block", "mixed"], ["PREF_MAP_BRAIN", "block", "mixed"], ["CONDITION_TIERS_BARE_UNITS", "watch", "mixed"]]), JSON.stringify(xs.map((x) => [x.name, x.state, x.basis])));
+  t("手が要る: all で mixed の負け（測り直しの道が無い）／要らない: pct:50 の mixed（OpenAI の影でたまる）・watch",
+    shadowOnLostNeedsAction(xs[0]) && !shadowOnLostNeedsAction(xs[1]) && !shadowOnLostNeedsAction(xs[2]));
+  t("prod の負けは段に関わらず手が要る・basis の無い（今まで通りの）block も手が要る",
+    shadowOnLostNeedsAction({ state: "block", basis: "prod", stage: "pct:10" }) && shadowOnLostNeedsAction({ state: "block", stage: "pct:10" }) && !shadowOnLostNeedsAction({ state: "watch", basis: "prod", stage: "all" }));
+  const lines = shadowOnLostLines(xs);
+  t("朝の行: 手が要る物があれば 🔴・測り直し中の本数・名前ごとの「測り直し中」", lines[0].includes("🔴") && lines[0].includes("うち測り直し中 1本") && lines.some((l) => l.includes("負け PREF_MAP_BRAIN（今 pct:50）（測り直し中")), JSON.stringify(lines));
+  const onlyMeasuring = shadowOnLostLines(xs.filter((x) => x.name !== "SENT_CONFIRMED_NOTE"));
+  t("測り直し中と負け気味だけなら 🟡", onlyMeasuring[0].includes("🟡") && onlyMeasuring[0].includes("うち測り直し中 1本"), onlyMeasuring[0]);
+  const tally = xs.find((x) => x.name === "PREF_MAP_BRAIN")!.tally;
+  t("一覧の数えは全部の行（減 2・増 0・13番）", tally.n === 13 && tally.lost === 2 && tally.gained === 0, JSON.stringify(tally));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   aixMissLayerOf, checkMissMark, aixStationsOf, AIX_STATIONS, aixContinuationOf, overrideFamilyOf, parseRewrite, aixKeyOf, missKindOf,
   labelFromNoise, labelFromWatch, aixKeysInSteps, STAGE_ORDER, MISS_NET_ORDER, ONE_SHOT_AIX, flipByMonth, flipLine, type AixMissInput, type AixMissMark,
+  conditionNetsOf, FACT_KIND_BLOCKS,
 } from "../aix-miss-layer";
 import { ROUTE_NODES, MAIN_ROUTE } from "../apply-route-map";
 import { STAGE_LABEL } from "../customer-state";
@@ -268,6 +269,28 @@ t("壊れた印: repeat でない番に aixHistory の印", brk({ repeatSeen: "s
 t("壊れた印: repeat の番に aixHistory の印が無い", brk({ causeSub: "repeat", directionSub: "repeat", hits: [{ layer: "H5", sub: "repeat" }] }).includes("repeat の番だけに aixHistory の印を付ける"));
 t("壊れた印: 網に無い原因・3つに無い行き先", (() => { const p = brk({ cause: "H9" as unknown as AixMissMark["cause"], direction: "sideways" as unknown as AixMissMark["direction"], hits: [] }); return p.includes("原因の層が網に無い: H9") && p.includes("どう外れたかの値が3つに無い: sideways"); })());
 t("どう外れたかは全部の印に3つのどれか", marks.every((x) => x.direction === "same_dest" || x.direction === "other_dest" || x.direction === "unknown"));
+
+// 2027-01-01 作業員W1（#2217）: AIX の種類によらない網を外れの層（app/lib/miss-layer）と一致の番の比べに渡す口。aixMissLayerOf と同じ関数で同じ順
+console.log("■ 種類によらない網（conditionNetsOf・#2217）");
+{
+  const NETS = new Set(["H8", "H2", "H1", "H3"]);
+  const xs: AixMissInput[] = [
+    { kind: "other", brainAix: "estimate_sheet", staffAix: ["viewing_invite"], timing: { noBrain: false, stale: true, afterStaff: true }, blocks: { empty: ["aixHistory", "sentProps", "aixCatalog"], chars: {}, customerStage: "viewed" }, before: [{ act: "aix:property_send", h: 30 }], brainPhase: "proposal", dictGaps: ["picker:x"] },
+    { kind: "not_pressed", brainAix: "property_check_result", timing: null, blocks: null, before: null },
+    { kind: "unexpected", brainAix: null, staffAix: ["estimate_sheet"], ...seenAll, timing: { noBrain: true } },
+  ];
+  t("aixMissLayerOf の網（H8・H2・H1・H3）の当たりと同じ物が同じ順で出る（動きは前と同じ）", xs.every((x) => JSON.stringify(aixMissLayerOf(x).hits.filter((h) => NETS.has(h.layer))) === JSON.stringify(conditionNetsOf(x).hits)));
+  t("見ていない層も網の分は同じ", xs.every((x) => JSON.stringify(aixMissLayerOf(x).unseen.filter((u) => NETS.has(u))) === JSON.stringify(conditionNetsOf(x).unseen)));
+  const bl = { empty: ["sentProps", "companyFacts", "propertySearch"], chars: { customerState: 10 } as Readonly<Record<string, number>>, customerStage: "hearing" };
+  const cut = (factKinds: string[] | null | undefined, b = bl) => conditionNetsOf({ timing: {}, blocks: b, before: [], factKinds }).hits.filter((h) => h.sub.startsWith("fact_cut:")).map((h) => h.sub);
+  t("事実の種類の塊が全部空 → fact_cut:<種類>", JSON.stringify(cut(["money", "property"])) === JSON.stringify(["fact_cut:money", "fact_cut:property"]));
+  t("塊の1つに中身があれば切れていない", cut(["money"], { ...bl, empty: ["sentProps"], chars: { companyFacts: 40 } }).length === 0);
+  t("記録に無い塊（absent）は空と読まない", cut(["money"], { empty: [], chars: {}, customerStage: "hearing" }).length === 0);
+  t("名前と日時は塊に結ばない（推測で結ばない）", cut(["name", "datetime"]).length === 0 && FACT_KIND_BLOCKS.name == null && FACT_KIND_BLOCKS.datetime == null);
+  t("factKinds を渡さない AIX の道には fact_cut が出ない", cut(undefined).length === 0 && !marks.some((m) => m.hits.some((h) => h.sub.startsWith("fact_cut:"))));
+  t("前の手を見ていなくても事実で当たった番は H2 を見ていないにしない", (() => { const r = conditionNetsOf({ timing: {}, blocks: bl, before: null, factKinds: ["money"] }); return r.hits.some((h) => h.sub === "fact_cut:money") && !r.unseen.includes("H2"); })());
+  t("前の手も事実も無い番は H2 を見ていない", conditionNetsOf({ timing: {}, blocks: bl, before: null }).unseen.includes("H2"));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -8,6 +8,8 @@
 //   2026-10-22 竹内さんの決定（設計知見 395e0064）: 同じ回でブレインの「分からない事」を brain_unknowns に足す（app/lib/brain-unknowns.ts・LLM なし・$0）。
 //     窓は前の回が集めた所の続き（最大48時間）＝やり直しても二重に数えない。止める BRAIN_UNKNOWNS=off
 //   2026-10-23: 同じまとめを型ごとに弱い所の台帳 brain_weaknesses へ寄せる（app/lib/brain-weaknesses.ts・LLM なし・印は番 id と分からない事の id だけ）。止める BRAIN_WEAKNESS_LEDGER=off
+//   2027-01-01 作業員W2（台帳 #2178・統括役 01/01 10時台）: 同じ回の弱い所の鍵ごとの数を unknowns.weaknesses.byKey に残す（テストの会話の印は数えない・鍵と数だけ・表と列は足さない）。
+//     朝が直近14日の窓の分を足して、表の上位の行ごとに通算と並べる（scripts/lib/weakness-bridge.ts）。止める BRAIN_WEAKNESS_NIGHT_COUNTS=off（既定 on）
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
 import { startCronLog, finishCronLog } from "@/app/lib/cron-logger";
@@ -54,7 +56,7 @@ export async function GET(req: NextRequest) {
         const extra = [...linkHits];
         if (selfReportIntakeEnabled()) { try { const h = await loadSelfReportHits(supabase, fromIso, toIso); extra.push(...h); out.unknowns_self_report = h.length; } catch (e) { out.unknowns_self_report_error = e instanceof Error ? e.message : String(e); } }
         if (prodMissIntakeEnabled()) { try { const h = await loadProdMissHits(supabase, fromIso, toIso); extra.push(...h); out.unknowns_prod_miss = h.length; } catch (e) { out.unknowns_prod_miss_error = e instanceof Error ? e.message : String(e); } }
-        const u = await collectBrainUnknowns(supabase, fromIso, toIso, extra);
+        const u = await collectBrainUnknowns(supabase, fromIso, toIso, extra, { nightCounts: (process.env.BRAIN_WEAKNESS_NIGHT_COUNTS ?? "").trim().toLowerCase() !== "off" });
         out.unknowns = { from: fromIso, ...u };
         out.unknowns_to = toIso;
         try { out.unknowns_open = await unknownsOpenCounts(supabase, nowMs); } catch (e) { out.unknowns_open_error = e instanceof Error ? e.message : String(e); }

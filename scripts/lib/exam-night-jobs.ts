@@ -310,7 +310,8 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "連携の地図（brain-link-map）", args: ["scripts/brain-link-map.ts", "--days=7"], timeoutMin: 10 },
     // 2026-12-09 作業員D: AI 提案タブの整理（書かない・上位3つと件数を aix-suggest-top3.json へ・find-aix-gaps の後）
     { name: "AI 提案タブの上位3つ（aix-suggestion-triage）", args: ["scripts/aix-suggestion-triage.ts"], timeoutMin: 5 },
-    { name: "試験の下書きと竹内さんの実送信（audit-exam-writer-match・前の24時間の組）", args: ["scripts/audit-exam-writer-match.ts", "--recent-hours=24", `--json=${jsonPath}.writer-match.json`], timeoutMin: 5 },
+    // 2027-01-01 作業員W1（#2221 ②）: 同じ組の事実の違いに根を付けて quality_daily fact_root:*（scope exam）へ（--fact-roots・--write は台本の中の門で 22〜9時だけ・LLM 0）
+    { name: "試験の下書きと竹内さんの実送信（audit-exam-writer-match・前の24時間の組）", args: ["scripts/audit-exam-writer-match.ts", "--recent-hours=24", `--json=${jsonPath}.writer-match.json`, "--fact-roots", "--write"], timeoutMin: 5 },
     { name: "書き手の欄と竹内さんの番（audit-writer-field-takeuchi）", args: ["scripts/audit-writer-field-takeuchi.ts", "--days=30"], timeoutMin: 15 },
     { name: "関係のメーターの見本（audit-relation-meters）", args: ["scripts/audit-relation-meters.ts", "--n=8"], timeoutMin: 5 },
     // 2026-12-01 作業員D（#878・統括役の頼み・輪の表の関係の地図 ②細分化の案・④つなぎ を自動に・どれも LLM 0・読むだけ）:
@@ -510,6 +511,17 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2026-12-31 統括役（#2045・同じ形の2本目＝12/25 に手で1回書いて止まった族 root_chain）: 返信の外れの「最初に切れたつなぎ」の3段（材料2つを同じ晩に作って渡す・
     //   差の根本の層の直近と遡り・質の仕組みの6本より後＝同じ晩の層と AIX の外れの後に数える・置き場は晩ごと・全部 LLM 0）。中身は replyMissChainNightSteps の注
     ...replyMissChainNightSteps(jsonPath, o.nowMs ?? Date.now(), env),
+    // 2027-01-01 作業員W1（台帳 #2217・#2221 問3・統括役 01/01 の答え 4＝ア「事実の根の前」）: 外れた判断の番ごとの層と連携の切れ目（本番 reply_match_28d の番・試験の答案）
+    //   （scripts/audit-miss-layer.ts・quality_daily miss_layer:*・土台の穴の型 foundation_gap:miss_layer＝下の土台の穴を台帳へが同じ晩に読む）。LLM 0・本番は60行ほどの軽い読み・
+    //   --write は台本の中の門で夜だけ・json は exam-cache/miss-layer/<主の日>.json。返信の外れの連鎖のすぐ後・事実の根のすぐ前
+    { name: "外れの層と連携の切れ目（quality_daily miss_layer:*・#2217・LLM 0）", args: ["scripts/audit-miss-layer.ts", "--json", "--write"], timeoutMin: 10 },
+    // 2027-01-01 作業員W1（台帳 #2221・竹内さん 01/01 13時台「事実が違うところは、なんで事実が違うんか」）: 本番 30日の文の外れのうち事実が違う1つごとの根
+    //   （scripts/audit-fact-root.ts・quality_daily fact_root:*（scope takeuchi／all）・一番多い根の台帳の行 fact_root:top_owned_days・原因の分けの off/on の並べ）。
+    //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ（--write は台本の中の門で 22〜9時だけ）・json は exam-cache/fact-root/<日>.json。返信の外れの連鎖のすぐ後
+    { name: "事実の違いの根（quality_daily fact_root:*・#2221・LLM 0）", args: ["scripts/audit-fact-root.ts", "--days=30", "--json", "--write"], timeoutMin: 10 },
+    // 2027-01-01 作業員W1（#2221・竹内さん 01/01「足りていない土台みつかればいれるようにする」・KB 99b8b6b5・統括役 問3＝ア）: 事実の根が書いた同じ晩の土台の穴の型
+    //   （quality_daily foundation_gap:*）を型ごとに1行の台帳へ（#1879 と同じ作り方と閉じ方・lib は reach-gap-run）。書くのは既定で on（統括役 01/01 答え 5＝ア・KB 99b8b6b5・止める時は REACH_GAP_FOUNDATION=off＝計画を出すだけ）。LLM 0
+    { name: "土台の穴を台帳へ（foundation-gap-ledger・#2221・LLM 0）", args: ["scripts/foundation-gap-ledger.ts", "--apply"], timeoutMin: 5 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

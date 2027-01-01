@@ -21,6 +21,8 @@
 //   ④ 言い直し（私の要約）: 「赤は実際に読む段の数で当てる。読む段が駅なら素朴な基準と同じ物なので比べない。読む段と赤を当てる段がずれたら、それを赤にする」。
 // 2026-12-30 作業員W2（台帳 #2116）: 朝の行の印 same_as_prev が true の朝は、組ごとの1行（赤でも緑でも）の後に「表が前の朝と同じ＝動いていない」の注を出す
 //   （mapSameNoteOf・印を付けるのは scripts/lib/map-same.ts・赤と緑は変えない・印の無い行は今の字のまま）。
+// 2027-01-01 作業員W2（台帳 #2098 ⑧・map-check@3）: 次の駅の行の数は時刻そろえ（detail.cut＝time-cut@…）になった。線と比べ方は同じ（value 対 naive・読む段・食い違い）・
+//   訳の字だけ行の cut で「時刻をそろえて数える／その会話を除いて数える」を出し分ける（型だけの import のまま＝字の頭で見分ける）。
 import type { BackdataFlowFact, BackdataMetricRow } from "./backdata-red";
 
 /** 物差しの名（quality_daily の metric）。数え方 map-check.mapMetricRows と赤の線（ここ）が同じ名を使う */
@@ -115,7 +117,9 @@ export function mapRedOf(latest: ReadonlyArray<BackdataMetricRow>, prev: Readonl
     if (!nextComparable(nx)) continue;
     const naive = numOrNull(nx.detail?.naive)!, lv = strOrNull(nx.detail?.value_level)!, rd = strOrNull(nx.detail?.read), base = strOrNull(nx.detail?.naive_level);
     if (rd === null || lv !== rd) { add(k, `${step}手先の次の駅の当たり: 赤を当てる value の段 ${lv} が読む段 ${rd ?? "-"} と食い違う（読む段で数えていない＝赤が読む物を見ていない・${nx.n}番）`); continue; }
-    if (rd !== base && nx.value < naive) add(k, `${step}手先の次の駅の当たり: 読む段 ${rd} ${nx.value}% が素朴な基準（${base ?? "駅だけ"}）${naive}% を下回る（${nx.n}番・その会話を除いて数える）`);
+    // #2098 ⑧（map-check@3）: 行の数え方の印 cut（time-cut@…＝時刻そろえ）を訳の字に出す（印の無い @2 の行はその会話を除く数え）
+    const how = /^time-cut@/.test(strOrNull(nx.detail?.cut) ?? "") ? "時刻をそろえて数える" : "その会話を除いて数える";
+    if (rd !== base && nx.value < naive) add(k, `${step}手先の次の駅の当たり: 読む段 ${rd} ${nx.value}% が素朴な基準（${base ?? "駅だけ"}）${naive}% を下回る（${nx.n}番・${how}）`);
   }
   const far = get(MAP_METRIC.farMatch);
   if (far && far.value >= 1) add("farMatch", `送信から2分より離れた記録の番に結んだ行 ${far.value}（${far.n}行のうち・別の番の駅と結末を読む恐れ）`);

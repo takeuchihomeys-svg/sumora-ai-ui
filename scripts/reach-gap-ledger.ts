@@ -5,8 +5,11 @@
 //   毎晩の4つの数（own:<部品>:delivered・lift）で、同じ段（持つのに届かない／使うが数えられない／届くのに使われない／一致から遠のいた（揺れの幅の外））が
 //   2晩続いた部品を段ごとに1行の台帳に載せ、段の部品が2晩続けて 0 になったら本番の数つきで閉じる。決まりは scripts/lib/reach-gap-rows.ts。
 //   流れの点検 reach_gaps_linked（3時間ごと）が、この台本が回らずに台帳へ写していない物を赤にする。
+// 2027-01-01 作業員W1（#2221・竹内さん 01/01「足りていない土台みつかればいれるようにする」・KB 99b8b6b5・統括役 問3＝ア）: 土台の穴の型（quality_daily foundation_gap:*）も同じ道で台帳へ。
+//   書く方は scripts/foundation-gap-ledger.ts（晩の鎖で事実の根 audit-fact-root のすぐ後の1本・同じ lib reach-gap-run の runFoundationGapLedger・同じ点検 reach_gaps_linked）。
+//   ここの --foundation-preview は #1879 の計画のあとに土台の穴の計画も出すだけ（書かない）＝この台本の --apply は今までと1文字も変わらない。
 import { createClient } from "@supabase/supabase-js";
-import { readReachGapInputs, applyReachGapPlan, partNames, REACH_LINK_TO } from "./lib/reach-gap-run";
+import { readReachGapInputs, applyReachGapPlan, partNames, REACH_LINK_TO, runFoundationGapLedger } from "./lib/reach-gap-run";
 import { planReachGapLedger, reachGapVerdict, REACH_STAGES, REACH_STAGE_JA } from "./lib/reach-gap-rows";
 
 async function main() {
@@ -26,6 +29,7 @@ async function main() {
   for (const u of plan.update) console.log(`  名簿の書き直し: #${u.ledgerId}（直った ${u.fixed.length}・新しく ${u.added.length}・今 ${u.parts.length}）`);
   for (const c of plan.close) console.log(`  数つきで閉じる: #${c.ledgerId}（${c.before}個→0個）`);
   for (const k of plan.linked) console.log(`  結んだ（書かない）: ${REACH_STAGE_JA[k.stage]} ${k.parts.length}部品 → #${k.ledgerId}`);
+  if (process.argv.includes("--foundation-preview")) await runFoundationGapLedger(sb, { apply: false });
   if (!apply) { console.log(`（書いていない・--apply で書く）｜点検の見え方: ${reachGapVerdict({ plan }).why}`); return; }
   const r = await applyReachGapPlan(sb, plan, inputs);
   console.log(`書いた: 作った ${r.created.map((c) => `#${c.id}（${c.stage}・${c.parts}部品）`).join("・") || "0"}｜名簿 ${r.updated.map((x) => `#${x}`).join("・") || "0"}｜閉じた ${r.closed.map((x) => `#${x}`).join("・") || "0"}${r.errors.length ? `｜落ち ${r.errors.length}: ${r.errors.join("／")}` : ""}`);

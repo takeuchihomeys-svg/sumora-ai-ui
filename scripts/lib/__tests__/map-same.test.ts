@@ -77,12 +77,12 @@ t("指紋の列は MapRow の列と同じ（地図の数えが読む列を足し
   const cols = [...m![1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]).sort();
   assert.deepEqual([...MAP_TABLE_FP_COLS].sort(), cols);
 });
-t("mapCheckOf の table（行の数・指紋）と、朝の行の全部の detail.table（版は @2 のまま・value は変わらない）", () => {
+t("mapCheckOf の table（行の数・指紋）と、朝の行の全部の detail.table（版は今の MAP_CHECK_VERSION・表の指紋は数え方で変わらない）", () => {
   const rs = baseRows();
   const m = mapCheckOf(rs, null)!;
   assert.deepEqual(m.table, { rows: 3, fp: mapTableFpOf(rs) });
   const q = mapMetricRows(m);
-  assert.ok(q.length > 0 && q.every((r) => JSON.stringify(r.detail.table) === JSON.stringify({ rows: 3, fp: m.table.fp }) && r.detail.version === "map-check@2"), "全部の地図の行に同じ数えた表");
+  assert.ok(q.length > 0 && q.every((r) => JSON.stringify(r.detail.table) === JSON.stringify({ rows: 3, fp: m.table.fp }) && r.detail.version === MAP_CHECK_VERSION), "全部の地図の行に同じ数えた表");
   const q2 = mapMetricRows(mapCheckOf([...rs].reverse(), null)!);
   assert.deepEqual(q2.map((r) => [r.metric, r.value, r.n]), q.map((r) => [r.metric, r.value, r.n]), "並びを変えても数は同じ");
 });

@@ -5,7 +5,7 @@ import { stageUpCandidates, stageUpMorningLines, ROLLBACK_LOOKBACK_DAYS, type Ov
 import { noCtxOfTable, noCtxVerdicts, readNoCtxSeen } from "./settings-reach";
 import { loadTimeOnlyRefusal, STAGED_SWITCHES } from "../../app/lib/switch-stage";
 import { stageText } from "../../app/lib/rollout";
-import { shadowGateBlocks, shadowOnLost, type ShadowHitRow, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183）
+import { shadowGateBlocks, shadowOnLost, prodBrainProviderOf, type ShadowHitRow, type ShadowOnLost, type ShadowGateOpts } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183）
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { sharedClockStageRefusal } from "../../app/lib/linkage-map";
 import { clientGlobalOnlyStageRefusal } from "../../app/lib/client-stages";
@@ -34,8 +34,35 @@ export function stageUpHold(rows: ReadonlyArray<OverrideRow>, root: string = pro
  *   読めない時は null（呼ぶ側は関所を外して今まで通り・止めすぎない）
  */
 export async function loadShadowHitRows(sb: SupabaseClient): Promise<ShadowHitRow[] | null> {
-  const r = await fetchAllRowsResult<ShadowHitRow>((from, to) => sb.from("shadow_brain_runs").select("switch_name,off_hit,on_hit,created_at").not("off_hit", "is", null).not("on_hit", "is", null).order("created_at").range(from, to), { max: 20000, label: "shadow_brain_runs（採点済み）" });
-  return r.error ? null : (r.data ?? []);
+  const r = await fetchAllRowsResult<ShadowHitRow>((from, to) => sb.from("shadow_brain_runs").select("switch_name,off_hit,on_hit,created_at,provider").not("off_hit", "is", null).not("on_hit", "is", null).order("created_at").range(from, to), { max: 20000, label: "shadow_brain_runs（採点済み）" });
+  if (r.error) return null;
+  // 2027-01-01 10時台 統括役（#2183 ②）: 影の対象の印（shadow_targets.target_mark）と、その印を持つ対象の本数を行に付ける（印が広い物は止めない）。
+  //   shadow_targets は対象の表（数十行）＝軽い。読めない時は印を付けない（今まで通り）
+  const marks = new Map<string, string>();
+  try {
+    const { data: tg, error } = await sb.from("shadow_targets").select("switch_name,target_mark").limit(1000);
+    if (!error) for (const t of (tg ?? []) as Array<{ switch_name: string | null; target_mark: string | null }>) {
+      const name = String(t.switch_name ?? "").trim(), mark = String(t.target_mark ?? "").trim();
+      if (name && mark) marks.set(name, mark);
+    }
+  } catch { /* 印なし＝今まで通り */ }
+  return attachShadowMarks(r.data ?? [], marks);
+}
+
+/** 行に対象の印とその印の共有の本数を付ける（純関数・試験用に外へ） */
+export function attachShadowMarks(rows: ReadonlyArray<ShadowHitRow>, markOf: ReadonlyMap<string, string>): ShadowHitRow[] {
+  const shared = new Map<string, number>();
+  for (const m of markOf.values()) shared.set(m, (shared.get(m) ?? 0) + 1);
+  return rows.map((x) => {
+    const mark = markOf.get(String(x.switch_name ?? "").trim());
+    return mark ? { ...x, target_mark: mark, mark_shared_n: shared.get(mark) ?? 1 } : { ...x };
+  });
+}
+
+/** 影の関所の分け方（01/01 10時台 #2183 ①）: 本番のブレインの送り先は段の表の BRAIN_PROVIDER_OPENAI の行で決める。行が無い時は分けない（コードの既定は見ない＝表を渡さない呼び方で claude と取り違えない） */
+export function shadowGateOptsOf(rows: ReadonlyArray<OverrideRow>): ShadowGateOpts {
+  const row = rows.find((x) => x.switch_name === "BRAIN_PROVIDER_OPENAI");
+  return { prodProvider: row ? prodBrainProviderOf(String(row.stage ?? "")) : null };
 }
 
 /** 本番の段（rollout_overrides の行 → 無ければコードの既定）。env の上書きは見ない（表とコードだけ・#2183 の一覧の読み） */
@@ -49,7 +76,8 @@ export function prodStageMap(rows: ReadonlyArray<OverrideRow>): Map<string, stri
 /** 影の関所の材料（段上げで上げない名前・on のまま負け）。影が読めない時は関所なし */
 export function shadowGateOf(rows: ReadonlyArray<OverrideRow>, hits: ReadonlyArray<ShadowHitRow> | null, nowMs: number): { blocks: Map<string, string>; onLost: ShadowOnLost[] } {
   if (!hits) return { blocks: new Map(), onLost: [] };
-  return { blocks: shadowGateBlocks(hits, nowMs), onLost: shadowOnLost(hits, prodStageMap(rows)) };
+  const opts = shadowGateOptsOf(rows); // 2027-01-01 10時台 統括役（#2183 ①）
+  return { blocks: shadowGateBlocks(hits, nowMs, undefined, opts), onLost: shadowOnLost(hits, prodStageMap(rows), opts) };
 }
 
 export async function runStageUpCandidates(sb: SupabaseClient, nowMs: number = Date.now()): Promise<StageUpResult> {

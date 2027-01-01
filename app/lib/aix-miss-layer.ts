@@ -298,6 +298,77 @@ function directionOf(x: AixMissInput, B: string | null, nowKeys: readonly string
   return R("other_dest", others.length || anyAixAfter ? "elsewhere" : "quiet");
 }
 
+// ── 2027-01-01 作業員W1（台帳 #2217・統括役 01/01「部品の表は今ある対応で足りるかを先に見て、足りない分だけをその正本に足す」）──
+//   AIX の種類によらない網（H8 時間切れ・H2 材料が届いていない・H1 AIX の意味・H3 今の位置）を1つずつ関数にし、外れの層（app/lib/miss-layer.ts）が
+//   文の外れの番と一致の番（比べの側）にも同じ網を当てる（conditionNetsOf）。aixMissLayerOf は前と同じ順で同じ関数を呼ぶ＝動きは1字も同じ（試験 aix-miss-layer.test.ts）。
+/** 網の結果（当たった層と、材料が無くて見られなかった層） */
+export type NetResult = { hits: MissHit[]; unseen: MissLayer[] };
+/**
+ * 見張りの事実の種類（line-watch-judge の FactKind・verdict_detail.facts の字）→ その事実が入るブレインの入力の塊（materials.brain.blocks の名前）。
+ *   どの正本の写しでもない訳: 事実の種類と塊を結ぶ表は今どこにも無い（H2 は押した AIX の鍵と塊・part-reach は材料の印と部品・strategy-table は作戦の葉と読み手）。
+ *   brain-core で確かめた物だけ入れる: 金額＝送った物件の塊（見積の初期費用を attachEstimates で足す）と会社の事実（仲介手数料）・物件＝送った物件と探した物件。
+ *   名前と日時は入る塊が1つに決まらない（お客様の名前・担当の名前・内覧の日時・入居の日）＝入れない（推測で結ばない）
+ */
+export const FACT_KIND_BLOCKS: Readonly<Record<string, readonly string[]>> = { money: ["sentProps", "companyFacts"], property: ["sentProps", "propertySearch"] };
+
+function timingNet(tm: AixMissInput["timing"]): NetResult {
+  const hits: MissHit[] = [], unseen: MissLayer[] = [];
+  if (tm == null) unseen.push("H8");
+  else {
+    if (tm.noBrain) hits.push({ layer: "H8", sub: "no_brain" });
+    if (tm.stale === true) hits.push({ layer: "H8", sub: "stale" });
+    if (tm.afterStaff === true) hits.push({ layer: "H8", sub: "after_staff" });
+  }
+  return { hits, unseen };
+}
+/** H2（その番より前に押された事実が、ブレインの入力の塊に無い）。factKinds（#2217・外れの層だけが渡す）＝その番の竹内さんの文の事実の種類で、種類の塊が全部空なら fact_cut:<種類> */
+function materialNet(bl: MissBlocks | null, before: Act[] | null, factKinds?: readonly string[] | null): NetResult {
+  const hits: MissHit[] = [], unseen: MissLayer[] = [];
+  if (bl == null || before == null) unseen.push("H2");
+  else {
+    const keys = before.filter((a) => a.isAix).map((a) => a.key);
+    if (keys.length && blockState(bl, "aixHistory") === "empty") hits.push({ layer: "H2", sub: "aix_history_cut" });
+    if (keys.some((k) => !!k && PROPERTY_BUNDLE.has(k)) && blockState(bl, "sentProps") === "empty") hits.push({ layer: "H2", sub: "sent_props_cut" });
+    if (keys.some((k) => !!k && VIEWING_AIX.has(k)) && blockState(bl, "viewings") === "empty" && blockState(bl, "customerState") !== "present") hits.push({ layer: "H2", sub: "viewing_cut" });
+  }
+  if (bl != null) for (const k of uniq(factKinds ?? [])) {
+    const need = FACT_KIND_BLOCKS[k];
+    if (need?.length && need.every((n) => blockState(bl, n) === "empty")) hits.push({ layer: "H2", sub: `fact_cut:${k}` });
+  }
+  // 前の手を見ていなくても事実の種類で当たった番は「見ていない」にしない（factKinds を渡さない AIX の道は当たりが無い＝前と同じ）
+  return { hits, unseen: hits.length ? unseen.filter((u) => u !== "H2") : unseen };
+}
+function catalogNet(bl: MissBlocks | null, dictGaps: readonly string[] | null | undefined): NetResult {
+  const hits: MissHit[] = [], unseen: MissLayer[] = [];
+  const cat: BlockState = bl ? blockState(bl, "aixCatalog") : "absent";
+  if (cat === "empty") hits.push({ layer: "H1", sub: "catalog_cut" });
+  for (const g of dictGaps ?? []) if (g) hits.push({ layer: "H1", sub: `dict:${g}` });
+  if (cat === "absent" && dictGaps == null) unseen.push("H1");
+  return { hits, unseen };
+}
+function phaseNet(customerStage: string | null | undefined, brainPhase: string | null | undefined, bl: MissBlocks | null, before: Act[] | null): NetResult {
+  const hits: MissHit[] = [], unseen: MissLayer[] = [];
+  const cs = customerStage ?? bl?.customerStage ?? null;
+  const csPhase = stagePhaseOf(cs);
+  const bp = brainPhase ? (CHECKPOINT_PHASES as readonly string[]).indexOf(brainPhase) : -1;
+  if (csPhase == null || (bp < 0 && before == null)) unseen.push("H3");
+  else {
+    if (bp >= 0 && Math.abs(bp - csPhase) >= 2) hits.push({ layer: "H3", sub: bp > csPhase ? "phase_ahead" : "phase_behind" });
+    const need = Math.max(-1, ...(before ?? []).filter((a) => a.h <= 72 && a.key && MILESTONE_STAGE[a.key]).map((a) => STAGE_ORDER.indexOf(MILESTONE_STAGE[a.key as string])));
+    if (need >= 0 && STAGE_ORDER.indexOf(cs as CustomerStage) < need) hits.push({ layer: "H3", sub: "stage_behind" });
+  }
+  return { hits, unseen };
+}
+/** 網に渡す物（AIX の種類によらない欄だけ）。factKinds は H2 の fact_cut だけが読む */
+export type MissConditionInput = Pick<AixMissInput, "timing" | "blocks" | "before" | "customerStage" | "brainPhase" | "dictGaps"> & { factKinds?: readonly string[] | null };
+/** AIX の種類によらない網を H8 → H2 → H1 → H3 の順に当てる（純関数・#2217 の外れの層と一致の番の比べ用）。opt.beforeH は前の窓（既定 14日） */
+export function conditionNetsOf(x: MissConditionInput, opt: { beforeH?: number } = {}): NetResult {
+  const before = actsOf(x.before, opt.beforeH ?? 14 * 24);
+  const bl = x.blocks ?? null;
+  const rs = [timingNet(x.timing ?? null), materialNet(bl, before, x.factKinds), catalogNet(bl, x.dictGaps), phaseNet(x.customerStage, x.brainPhase, bl, before)];
+  return { hits: rs.flatMap((r) => r.hits), unseen: uniq(rs.flatMap((r) => r.unseen)) };
+}
+
 /** AIX の外れ1番の印（原因の軸・どう外れたかの軸）。opt.afterH／beforeH は窓（既定 72時間・14日） */
 export function aixMissLayerOf(x: AixMissInput, opt: { afterH?: number; beforeH?: number; stations?: ReadonlyMap<string, number> } = {}): AixMissMark {
   const st = opt.stations ?? AIX_STATIONS;
@@ -325,14 +396,9 @@ export function aixMissLayerOf(x: AixMissInput, opt: { afterH?: number; beforeH?
     for (const [on, sub] of flags) if (on) hits.push({ layer: "H7", sub });
   }
 
-  // H8 時間切れ
-  const tm = x.timing ?? null;
-  if (tm == null) unseen.push("H8");
-  else {
-    if (tm.noBrain) hits.push({ layer: "H8", sub: "no_brain" });
-    if (tm.stale === true) hits.push({ layer: "H8", sub: "stale" });
-    if (tm.afterStaff === true) hits.push({ layer: "H8", sub: "after_staff" });
-  }
+  // H8 時間切れ（#2217: 網の関数を前と同じ順で呼ぶ）
+  const push = (r: NetResult) => { hits.push(...r.hits); unseen.push(...r.unseen); };
+  push(timingNet(x.timing ?? null));
 
   // H6 決め打ちの上書き（LLM の一手が実際と合っていた番だけ）
   if (x.rewrite === undefined) unseen.push("H6");
@@ -345,30 +411,13 @@ export function aixMissLayerOf(x: AixMissInput, opt: { afterH?: number; beforeH?
 
   // H2 材料が届いていない（その番より前に押された事実が、ブレインの入力の塊に無い）
   const bl = x.blocks ?? null;
-  if (bl == null || before == null) unseen.push("H2");
-  else {
-    const keys = before.filter((a) => a.isAix).map((a) => a.key);
-    if (keys.length && blockState(bl, "aixHistory") === "empty") hits.push({ layer: "H2", sub: "aix_history_cut" });
-    if (keys.some((k) => !!k && PROPERTY_BUNDLE.has(k)) && blockState(bl, "sentProps") === "empty") hits.push({ layer: "H2", sub: "sent_props_cut" });
-    if (keys.some((k) => !!k && VIEWING_AIX.has(k)) && blockState(bl, "viewings") === "empty" && blockState(bl, "customerState") !== "present") hits.push({ layer: "H2", sub: "viewing_cut" });
-  }
+  push(materialNet(bl, before));
 
   // H1 AIX の意味を知らない
-  const cat: BlockState = bl ? blockState(bl, "aixCatalog") : "absent";
-  if (cat === "empty") hits.push({ layer: "H1", sub: "catalog_cut" });
-  for (const g of x.dictGaps ?? []) if (g) hits.push({ layer: "H1", sub: `dict:${g}` });
-  if (cat === "absent" && x.dictGaps == null) unseen.push("H1");
+  push(catalogNet(bl, x.dictGaps));
 
   // H3 今の位置の読み違い
-  const cs = x.customerStage ?? bl?.customerStage ?? null;
-  const csPhase = stagePhaseOf(cs);
-  const bp = x.brainPhase ? (CHECKPOINT_PHASES as readonly string[]).indexOf(x.brainPhase) : -1;
-  if (csPhase == null || (bp < 0 && before == null)) unseen.push("H3");
-  else {
-    if (bp >= 0 && Math.abs(bp - csPhase) >= 2) hits.push({ layer: "H3", sub: bp > csPhase ? "phase_ahead" : "phase_behind" });
-    const need = Math.max(-1, ...(before ?? []).filter((a) => a.h <= 72 && a.key && MILESTONE_STAGE[a.key]).map((a) => STAGE_ORDER.indexOf(MILESTONE_STAGE[a.key as string])));
-    if (need >= 0 && STAGE_ORDER.indexOf(cs as CustomerStage) < need) hits.push({ layer: "H3", sub: "stage_behind" });
-  }
+  push(phaseNet(x.customerStage, x.brainPhase, bl, before));
 
   // どう外れたか（全部の番に付ける）
   const d0 = directionOf(x, B, nowKeys, after, before, rw, st);

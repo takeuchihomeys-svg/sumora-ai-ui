@@ -49,7 +49,7 @@ const W2_SIDE_STEPS = ["scripts/exam-rag.ts", "scripts/exam-problem-rag.ts", "sc
 //   試験の連携の4つ（#1786・試験の外れの層のすぐ後・下の自分の試験で見る）
 //   試験の輪（#1786・決めと試験の正解・届きのすぐ後・下の自分の試験で見る）
 //   2026-12-26: 設計知見と考えを作戦の表の葉に結ぶ（#1763・作戦の表の読み出しの後・試験の輪の前）・近い番の意見の届き（#1832・段の組ごと）＝下の自分の試験で見る
-const W1_SIDE_STEPS = [/* 2026-12-30 作業員W1（#1889・RAG の効きの数・費用の記録の見張りのすぐ前・下の自分の試験で見る） */ "scripts/audit-rag-quality.ts", "scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts", /* 2026-12-27 作業員W1（#598・輪のつなぎ目の表のすぐ後・下の自分の試験で見る） */ "scripts/audit-env-default-reads.ts", /* 2026-12-28 作業員W1（#1964・葉に結ぶのすぐ後・下の自分の試験で見る） */ "scripts/station-expect-build.ts", /* 2026-12-28 作業員W1（#2004・駅の想定の表のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-build.ts", /* 2026-12-28 作業員W1（#2003・地図の木のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-routes-cover.ts", /* 2026-12-29 作業員W1（#1677 ③・逆の既定の数えのすぐ後・下の自分の試験で見る） */ "scripts/audit-switch-mark-places.ts", /* 2026-12-29 作業員W1（#1833・質の仕組みの数えのすぐ後・下の自分の試験で見る） */ "scripts/phrase-source-count.ts"];
+const W1_SIDE_STEPS = [/* 2026-12-30 作業員W1（#1889・RAG の効きの数・費用の記録の見張りのすぐ前・下の自分の試験で見る） */ "scripts/audit-rag-quality.ts", "scripts/exam-writer-labels.ts", "scripts/full-record-turns.ts", "scripts/strategy-table-readout.ts", "scripts/all-tests-night.ts", "scripts/audit-exam-part-reach.ts", "scripts/exam-fix-loop.ts", "scripts/strategy-kb-link.ts", "scripts/audit-near-opinion-daily.ts", "scripts/audit-map-axis.ts", /* 2026-12-27 作業員W1（#598・輪のつなぎ目の表のすぐ後・下の自分の試験で見る） */ "scripts/audit-env-default-reads.ts", /* 2026-12-28 作業員W1（#1964・葉に結ぶのすぐ後・下の自分の試験で見る） */ "scripts/station-expect-build.ts", /* 2026-12-28 作業員W1（#2004・駅の想定の表のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-build.ts", /* 2026-12-28 作業員W1（#2003・地図の木のすぐ後・下の自分の試験で見る） */ "scripts/map-tree-routes-cover.ts", /* 2026-12-29 作業員W1（#1677 ③・逆の既定の数えのすぐ後・下の自分の試験で見る） */ "scripts/audit-switch-mark-places.ts", /* 2026-12-29 作業員W1（#1833・質の仕組みの数えのすぐ後・下の自分の試験で見る） */ "scripts/phrase-source-count.ts", /* 2027-01-01 作業員W1（#2221・返信の外れの連鎖のすぐ後・下の自分の試験で見る） */ "scripts/audit-miss-layer.ts", "scripts/audit-fact-root.ts", "scripts/foundation-gap-ledger.ts"];
 // 2026-12-25 作業員W1（台帳 #1719）: 作業員D の質の仕組みの晩の数え5本（古い決め打ちとブレインのすぐ後・決まった位置と LLM 0 は下の自分の試験で見る）
 //   ＋同じ日 W1（#1729 A）: 行き過ぎの見張り1本（scripts/aix-miss-layers.ts --write・quality_daily aix_flip:*）＝6本
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
@@ -531,6 +531,34 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const has = (p: string) => existsSync(join(ROOT, p));
   const r = llmReachOf(S, read, has, LLM_REACH_SAFE);
   t(`${S}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(S) && r.files > 1 && r.hits.length === 0, r.hits);
+}
+
+{ // 2027-01-01 作業員W1（台帳 #2221）: 事実の違いの根＝毎晩1本・返信の外れの連鎖と外れの層（#2217）のすぐ後・30日・--json と --write・LLM 0。試験の下書きの比べは同じ組に根を付けて書く
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const S = "scripts/audit-fact-root.ts"; const at = xs.findIndex((x) => x.args[0] === S);
+  const lastRmc = xs.map((x) => RMC(x)).lastIndexOf(true);
+  const ML = "scripts/audit-miss-layer.ts"; const atMl = xs.findIndex((x) => x.args[0] === ML);
+  t("#2221: 毎晩1本・30日・--json と --write・上限 10分以下・返信の外れの連鎖→外れの層のすぐ後", at > 0 && xs.filter((x) => x.args[0] === S).length === 1 && xs[at].args.slice(1).join(" ") === "--days=30 --json --write" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 10 && atMl === lastRmc + 1 && at === atMl + 1, { at, atMl, lastRmc, args: xs[at]?.args });
+  t("#2217（統括役 答え 4＝ア）: 外れの層は毎晩1本・--json と --write・上限 10分以下・#2217 と LLM 0 の字", atMl > 0 && xs.filter((x) => x.args[0] === ML).length === 1 && xs[atMl].args.slice(1).join(" ") === "--json --write" && xs[atMl].timeoutMin > 0 && xs[atMl].timeoutMin <= 10 && /#2217/.test(xs[atMl].name) && /LLM 0/.test(xs[atMl].name) && !/費用あり/.test(xs[atMl].name), xs[atMl]);
+  t("#2217: 質の仕組みの止め（REPLY_MISS_CHAIN_NIGHT=off）でも外れの層の段は残る", nightZeroCostSteps("x.json", { env: { REPLY_MISS_CHAIN_NIGHT: "off" } }).filter((x) => x.args[0] === ML).length === 1);
+  t("#2221: 費用0の段の名（費用ありの字を持たない・#2221 と LLM 0 の字を持つ）", !/費用あり/.test(xs[at]?.name ?? "") && /#2221/.test(xs[at]?.name ?? "") && /LLM 0/.test(xs[at]?.name ?? ""));
+  const w = xs.find((x) => x.args[0] === "scripts/audit-exam-writer-match.ts");
+  t("#2221: 試験の下書きの比べは同じ組に根を付けて書く（--fact-roots・--write）", !!w && w.args.includes("--fact-roots") && w.args.includes("--write") && w.args.includes("--recent-hours=24"), w?.args);
+  t("#2221: 質の仕組みの止め（REPLY_MISS_CHAIN_NIGHT=off）でも事実の根の段は残る", nightZeroCostSteps("x.json", { env: { REPLY_MISS_CHAIN_NIGHT: "off" } }).filter((x) => x.args[0] === S).length === 1);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  for (const f of [S, ML, "scripts/audit-exam-writer-match.ts"]) { const r = llmReachOf(f, read, has, LLM_REACH_SAFE); t(`${f}: LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）`, has(f) && r.files > 1 && r.hits.length === 0, r.hits); }
+}
+{ // 2027-01-01 作業員W1（台帳 #2221・問3）: 土台の穴を台帳へ＝毎晩1本・事実の根のすぐ後（同じ晩の型を読む）・--apply（書くのは既定 on・REACH_GAP_FOUNDATION=off で書かない・台本の中）・LLM 0
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const G = "scripts/foundation-gap-ledger.ts"; const at = xs.findIndex((x) => x.args[0] === G);
+  t("#2221 問3: 土台の穴を台帳へは毎晩1本・事実の根のすぐ後・--apply・上限 5分以下", at > 0 && xs.filter((x) => x.args[0] === G).length === 1 && xs[at - 1].args[0] === "scripts/audit-fact-root.ts" && xs[at].args.slice(1).join(" ") === "--apply" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 5, at);
+  t("#2221 問3: 費用0の段の名（費用ありの字を持たない・#2221 と LLM 0 の字を持つ）", !/費用あり/.test(xs[at]?.name ?? "") && /#2221/.test(xs[at]?.name ?? "") && /LLM 0/.test(xs[at]?.name ?? ""), xs[at]?.name);
+  t("#2221 問3: #1879 の連携の切れを台帳へは1本のまま（土台の穴は別の入口）", xs.filter((x) => x.args[0] === "scripts/reach-gap-ledger.ts").length === 1);
+  const ROOT = join(__dirname, "..", "..", "..");
+  const read = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } };
+  const has = (p: string) => existsSync(join(ROOT, p));
+  const r = llmReachOf(G, read, has);
+  t("#2221 問3: 土台の穴を台帳へは import をたどって LLM の呼び出しの印 0（晩の費用0）", has(G) && r.files > 1 && r.hits.length === 0, r.hits);
 }
 
 console.log(`exam-night-jobs: ${passed} OK / ${failed} NG`);

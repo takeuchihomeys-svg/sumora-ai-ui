@@ -201,6 +201,28 @@ export function weaknessHitsFromUnknownAggs(aggs: ReadonlyArray<{ kind: string; 
   return out;
 }
 
+/** 2027-01-01 作業員W2（台帳 #2178・統括役 01/01 10時台「案B でよい。夜の入口の結果に byKey を足す。表と列は足さない。既定 on で、=off で止められるようにする」）:
+ *  夜の入口の1回で、弱い所の鍵ごとに出た数。寄せ方は表に足すのと同じ（weaknessHitsFromUnknownAggs → aggregateWeaknessHits＝upsertWeaknessHits の nThisRun と同じ数え）。
+ *  表の通算（occurrences）は減らないので、今出ている順に並ばない＝夜ごとの数を cron_run_logs に残し、朝が直近14日の窓の分を足して通算と並べる（scripts/lib/weakness-bridge.ts）。
+ *  テストの会話の印（ref.conversation_id がテストの会話）は数えない（通算は今までどおり全部を足す）。返すのは鍵と数だけ（文・会話 id は入れない） */
+export function weaknessNightCountsOf(
+  hits: ReadonlyArray<{ kind: string; key: string; label?: string; ref?: { conversation_id?: string | null } | null }>,
+  isTest: (conversationId: string | null | undefined) => boolean,
+): { byKey: Record<string, number>; testDropped: number } {
+  const aggs = new Map<string, { kind: string; key: string; label?: string; n: number }>();
+  let testDropped = 0;
+  for (const h of hits) {
+    if (isTest(h.ref?.conversation_id ?? null)) { testDropped++; continue; }
+    const k = `${h.kind}\u0000${h.key}`;
+    const a = aggs.get(k) ?? { kind: h.kind, key: h.key, label: h.label, n: 0 };
+    a.n++;
+    aggs.set(k, a);
+  }
+  const byKey: Record<string, number> = {};
+  for (const w of aggregateWeaknessHits(weaknessHitsFromUnknownAggs([...aggs.values()]))) byKey[w.key] = w.n ?? 1;
+  return { byKey, testDropped };
+}
+
 // ─── まとめ・足し合わせ ──────────────────────────────────────────────────
 const MAX_EV = 20;
 function uniqCap<T>(xs: ReadonlyArray<T>, cap = MAX_EV): T[] { const out: T[] = []; for (const x of xs) { if (!out.includes(x)) out.push(x); if (out.length >= cap) break; } return out; }

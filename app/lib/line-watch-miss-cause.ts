@@ -13,20 +13,52 @@
 //     N  外れではない候補（行為も事実も同じ・言い回しだけ）
 //     要読む A/B: 言うべき事が抜けた（組み方の崩れ A か具体の知識 B）／要読む E: 書き方の手本のずれ
 //   入れる順は上から（F が先＝判断の誤りを文の誤りより先に数える）。
+//
+// 2027-01-01 作業員W1（台帳 #2221 ①・竹内さん 01/01 13時台「事実が違うところは、なんで事実が違うんか」）: C は「食い違いがある＝届いていない」と決めていた（確かめていない）。
+//   本番 30日の食い違い 24項目を根（app/lib/fact-root）で分けると、本当に届いていなかった（土台が無い・取り切れていない・材料に載らない）のは 1 だけ。
+//   スイッチ LINE_WATCH_MISS_CAUSE_FACT_ROOT=on（既定 off＝今までの分け）で、呼ぶ側が根（factRoots）を渡した番だけ食い違いの根で分け直す:
+//     土台の穴（no_foundation・not_captured・not_loaded）→ C ／ スタッフだけが知る（staff_only）→ F2 ／ 書き手の根（作った値・読み違い・書き落とし・言い足し）→ W ／
+//     物差しの揺れだけ（measure）→ C にしない（次の分けへ）／ 分からない・根が無い → C のまま（今までと同じ）
 import { staffFactsOf } from "./line-watch-judge";
+import type { FactRootId } from "./fact-root";
+import { stagedOnGlobal } from "./staged-global";
 
-export type MissCause = "F1" | "F2" | "F3" | "F4" | "C" | "D" | "N" | "要読む:A/B" | "要読む:E";
+export type MissCause = "F1" | "F2" | "F3" | "F4" | "C" | "W" | "D" | "N" | "要読む:A/B" | "要読む:E";
 export const MISS_CAUSE_JA: Record<MissCause, string> = {
   F1: "F1 お礼・了承の番に物件の AIX",
   F2: "F2 スタッフだけが知る事を手打ち",
   F3: "F3 申込の段",
   F4: "F4 その他の AIX（見積書・電話・内覧・確認）",
   C: "C 送った事・決まった事が届いていない",
+  W: "W 書き手が事実を違えた（正しい値は届いていた・言い足し・作った値）",
   D: "D 部品のぶつかり（明日一番・蒸し返し・催促）",
   N: "N 外れではない候補（言い回しだけ）",
   "要読む:A/B": "要読む A/B（言うべき事が抜けた）",
   "要読む:E": "要読む E（書き方）",
 };
+
+/** 食い違いを根で分け直すスイッチ（既定 off） */
+// 2027-01-01 統括役（束の試験 stage-coverage・switch-mark-coverage）: 段階で読む（stagedOn の名簿 switch-stage.ts・既定 off）。記録の分けだけで材料に入らない
+export const missCauseFactRootOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => stagedOnGlobal("LINE_WATCH_MISS_CAUSE_FACT_ROOT", env);
+/** 根の1つ（値は持たない） */
+export type MissFactRoot = { kind: string; side: string; root: FactRootId; why?: string };
+const FOUNDATION_ROOT: ReadonlySet<FactRootId> = new Set(["no_foundation", "not_captured", "not_loaded"]);
+const WRITER_ROOT: ReadonlySet<FactRootId> = new Set(["fabricated", "misread", "omitted", "over_state"]);
+/**
+ * 食い違い（名前を除く）の根 → 原因（純関数）。null＝食い違いの原因にしない（物差しの揺れだけ）。
+ *   同じ番に根が2つ以上ある時は 届いていない（C）→ スタッフだけ（F2）→ 書き手（W）の順（届いていない値は書き手が書けない＝根を先に見る・fact-root の順と同じ）
+ */
+export function missCauseOfConflictRoots(roots: readonly MissFactRoot[]): { cause: MissCause; why: string } | null {
+  const xs = roots.filter((x) => x.side === "conflict" && x.kind !== "name");
+  const kinds = [...new Set(xs.map((x) => x.kind))].join(",");
+  const rs = (set: ReadonlySet<FactRootId>) => [...new Set(xs.filter((x) => set.has(x.root)).map((x) => x.root))].join(",");
+  if (!xs.length) return { cause: "C", why: "食い違い 根なし" };
+  if (xs.some((x) => FOUNDATION_ROOT.has(x.root))) return { cause: "C", why: `食い違い ${kinds}・根 ${rs(FOUNDATION_ROOT)}` };
+  if (xs.some((x) => x.root === "staff_only")) return { cause: "F2", why: `食い違い ${kinds}・根 staff_only` };
+  if (xs.some((x) => WRITER_ROOT.has(x.root))) return { cause: "W", why: `食い違い ${kinds}・根 ${rs(WRITER_ROOT)}` };
+  if (xs.every((x) => x.root === "measure")) return null;
+  return { cause: "C", why: `食い違い ${kinds}・根 unknown` };
+}
 
 export type MissRow = {
   scene_key: string | null;
@@ -56,7 +88,11 @@ export function isTextMiss(r: Pick<MissRow, "verdict" | "verdict_detail">): bool
   return r.verdict === "partial" || r.verdict === "different";
 }
 
-export function classifyMiss(r: MissRow): { cause: MissCause; why: string } {
+/**
+ * o.factRoots: その番の事実の違いの根（app/lib/fact-root.factRootsOf）。渡さない・null の時は今までの分け。
+ * o.factRootMode: スイッチを上書き（比べの台本が off と on を並べる時だけ）。無ければ LINE_WATCH_MISS_CAUSE_FACT_ROOT
+ */
+export function classifyMiss(r: MissRow, o: { factRoots?: readonly MissFactRoot[] | null; factRootMode?: "on" | "off" } = {}): { cause: MissCause; why: string } {
   const d = r.verdict_detail ?? {};
   const staff = (r.staff_texts ?? []).filter((t) => t.burst).map((t) => t.text).join("\n");
   const draft = r.draft_last ?? "";
@@ -73,7 +109,9 @@ export function classifyMiss(r: MissRow): { cause: MissCause; why: string } {
 
   const fx = (d.facts ?? {}) as Record<string, unknown>;
   const conflict = arr(fx.conflict).filter((k) => k !== "name");
-  if (conflict.length) return { cause: "C", why: `食い違い ${conflict.join(",")}` };
+  const byRoot = conflict.length > 0 && o.factRoots != null && (o.factRootMode ? o.factRootMode === "on" : missCauseFactRootOn());
+  if (byRoot) { const c = missCauseOfConflictRoots(o.factRoots ?? []); if (c) return c; }
+  else if (conflict.length) return { cause: "C", why: `食い違い ${conflict.join(",")}` };
 
   const dOnly = D_DRAFT_ONLY.find((re) => re.test(draft) && !re.test(staff));
   if (dOnly) return { cause: "D", why: `下書きだけ ${dOnly.source}` };

@@ -92,7 +92,7 @@ const green: FlowFacts = {
   recordOnlyOff: [],
   morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
   talkingWhileSkipped: [],
-  ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
+  ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z", aiVerdict: "予想: A｜軸: B｜原則: 〔KB: なし〕｜自信: 低" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
   ownerAnswers: [], // 2026-12-26 統括役（#1888）: 答えた問いの台帳の行（無ければ緑）
   fourCounts: { row: { day: "2026-12-23", parts: 152, held: 61, usedCounted: 27, gapUsed: 34, reflectCounted: 22, reflectLiftOnly: 39, liftJudged: 18, liftUp: 7, liftDown: 4 } }, // 2026-12-26 統括役（#1838・#1770）: 4つの数の行（その日の行があれば緑）
   // 2026-12-27 統括役（#1879）: 連携の切れの輪が2晩分を台帳へ写し終えた形（作る・書き直す・閉じるが残っていない＝緑）
@@ -377,6 +377,20 @@ t("問いを足して見せ直し・控えを入れれば緑（答え待ちの�
   // 答え待ちが無く未回答も無ければ緑・控えの日付が2日以内なら残っていても待つ
   assert.equal(st({ ...green, ownerQuestions: { open: [], lastCreatedAt: null, waitingOwner3d: 0, pending: { rows: 3, at: "2026-12-22T13:00:00Z" } } }, "owner_questions_stock").state, "ok");
   assert.equal(st({ ...green, ownerQuestions: null }, "owner_questions_stock").state, "unknown");
+});
+// 2027-01-01 統括役（#2005 (5'')）: 12/31 の 69749c06 は決めを引かずに作られ、予想の行も読めない形だった
+t("聞く前に決めを引いた印: 印が無い・読めない予想の行は赤・予想の無い問いは数えない・古い読みは unknown", () => {
+  const base = green.ownerQuestions!;
+  const mk = (open: Array<{ id8: string; touchedAt: string; aiVerdict?: string | null }>) => ({ ...green, ownerQuestions: { ...base, open } });
+  const at = "2026-12-22T03:00:00Z";
+  const marked = "予想: 約束の返信が先｜軸: 入居日の聞かれ方｜原則: 〔KB: 3b053f2f P1 退去予定〕退去予定と同じ扱い｜自信: 中";
+  assert.equal(st(mk([{ id8: "a", touchedAt: at, aiVerdict: marked }, { id8: "b", touchedAt: at, aiVerdict: null }]), "owner_question_kb_mark").state, "ok");
+  const r = st(mk([{ id8: "a", touchedAt: at, aiVerdict: "予想: A｜軸: B｜原則: 退去予定と同じ扱い｜自信: 中" }, { id8: "c", touchedAt: at, aiVerdict: "予想: A｜軸: B｜原則の候補が2つ: X・Y｜自信: 中" }]), "owner_question_kb_mark");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("印の無い未回答 1問（a）") && r.why.includes("読めない未回答 1問（c）"), r.why);
+  assert.equal(st(mk([{ id8: "a", touchedAt: at }]), "owner_question_kb_mark").state, "unknown");
+  assert.equal(st({ ...green, ownerQuestions: null }, "owner_question_kb_mark").state, "unknown");
+  assert.equal(st(mk([]), "owner_question_kb_mark").state, "ok");
 });
 // 12/23 昼の実物 ⑨: 指摘の帳面 396行のうち301行が受けたまま（11/10〜）・7日で帳面に入った行は0・同じ7日で竹内さんの決定は設計知見に入っていた
 t("実物⑨: 決定を設計知見に入れたのに帳面は0・受けたままが3日を超える＝赤（両方の理由）", () => {
@@ -2054,8 +2068,9 @@ t("地図の枝とステータス: 線の内は緑・12/28 の本番の形は赤
   assert.equal(row.owner, "作業員W2"); assert.deepEqual(row.kb, ["45d76c58", "87b038bd"]); assert.equal(row.ledgerItem, 1966);
   assert.ok(row.must.includes("backdata:map:") && row.must.includes("駅なし 2% 以下") && row.must.includes("map_foresight"), "決まりの文に読む所と先読みの行");
   const rowF = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === KF)!;
-  assert.equal(rowF.owner, "作業員W2"); assert.deepEqual(rowF.kb, ["b10cab56", "8fb3a5e7"]); assert.equal(rowF.ledgerItem, 1964);
-  assert.ok(rowF.must.includes("backdata:map:next1") && rowF.must.includes("素朴な基準") && rowF.must.includes("その会話を除いて数える"), "決まりの文に読む所と比べ方");
+  assert.equal(rowF.owner, "作業員W2"); assert.deepEqual(rowF.kb, ["b1092e9e", "8fb3a5e7"]); assert.equal(rowF.ledgerItem, 1964);
+  // #2098 ⑧（map-check@3・KB b1092e9e が b10cab56 を置き換える）: 決まりの文は時刻そろえ・古い数えの字（会話ごと除く）は残さない
+  assert.ok(rowF.must.includes("backdata:map:next1") && rowF.must.includes("素朴な基準") && rowF.must.includes("時刻をそろえて数える") && !/会話を除いて数える|会話ごと除く/.test(rowF.must), "決まりの文に読む所と比べ方");
 });
 // 2026-12-29 作業員W1（#1677 ③・統括役 12/29 9時台「両方にしてください」）: 印の置き場の見張りの行（書く人＝晩の鎖の audit-switch-mark-places --write・読む人＝この行）
 t("印の置き場の見張り: 赤0＝緑・赤のスイッチ＝赤（名前と数）・古い行＝赤（止まった）・行が無い／読んでいない＝？・置き場は地図の先読みの行の後", () => {
@@ -2551,7 +2566,18 @@ t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・�
   ] });
   assert.equal(bad.state, "bad"); assert.ok(/on のまま本番の影で負け 2本/.test(bad.why) && /PREF_MAP_BRAIN（pct:50・減 2・増 0）/.test(bad.why) && /負け気味 1本/.test(bad.why), bad.why);
   const ok = shadowGateVerdict({ rows: 160, blocked: 3, onLost: [{ name: "CHECK_ORDER_GUIDE", stage: "all", state: "watch", tally: tally(1, 0, 2), why: "" }] });
-  assert.equal(ok.state, "ok"); assert.ok(/on のまま負け 0/.test(ok.why) && /負け気味 1本: CHECK_ORDER_GUIDE/.test(ok.why) && /段上げで上げない 3本/.test(ok.why), ok.why);
+  assert.equal(ok.state, "ok"); assert.ok(/on のまま負けで手が要る物 0/.test(ok.why) && /負け気味 1本: CHECK_ORDER_GUIDE/.test(ok.why) && /段上げで上げない 3本/.test(ok.why), ok.why);
+  // 2027-01-01 10時台 統括役（#2183 の決め ①②③）: 一部 on で本番と違うモデルの行も含めた負けは測り直し中（赤にしない）・all の mixed と prod の負けは赤・印が広い物は名前に出す
+  const measuring = shadowGateVerdict({ rows: 160, blocked: 2, onLost: [
+    { name: "PREF_MAP_BRAIN", stage: "pct:50", state: "block", tally: tally(2, 0, 13), why: "", basis: "mixed" },
+    { name: "CONDITION_TIERS_BARE_UNITS", stage: "all", state: "watch", tally: tally(2, 0, 6), why: "", basis: "mixed", broadMark: "condition_tiers" },
+  ] });
+  assert.equal(measuring.state, "ok", measuring.why);
+  assert.ok(/測り直し中 1本: PREF_MAP_BRAIN（pct:50・減 2・増 0・違うモデルも含む）/.test(measuring.why) && /負け気味 1本: CONDITION_TIERS_BARE_UNITS（all・減 2・増 0・違うモデルも含む・印が広い condition_tiers）/.test(measuring.why), measuring.why);
+  const allMixed = shadowGateVerdict({ rows: 160, blocked: 1, onLost: [{ name: "SENT_X", stage: "all", state: "block", tally: tally(6, 0, 12), why: "", basis: "mixed" }] });
+  assert.equal(allMixed.state, "bad", "all の mixed の負け＝影の新しい行が出ない＝測り直しの道が無い＝赤");
+  const prodLost = shadowGateVerdict({ rows: 160, blocked: 1, onLost: [{ name: "P_X", stage: "pct:10", state: "block", tally: tally(3, 0, 5), why: "", basis: "prod" }] });
+  assert.ok(prodLost.state === "bad" && /本番の provider/.test(prodLost.why), "本番の provider の行で負けは一部 on でも赤");
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_lost_but_on");
   assert.ok(row && row.ledgerItem === 2183 && row.owner === "統括役" && (row.kb ?? []).includes("ef2faeff"));
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
@@ -2560,6 +2586,15 @@ t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・�
   assert.ok(/shadowBlocks\.get\(d\.switch\)/.test(night) && /applySkip\.shadow\.push/.test(night), "試験からの自動の on も影で負けた名を書かない");
   const load = readFileSync(join(__dirname, "..", "stage-up-candidates-load.ts"), "utf8");
   assert.ok(/stageUpCandidates\(rows, nowMs, rb, stageUpHold\(rows, process\.cwd\(\), nowMs\), gate\.blocks\)/.test(load) && /out\.shadowOnLost = gate\.onLost/.test(load), "段上げの候補に影の関所を渡す");
+  assert.ok(/shadowGateOptsOf\(rows\)/.test(load) && /from\("shadow_targets"\)\.select\("switch_name,target_mark"\)/.test(load) && /created_at,provider/.test(load), "読み手が provider と対象の印を読み、関所に本番の送り先を渡す（#2183 ①②）");
+  {
+    const { attachShadowMarks, shadowGateOptsOf } = require("../stage-up-candidates-load") as typeof import("../stage-up-candidates-load");
+    const marked = attachShadowMarks([{ switch_name: "A", off_hit: true, on_hit: false }, { switch_name: "B", off_hit: true, on_hit: true }, { switch_name: "C", off_hit: false, on_hit: false }],
+      new Map([["A", "condition_tiers"], ["B", "condition_tiers"], ["D", "condition_tiers"], ["C", "own_mark"]]));
+    assert.deepEqual(marked.map((r) => [r.switch_name, r.target_mark ?? null, r.mark_shared_n ?? null]), [["A", "condition_tiers", 3], ["B", "condition_tiers", 3], ["C", "own_mark", 1]], "印の共有の数は対象の表で数える（行に無い D も入る）");
+    assert.equal(shadowGateOptsOf([{ switch_name: "BRAIN_PROVIDER_OPENAI", stage: "all" }]).prodProvider, "openai");
+    assert.equal(shadowGateOptsOf([]).prodProvider, null, "表を渡さない呼び方（試験からの自動の on）は分けない＝今まで通り");
+  }
 });
 // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 作業員が統括役の OK・答えを待って12時間を越えた行（01/01 の本番の台帳の #1839・#1652 の形）
 t("統括役の OK 待ち: 12時間を越えた行があれば赤（行・待った人・時間）・無ければ緑・読めなければ ？・型は持ち主の止まり", () => {

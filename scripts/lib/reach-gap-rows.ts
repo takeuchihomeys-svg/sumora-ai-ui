@@ -16,6 +16,7 @@
 //     12/26 の晩の「遠のいた 17」は、比べる番が片側 3〜8番の物が多く、どれも z > −1.96（揺れの幅の中）だった（統括役が本番の数で確かめた）。
 //     揺れの幅の中の物まで行にすると、作業員が揺れを追う（数の読み違いを直しの行にしない）。
 import type { StallType } from "./stall-types";
+import { foundationGapVerdict, type FoundationGapPlan } from "./foundation-gap-rows"; // 2027-01-01 作業員W1（#2221・統括役 問3＝ア）: 土台の穴の型の計画（既定 on の時に facts に入る・REACH_GAP_FOUNDATION=off で入らない）
 
 export const REACH_STAGES = ["deliver", "measure", "use", "reflect"] as const;
 export type ReachStage = (typeof REACH_STAGES)[number];
@@ -275,10 +276,10 @@ export function reachRowText(s: ReachStage, parts: ReadonlyArray<ReachPartLine>,
 }
 
 /** next_step に輪の1行を足す（長くなったら輪が書いた古い行から落とす・人の書いた行は残す） */
-export function appendReachLine(old: string | null | undefined, line: string, max = 3000): string {
+export function appendReachLine(old: string | null | undefined, line: string, max = 3000, head: string = REACH_AUTO_HEAD): string {
   const lines = (old ?? "").split("\n").filter((l) => l.length > 0);
   lines.push(line);
-  const isAuto = (l: string) => l.includes(` ${REACH_AUTO_HEAD}]`);
+  const isAuto = (l: string) => l.includes(` ${head}]`);
   while (lines.join("\n").length > max) {
     const i = lines.findIndex((l, j) => isAuto(l) && j < lines.length - 1);
     if (i < 0) break;
@@ -288,11 +289,19 @@ export function appendReachLine(old: string | null | undefined, line: string, ma
   return s.length > max ? s.slice(s.length - max) : s;
 }
 
-export type ReachGapFacts = { plan: ReachGapPlan } | null | undefined;
+/** foundation: 土台の穴の型の計画（既定で入る・REACH_GAP_FOUNDATION=off で入らない＝無い時は今までと1文字も変わらない判定） */
+export type ReachGapFacts = { plan: ReachGapPlan; foundation?: FoundationGapPlan | null } | null | undefined;
 export type ReachGapVerdict = { state: "ok" | "bad" | "unknown"; why: string; stall?: StallType };
 
-/** 流れの点検の判定: 2晩続いた切れの部品が全部、開いた行か結んだ行に載っていて、0 になった段の行は閉じているか */
+/** 流れの点検の判定: 2晩続いた切れの部品が全部、開いた行か結んだ行に載っていて、0 になった段の行は閉じているか（＋ on の時は土台の穴の型も同じ線で見る） */
 export function reachGapVerdict(f: ReachGapFacts): ReachGapVerdict {
+  const v = reachGapVerdictBase(f);
+  if (!f || f.foundation === undefined) return v;
+  const fv = foundationGapVerdict(f.foundation);
+  if (fv.state === "bad") return { state: "bad", why: `${v.why}｜${fv.why}`, stall: v.state === "bad" ? v.stall : "owner_stalled" };
+  return { ...v, why: `${v.why}｜${fv.why}` };
+}
+function reachGapVerdictBase(f: ReachGapFacts): ReachGapVerdict {
   if (!f) return { state: "unknown", why: "quality_daily の own:* か台帳を読めなかった" };
   const p = f.plan;
   if (p.waiting) {

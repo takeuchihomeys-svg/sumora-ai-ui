@@ -6,22 +6,49 @@
 //   弱い所の表は読むだけ（fixed にしない）。費用: LLM なし・埋め込みなし。DB は brain_weaknesses（数百行）と台帳の束の行だけ。
 // 2026-12-31 作業員W2（台帳 #1874・統括役 12/31 14時台）: 今ある束の行は丸ごと置き換えない。頭の【線】と持ち主の行を残して結びの塊だけ替え、
 //   updated_at は todo の行だけ進める（weakBundlePatch・scripts/lib/ledger-next-merge.ts）。塊の形が崩れて替えられない束は書かずに error に残す
+// 2027-01-01 作業員W2（台帳 #2178・統括役 01/01 10時台「朝の1行は weakness-bridge の行に足してよい。つなぎは別のコミットにする」）:
+//   夜の入口の記録（cron_run_logs の link-brain-watch・窓と数の道だけ・直近15日＝十数行）を読み、直近14日の鍵ごとの数を束の行と朝の1行に並べる
+//   （決まりは scripts/lib/weakness-night-counts.ts と scripts/lib/weakness-bridge.ts）。止める WEAK_BRIDGE_RECENT_COUNTS=off。
+//   読めない時・夜の記録が1晩も無い時は、束は前と同じ字で書き、朝の1行に訳を出す（束の結びは止めない）。
 import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 ② 分野は辞書を通す
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
-import { WEAK_TITLE_HEAD, weakBundleHead, weakBundlePatch, weaknessBundles, type WeakRow } from "./weakness-bridge";
+import { WEAK_ACTIVE_DAYS, WEAK_TITLE_HEAD, weakBundleHead, weakBundlePatch, weakRecentCountsOn, weakRecentNote, weakRecentOn, weakRecentTop, weaknessBundles, type WeakRecent, type WeakRow } from "./weakness-bridge";
+import { NIGHT_COUNTS_CRON, NIGHT_LOG_SELECT, nightCountRowOf, recentCountsOf, type NightLogFlat } from "./weakness-night-counts";
 
-export type WeakBridgeRun = { bundles: number; created: number[]; updated: number[]; active: number; error?: string; dry?: boolean };
+export type WeakBridgeRun = {
+  bundles: number; created: number[]; updated: number[]; active: number; error?: string; dry?: boolean;
+  /** #2178: 直近の夜の数（読めた時・上位は全部の束の開いた行の直近の多い順）・読めなかった訳・止めた印 */
+  recent?: WeakRecent & { top: Array<{ key: string; n: number; occ: number }> }; recentError?: string; recentOff?: boolean;
+};
+
+/** 夜の入口の記録（窓と数の道だけ・直近15日）を読んで直近14日の数にする（#2178）。読めない時は null と訳 */
+export async function loadWeakRecent(sb: SupabaseClient, nowMs: number): Promise<{ recent: WeakRecent | null; error?: string }> {
+  const { data, error } = await sb.from("cron_run_logs").select(NIGHT_LOG_SELECT).eq("cron_name", NIGHT_COUNTS_CRON).eq("ok", true)
+    .gte("started_at", new Date(nowMs - (WEAK_ACTIVE_DAYS + 1) * 86_400_000).toISOString()).order("started_at", { ascending: true }).range(0, 99);
+  if (error) return { recent: null, error: `夜の入口の記録を読めなかった（${error.message}）` };
+  return { recent: recentCountsOf(((data ?? []) as NightLogFlat[]).map(nightCountRowOf), nowMs, WEAK_ACTIVE_DAYS) };
+}
 
 const jst = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
 
-export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: boolean } = {}): Promise<WeakBridgeRun> {
+export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: boolean; env?: Record<string, string | undefined> } = {}): Promise<WeakBridgeRun> {
   const run: WeakBridgeRun = { bundles: 0, created: [], updated: [], active: 0, ...(opts.dry ? { dry: true } : {}) };
   const { data, error } = await fetchAllRowsResult<WeakRow>((a, b) => sb.from("brain_weaknesses").select("key,title,area,status,occurrences,last_seen").order("key").range(a, b), { label: "weakness-bridge" });
   if (error || !data) return { ...run, error: `弱い所の表を読めなかった（${error?.message ?? "?"}）` };
-  const bundles = weaknessBundles(data, Date.now());
+  const nowMs = Date.now();
+  const bundles = weaknessBundles(data, nowMs);
   run.bundles = bundles.length;
   run.active = bundles.reduce((s, b) => s + b.active.length, 0);
+  // #2178: 直近の夜の数（止める WEAK_BRIDGE_RECENT_COUNTS=off・読めなくても束は前と同じ字で書く）
+  let recent: WeakRecent | null = null;
+  if (!weakRecentCountsOn(opts.env)) run.recentOff = true;
+  else {
+    const rc = await loadWeakRecent(sb, nowMs).catch((e: unknown) => ({ recent: null, error: `夜の入口の記録を読めなかった（${e instanceof Error ? e.message : String(e)}）` }));
+    if (rc.error) run.recentError = rc.error;
+    recent = rc.recent;
+    if (recent) run.recent = { ...recent, top: weakRecentTop(bundles, recent) };
+  }
   const { data: open, error: oe } = await sb.from("work_items").select("id,title,parent_id,pillar_order,stage,next_step").like("title", `${WEAK_TITLE_HEAD}%`).not("stage", "in", "(on,done,dropped)").order("id").range(0, 199);
   if (oe) return { ...run, error: `台帳を読めなかった（${oe.message}）` };
   const openRows = (open ?? []) as Array<{ id: number; title: string; parent_id: number | null; pillar_order: number | null; stage: string | null; next_step: string | null }>;
@@ -30,7 +57,7 @@ export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: bool
   const nowIso = new Date().toISOString();
   for (const b of bundles) {
     const hit = openRows.find((r) => r.title.startsWith(weakBundleHead(b)));
-    const patch = (() => { try { return weakBundlePatch(b, stamp, hit ?? null, nowIso); } catch (e) { run.error = `束の行の next_step を替えられなかった（${b.area}: ${e instanceof Error ? e.message : String(e)}）`; return null; } })();
+    const patch = (() => { try { return weakBundlePatch(b, stamp, hit ?? null, nowIso, recent); } catch (e) { run.error = `束の行の next_step を替えられなかった（${b.area}: ${e instanceof Error ? e.message : String(e)}）`; return null; } })();
     if (!patch) continue;
     if (hit) {
       // 柱の外に動かされていたら柱へ戻す（束は柱の列から見えないと意味が無い）
@@ -52,7 +79,17 @@ export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: bool
   return run;
 }
 
+/** 朝の1行の尾（#2178）: 直近の夜の数の出所と、直近の多い順の上位（通算と並べる）・止めた／読めなかった／まだ無い時はその訳 */
+export function weakRecentTail(r: Pick<WeakBridgeRun, "recent" | "recentError" | "recentOff">): string {
+  if (r.recentOff) return "・直近の夜の数は止めている（WEAK_BRIDGE_RECENT_COUNTS=off）";
+  if (r.recentError) return `・${r.recentError}`;
+  if (!r.recent) return "";
+  const days = r.recent.days; // 型の絞り込み（weakRecentOn は r is WeakRecent）で偽の側が never になるので先に取る（2027-01-01 統括役・tsc）
+  if (!weakRecentOn(r.recent)) return `・直近${days}日の夜の数はまだ無い（夜の入口の記録 0晩）`;
+  return `・${weakRecentNote(r.recent)}。直近の多い順: ${r.recent.top.map((x) => `${x.key} ${x.n}回（通算 ${x.occ}回）`).join("・") || "-"}`;
+}
+
 export function weakBridgeLine(r: WeakBridgeRun): string {
   if (r.error && !r.created.length && !r.updated.length) return `- 弱い所の表の結び: 動かなかった（${r.error}）`;
-  return `- 弱い所の表の結び: 直近14日に出た ${r.active}件を分野 ${r.bundles}本の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}）${r.error ? `・${r.error}` : ""}${r.dry ? "（試し・書いていない）" : ""}`;
+  return `- 弱い所の表の結び: 直近14日に出た ${r.active}件を分野 ${r.bundles}本の束に（作った ${r.created.length}${r.created.length ? `: #${r.created.join("・#")}` : ""}・更新 ${r.updated.length}）${r.error ? `・${r.error}` : ""}${weakRecentTail(r)}${r.dry ? "（試し・書いていない）" : ""}`;
 }
