@@ -91,11 +91,11 @@ async function main() {
     scene: sceneOf(e.p), builder: builderOf(e.p), month: builtMonthOf(e.p),
   }));
   const t = tallySip(rows);
-  // 訳は組を重ねずに（rt は問題集の一部・frs と考えの試験は別の問題）
+  // 訳は組を重ねずに（rt は問題集の一部・考えの試験の写しは問題集と同じ id＝id で1回・frs は別の問題）
   const causes = gapCausesOf(rows.filter((r) => !r.set.startsWith("└")));
   for (const l of sipCoverageLines(t, causes)) console.log(l);
   const plan = rebuildPlanOf(t.filter((s) => !s.set.startsWith("└")));
-  console.log(`■ 作り直しの見込み（抜けの問題だけ・LLM 0）: ${plan.problems}問・DB の読み 約 ${plan.dbReads}回・約 ${plan.minutes}分（1問 8秒の見込み）${noDb ? "（--no-db＝本番を読んでいない）" : ""}`);
+  console.log(`■ 作り直しの見込み（抜けの問題だけ・LLM 0・組で重なる id ${plan.dupIds} は1回）: ${plan.problems}問・DB の読み 約 ${plan.dbReads}回・約 ${plan.minutes}分（1問 8秒の見込み）${noDb ? "（--no-db＝本番を読んでいない）" : ""}`);
   console.log(`  会話 ${convs.length}・組 ${t.length}（読んだ置き場: ${examDir} と ${cache}）`);
   const out = arg("json");
   if (out) {

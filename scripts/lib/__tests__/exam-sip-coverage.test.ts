@@ -73,18 +73,19 @@ t("組ごとの数と訳: 抜け・後から読んだだけ・場面・作った
   const rows = [
     row({ id: "q1" }), row({ id: "q2", scene: "movein" }), row({ id: "q3", copy: "rows" }), row({ id: "q4", prod: "read_later" }),
     row({ id: "q5", copy: "empty", scene: "movein", month: "2026-12" }), row({ set: "B", id: "f1", prod: "none" }),
+    row({ set: "C", id: "q1" }),
   ];
   const ts = tallySip(rows);
-  assert.deepEqual(ts.map((s) => [s.set, s.n, s.gap, s.readLater]), [["A", 5, 3, 1], ["B", 1, 0, 0]]);
+  assert.deepEqual(ts.map((s) => [s.set, s.n, s.gap, s.readLater]), [["A", 5, 3, 1], ["B", 1, 0, 0], ["C", 1, 1, 0]]);
   assert.deepEqual(ts[0].gapByScene, { property: 1, movein: 2 });
   assert.deepEqual(ts[0].gapIds, ["q1", "q2", "q5"]);
   assert.deepEqual(ts[0].copy, { no_key: 3, empty: 1, rows: 1 });
   const c = gapCausesOf(rows);
-  assert.deepEqual(c.month, { "2026-10": 2, "2026-12": 1 });
+  assert.deepEqual(c.month, { "2026-10": 2, "2026-12": 1 }, "C の q1 は A と同じ問題＝1回");
   assert.equal(c.sipAtBuild["off（欄なし）"], 2);
   assert.equal(Object.values(c.sipAtBuild).reduce((a, b) => a + b, 0), 3);
   const plan = rebuildPlanOf(ts, 6);
-  assert.deepEqual(plan, { problems: 3, dbReads: 42, minutes: 1 });
+  assert.deepEqual(plan, { problems: 3, dupIds: 1, dbReads: 42, minutes: 1 }, "組をまたいだ同じ id は1回");
 });
 
 t("作る所の関所: off で本番に読みあり＝抜け・後から読んだだけは印・on と読みなしは通す", () => {
@@ -98,7 +99,7 @@ t("行: 組・本番のその時点・抜けの場面（資料が効く場面に
   const rows = [row({ id: "q1", scene: "movein" }), row({ id: "q2", scene: "ack" })];
   const ls = sipCoverageLines(tallySip(rows), gapCausesOf(rows));
   assert.match(ls[1], /■ A: 2問・写し 欄なし（作った時に EXAM_LEDGER_SIP が off） 2/);
-  assert.ok(ls.some((l) => /抜け 2（後から読んだだけ 0）・場面: ◎入居日 1・お礼・了承 1/.test(l)), ls.join("\n"));
+  assert.ok(ls.some((l) => /抜け 2（別に 後から読んだだけ 0＝写しに入れない）・場面: ◎入居日 1・お礼・了承 1/.test(l)), ls.join("\n"));
   assert.ok(ls.some((l) => /作った時の EXAM_LEDGER_SIP off（欄なし） 2/.test(l)));
   assert.ok(!ls.join("\n").includes("q1"), "id は行に出さない（--json だけ）");
 });

@@ -131,11 +131,14 @@ export function tallySip(rows: ReadonlyArray<SipRow>): SipSetTally[] {
   return [...by.values()];
 }
 
-/** 抜けの訳（作った月・作った台本・作った時の EXAM_LEDGER_SIP）を数える */
+/** 抜けの訳（作った月・作った台本・作った時の EXAM_LEDGER_SIP）を数える。同じ id は1回だけ（考えの試験の写しは問題集と同じ問題） */
 export function gapCausesOf(rows: ReadonlyArray<SipRow>): { month: Record<string, number>; builder: Record<string, number>; sipAtBuild: Record<string, number> } {
   const month: Record<string, number> = {}, builder: Record<string, number> = {}, sipAtBuild: Record<string, number> = {};
+  const seen = new Set<string>();
   for (const r of rows) {
     if (!isSipGap(r.copy, r.prod)) continue;
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
     month[r.month] = (month[r.month] ?? 0) + 1;
     builder[r.builder] = (builder[r.builder] ?? 0) + 1;
     const k = r.copy === "no_key" ? "off（欄なし）" : "on（行なし＝その時点の手前の行を拾えていない）";
@@ -156,11 +159,12 @@ export function sipBuildGateOf(o: { sipOn: boolean; prod: SipProdState }): SipBu
   return "ok";
 }
 
-/** 作り直しの見込み（LLM 0・DB は1問あたり台帳の表と会話を読む） */
+/** 作り直しの見込み（LLM 0・DB は1問あたり台帳の表と会話を読む）。組をまたいで同じ id は1回（dupIds＝重なって数えなかった数） */
 export const REBUILD_DB_READS_PER_PROBLEM = 14;
-export function rebuildPlanOf(t: ReadonlyArray<SipSetTally>, secPerProblem = 8): { problems: number; dbReads: number; minutes: number } {
-  const problems = t.reduce((a, s) => a + s.gap, 0);
-  return { problems, dbReads: problems * REBUILD_DB_READS_PER_PROBLEM, minutes: Math.ceil((problems * secPerProblem) / 60) };
+export function rebuildPlanOf(t: ReadonlyArray<SipSetTally>, secPerProblem = 8): { problems: number; dupIds: number; dbReads: number; minutes: number } {
+  const all = t.reduce((a, s) => a + s.gap, 0);
+  const problems = new Set(t.flatMap((s) => s.gapIds)).size;
+  return { problems, dupIds: all - problems, dbReads: problems * REBUILD_DB_READS_PER_PROBLEM, minutes: Math.ceil((problems * secPerProblem) / 60) };
 }
 
 /** 画面の行（組ごとの数・場面ごとの抜け・id は頭だけ・本文は出さない） */
@@ -170,7 +174,7 @@ export function sipCoverageLines(t: ReadonlyArray<SipSetTally>, causes: ReturnTy
   for (const s of t) {
     out.push(`■ ${s.set}: ${s.n}問・写し ${(Object.keys(SIP_COPY_JA) as SipCopyState[]).map((k) => `${SIP_COPY_JA[k]} ${s.copy[k]}`).join("・")}`);
     out.push(`  本番のその時点: ${(Object.keys(SIP_PROD_JA) as SipProdState[]).map((k) => `${SIP_PROD_JA[k]} ${s.prod[k]}`).join("・")}`);
-    out.push(`  抜け ${s.gap}（後から読んだだけ ${s.readLater}）・場面: ${SIP_SCENES.filter((x) => s.gapByScene[x.key]).map((x) => `${x.doc ? "◎" : ""}${x.ja} ${s.gapByScene[x.key]}`).join("・") || "なし"}`);
+    out.push(`  抜け ${s.gap}（別に 後から読んだだけ ${s.readLater}＝写しに入れない）・場面: ${SIP_SCENES.filter((x) => s.gapByScene[x.key]).map((x) => `${x.doc ? "◎" : ""}${x.ja} ${s.gapByScene[x.key]}`).join("・") || "なし"}`);
   }
   const fmt = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "なし";
   out.push(`■ 抜けの訳: 作った時の EXAM_LEDGER_SIP ${fmt(causes.sipAtBuild)}`);
