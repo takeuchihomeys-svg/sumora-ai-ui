@@ -1586,7 +1586,7 @@
           list_start: "並べ替えor物件取得",
           before_next: "次ページを押す",
           after_next: "一覧照合→物件取得",
-          handoff: (_bulkGraspState && _bulkGraspState.nextIsTier2) ? "リセットで空にして第2希望へ" : "リセットで空にして次のお客さんへ",
+          handoff: (_bulkGraspState && _bulkGraspState.nextIsTier2) ? "リセットで空にして第2希望へ" : ((_bulkGraspState && _bulkGraspState.nextName) ? "リセットで空にして次のお客さんへ" : "一括完了"),
         };
         var _listDone = {
           list_start: "一覧の手順×画面照合完了",
@@ -3828,6 +3828,25 @@
    * ★ 2.8.228: task_now（間取外:2LDK 等）も枠へ
    * ★ 2.8.229: axlx-task-grasped（検索の search_grasped と同型・次タスク移行のAPI把握）
    */
+  /**
+   * ★ 2.8.402: 最終客（nextName なし・第2希望でない）に届いた「次のお客さんへ／次へ／次客へ／新しいお客さん」
+   *   のつぎ文言は、一括の最後の「一括完了」に読み替える（動きは変えず、表示だけ全員完了へ揃える）。
+   */
+  function _guardBulkNextMove(nm) {
+    var st = _bulkGraspState || {};
+    var G = window.AxlxBulkPanelGrasp;
+    if (G && typeof G.guardBulkNextMove === "function") {
+      return G.guardBulkNextMove(nm, st.nextName, st.nextIsTier2);
+    }
+    // 写しが届かない時の保険（bulk-panel-grasp.ts と同じ形）
+    var n = String(nm || "");
+    if (!n) return n;
+    if (/一括完了|第2希望|希望が完了/.test(n)) return n;
+    if (st.nextIsTier2) return n;
+    if (st.nextName) return n;
+    if (/次のお客さん|次客|客切替|新しいお客さん|次へ|リセットで空にして次/.test(n)) return "一括完了";
+    return n;
+  }
   window.addEventListener("message", function (e) {
     try {
       if (!e.data) return;
@@ -3865,6 +3884,12 @@
         // ★ 2.8.348: 把握 null のまま代入すると握りつぶされ、いまだけ一覧件数に落ちる
         // ★ 2.8.369: 0件後の「次客へ切り替える」「物件送付中」でリセット把握を潰さない
         var _na = String(e.data.currentAction || "").slice(0, 28);
+        // ★ 2.8.402: 検索後〜物件取得（post-search）の間に届いた条件入れの「いま」は、
+        //   結果ページへの遷移で遅れて来た fill の残り。物件取得中の表示を潰さない。
+        if (/条件を入れ|新しい条件を/.test(_na) && _isPostSearchFlowNow()) {
+          try { _liveDlStep("now_post_search_fill_block", ("now_action " + _na).slice(0, 40)); } catch (_) {}
+          return;
+        }
         if (_resetGraspLock && !_actionLooksResetChain(_na) && !/条件を入れ|検索を押す/.test(_na)) {
           try { _liveDlStep("now_lock_reset_block", ("now_action " + _na).slice(0, 40)); } catch (_) {}
           return;
@@ -3887,7 +3912,7 @@
                 _liveDlStep("list_page_one_only", "パネル次=次ページ拒否・1ページのみ");
               }
             } catch (_) {}
-            g.nextMove = nmA;
+            g.nextMove = _guardBulkNextMove(nmA);
           }
         });
         return;
@@ -3920,7 +3945,7 @@
                 _liveDlStep("list_page_one_only", "task次=次ページ拒否・1ページのみ");
               }
             } catch (_) {}
-            g.nextMove = nmT;
+            g.nextMove = _guardBulkNextMove(nmT);
           }
         });
         return;
@@ -3955,7 +3980,7 @@
                 _liveDlStep("list_page_one_only", "grasped次=次ページ拒否・1ページのみ");
               }
             } catch (_) {}
-            g.nextMove = nmG;
+            g.nextMove = _guardBulkNextMove(nmG);
           }
           if (e.data.phase) g.loopPhase = String(e.data.phase).slice(0, 20);
           if (e.data.clearMethods) g.clearMethods = e.data.clearMethods;
@@ -7693,7 +7718,7 @@
       var cur = String(bg.currentName || "").slice(0, 16) || "-";
       var nxt = String(bg.nextName || "").slice(0, 16);
       var nextWord = bg.nextIsTier2 ? "第2希望" : (nxt || "判断中");
-      var moveWord = bg.nextIsTier2 ? "リセットで空にして第2希望へ" : "リセットで空にして次へ";
+      var moveWord = bg.nextIsTier2 ? "リセットで空にして第2希望へ" : (nxt ? "リセットで空にして次へ" : "一括完了");
       var pos = "";
       try {
         if (bg.index != null && bg.total) pos = "（" + bg.index + "/" + bg.total + "）";

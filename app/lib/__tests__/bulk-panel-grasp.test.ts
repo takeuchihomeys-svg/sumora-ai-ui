@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PANEL_PHASE_WORDS, bulkGraspFromQueue, fillAfter, formatBulkPanelGrasp } from "../bulk-panel-grasp";
+import { PANEL_PHASE_WORDS, bulkGraspFromQueue, fillAfter, formatBulkPanelGrasp, guardBulkNextMove } from "../bulk-panel-grasp";
 
 function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error("FAIL: " + msg);
@@ -61,6 +61,27 @@ console.log("■ 全員完了は最後の客の完了の印（一括完了）の
   const tier2Next = formatBulkPanelGrasp({ total: 2, index: 2, currentName: "やまだ", nextName: "", doneTier: "第1希望", nextIsTier2: false, tierLabel: "第2希望", nextMove: "リセットで空にして第2希望の条件を入れる" });
   assert(!!tier2Next && !/全員完了/.test(tier2Next.now), "最終客でも第2希望へ進む最中は全員完了にしない now=" + tier2Next?.now);
   console.log("  ✓ 全員完了OK");
+}
+
+// ★ 2.8.402 竹内さん「全部完了後も『物件取得してる最中』・検索完了後も『条件を入れている最中』」:
+//   動きは合っている。最終客に遅れて届く「次のお客さんへ／次へ／次客へ／新しいお客さん」を
+//   「一括完了」に読み替えて全員完了の表示を守る（表示のみ・動きは変えない）。
+console.log("■ 最終客のつぎ文言を一括完了へ読み替え");
+{
+  const last = { nextName: "", nextIsTier2: false };
+  assert(guardBulkNextMove("リセットで空にして次のお客さんへ", "", false) === "一括完了", "次のお客さんへ→一括完了");
+  assert(guardBulkNextMove("リセットで空にして次へ", "", false) === "一括完了", "次へ→一括完了");
+  assert(guardBulkNextMove("次客へ切り替える", "", false) === "一括完了", "次客へ→一括完了");
+  assert(guardBulkNextMove("客切替を把握", "", false) === "一括完了", "客切替→一括完了");
+  assert(guardBulkNextMove("新しいお客さんの条件を1つずつ入れる", "", false) === "一括完了", "新しいお客さん→一括完了");
+  assert(guardBulkNextMove("一括完了", "", false) === "一括完了", "一括完了はそのまま");
+  assert(guardBulkNextMove("空を確かめてから第2希望へ", "", true) === "空を確かめてから第2希望へ", "第2希望はそのまま");
+  assert(guardBulkNextMove("検索を押す", "", false) === "検索を押す", "検索を押すはそのまま");
+  assert(guardBulkNextMove("リセットで空にして次のお客さんへ", "やまだ", false) === "リセットで空にして次のお客さんへ", "次の客がいる時はそのまま");
+  assert(guardBulkNextMove("リセットで空にして次へ", "", true) === "リセットで空にして次へ", "第2希望フラグ時はそのまま");
+  assert(guardBulkNextMove("", "", false) === "", "空はそのまま");
+  assert(guardBulkNextMove(null, "", false) === "", "nullは空のまま");
+  console.log("  ✓ 読み替えOK");
 }
 
 // ★ 2.8.329 竹内さん「表記にずれのない内容にする」: リセットの「つぎ」は位置で誰の条件かが変わる（構造で見る）
@@ -158,7 +179,7 @@ console.log("■ JS の写しが同じ文");
   const src = readFileSync(join(process.cwd(), "chrome-extension/bulk-panel-grasp.js"), "utf8");
   const sandbox: Record<string, unknown> = {};
   new Function("window", "module", src)(sandbox, undefined);
-  const js = (sandbox as { AxlxBulkPanelGrasp?: { formatBulkPanelGrasp: typeof formatBulkPanelGrasp } }).AxlxBulkPanelGrasp;
+  const js = (sandbox as { AxlxBulkPanelGrasp?: { formatBulkPanelGrasp: typeof formatBulkPanelGrasp; guardBulkNextMove: typeof guardBulkNextMove } }).AxlxBulkPanelGrasp;
   assert(!!js, "写しが読めない");
   const cases = [
     { total: 3, index: 2, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "pre_fill" },
@@ -179,6 +200,22 @@ console.log("■ JS の写しが同じ文");
     const a = JSON.stringify(formatBulkPanelGrasp(c));
     const b = JSON.stringify(js!.formatBulkPanelGrasp(c));
     assert(a === b, "TS と JS が違う\n TS=" + a + "\n JS=" + b);
+  }
+  const guardCases: Array<[string | null, string | null, boolean | null]> = [
+    ["リセットで空にして次のお客さんへ", "", false],
+    ["リセットで空にして次へ", "", false],
+    ["次客へ切り替える", "", false],
+    ["新しいお客さんの条件を1つずつ入れる", "", false],
+    ["一括完了", "", false],
+    ["空を確かめてから第2希望へ", "", true],
+    ["検索を押す", "", false],
+    ["リセットで空にして次のお客さんへ", "やまだ", false],
+    [null, "", false],
+  ];
+  for (const gc of guardCases) {
+    const a = guardBulkNextMove(gc[0], gc[1], gc[2]);
+    const b = js!.guardBulkNextMove(gc[0], gc[1], gc[2]);
+    assert(a === b, "guardBulkNextMove TS と JS が違う\n TS=" + a + "\n JS=" + b);
   }
   console.log("  ✓ 同じ");
 }

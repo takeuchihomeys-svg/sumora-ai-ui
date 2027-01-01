@@ -18,6 +18,15 @@
 - **直し**: ①`learn-flow-steps.ts` の `isVariantValue` ②`action-playbook.ts` の `normalizePlaybookSteps` の両方で、飾りを落とす**前に**選択ラベルのタグ（`｜label.one_station`／`one_line`／`one_city`／`one_town`）を見て値と判定（タグが付いていれば駅・沿線・区・町の選択＝値）。欄の語（「駅の設定へ進む」など）はタグが付かないので誤らない。
 - **試験**: `learn-flow-steps.test.ts`（「布施」「梅田」がタグで値・駅名が違う2回でも型1通り）、`action-playbook.test.ts`（「布施｜label.one_station」が未分類に出ない・values_dropped=1）。`npx tsc --noEmit` 0。
 
+## 2027-01-01 拡張 2.8.402（表示だけのズレ2つ＝完了後も「物件取得中」・検索完了後も「条件を入れている最中」）
+- **症状**: 竹内さん「動きはいいんやけどさ、全部確認、ちゃんとできてるんやけど、全部完了した後も、表示だけ今のところ物件取得してる最中とか、まあ出てて、この表示のところがちょっとズレあるから。表示のところちょいちょいズレあるからさ、物件検索完了したのに、まだなんか条件列の最中みたいな出てきたりとかする。動きは全部合ってるから、その表示されてるところだけ直して」。検索・送付・リセット・次客の実処理は全部合っている。ズレているのはパネルの表示2つだけ。
+- **根本原因①（完了後も「物件取得中」）**: パネルの「一括N人 全員完了」は `nextMove` に「一括完了」の合図が入っている時だけ出る（完了条件 `/一括完了/.test(move)`）。最終客（`nextName` なし・第2希望でない）に、遅れて届いた「次のお客さんへ／次へ／次客へ／新しいお客さん」のつぎ文言が `nextMove` を上書きし、「一括完了」の合図を潰していた。合図が無いと完了条件を満たせず、直前の「物件を取得している最中」が残り続けた。2.8.401 でリセット把握の3+1箇所は直したが、`axlx-now-action`／`axlx-task-grasp`／`axlx-task-grasped`／`_stampSeriesToNextCustomer` のつぎ文言がまだ素通しだった。
+- **根本原因②（検索完了後も「条件を入れている最中」）**: 検索クリック後〜物件取得（post-search）の間に、結果ページへの遷移で遅れて届いた条件入力（`条件を入れ`／`新しい条件を`）の「いま」が `currentAction` を上書きし、検索・送付中に「条件を入れている最中」が出た。
+- **直し（表示のみ・動きは変えない）**: ①`bulk-panel-grasp`（TS `app/lib/bulk-panel-grasp.ts`／JS `chrome-extension/bulk-panel-grasp.js`）に `guardBulkNextMove(nm, nextName, nextIsTier2)` を追加。最終客（`nextName` なし・`nextIsTier2` でない）に届いた「次のお客さんへ／次へ／次客へ／客切替／新しいお客さん／リセットで空にして次」を「一括完了」に読み替える。`bulk-dl.js` の3つの message 受信（`axlx-now-action`／`axlx-task-grasp`／`axlx-task-grasped`）と `_stampSeriesToNextCustomer` でこの守りを通す。②`axlx-now-action` に post-search 門（`/条件を入れ|新しい条件を/.test(_na) && _isPostSearchFlowNow()`）を足し、検索後の遅延条件入れの「いま」は落とす（`now_post_search_fill_block` の印だけ残す）。検索・送付・リセット・次客の実処理には一切触れない。
+- **試験**: `app/lib/__tests__/bulk-panel-grasp.test.ts`（guardBulkNextMove の読み替え・TS/JS の写しが同じ文を検証）、`tests/chrome-extension/last-customer-done-grasp-v28401.test.js`（旧形が残っていない・最終客一括完了）、`zero-count-and-pause-v2298.test.js`（版正規表現）。いずれも全緑。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.402 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「全員完了後は『一括N人 全員完了』で止まる／検索完了後に『条件を入れている最中』が出ない」を確かめる）。
+
 ## 2027-01-01 拡張 2.8.401（最終客の送付後「一括完了」が消えず「全員完了」が出るように）
 - **症状**: 竹内さん「自動、二人で回したけどこれちゃんとできてたかな？今の部分終わった後でさ、ちゃんと完了したってならへんのはなんでなん？物件取得してる最中にずっと出てる部分なんだろう？」。自動2人（#1821 1人目・#1822 優海）の実測で、検索・送付・リセットは完走（#1821 sent=4／#1822 全14室が送付済みで sent=0）しているのに、パネルが「一括2人 全員完了」にならず、「物件を取得している最中」のまま残った。
 - **本番DBの実データ**: run 1822（2.8.400・優海=2/2）。`dl:all_sent_done`→`dl:loop_advance 客完了・一括末（2/2）いま=優海`（最終客と認識）→`reset_press 押した`→`reset_settled 押して31秒待った→空を確認（完了）`→`kick_advance_finished 送付済みのあと一括ループが途切れていた→kick_end:batch_done_no_loop・結果は残して回を閉じる`→`finish ok`。裏の見張りが**強制で**回を閉じていた（＝自然に「完了」へ進めていなかった証拠）。

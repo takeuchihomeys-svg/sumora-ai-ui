@@ -84,6 +84,19 @@
     if (/新しいお客さんの条件|条件を1つ/.test(t)) return PANEL_PHASE_WORDS.reset.next;
     return t;
   }
+  /**
+   * ★ 2.8.402: 最終客（nextName なし・第2希望でない）へ「次のお客さんへ／次へ／次客へ／新しいお客さん」
+   *   のつぎ文言が遅れて届いたら「一括完了」に読み替える（動きは変えず、表示だけ全員完了へ揃える）。
+   */
+  function guardBulkNextMove(nm, nextName, nextIsTier2) {
+    var n = String(nm || "");
+    if (!n) return n;
+    if (/一括完了|第2希望|希望が完了/.test(n)) return n;
+    if (nextIsTier2) return n;
+    if (nextName) return n;
+    if (/次のお客さん|次客|客切替|新しいお客さん|次へ|リセットで空にして次/.test(n)) return "一括完了";
+    return n;
+  }
   function actionFromMove(move) {
     var m = String(move || "");
     // ★ 2.8.335: 押したあとの文（settle／空確認）を『押す最中』にしない
@@ -212,7 +225,7 @@
       taskNow: taskNow || null,
     };
   }
-  var api = { formatBulkPanelGrasp: formatBulkPanelGrasp, bulkGraspFromQueue: bulkGraspFromQueue, PANEL_PHASE_WORDS: PANEL_PHASE_WORDS, resetAfterName: resetAfterName, fillAfter: fillAfter, lastSearchLine: lastSearchLine };
+  var api = { formatBulkPanelGrasp: formatBulkPanelGrasp, bulkGraspFromQueue: bulkGraspFromQueue, PANEL_PHASE_WORDS: PANEL_PHASE_WORDS, resetAfterName: resetAfterName, fillAfter: fillAfter, lastSearchLine: lastSearchLine, guardBulkNextMove: guardBulkNextMove };
   if (typeof self !== "undefined") self.AxlxBulkPanelGrasp = api;
   if (typeof window !== "undefined") window.AxlxBulkPanelGrasp = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
