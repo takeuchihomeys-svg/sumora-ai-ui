@@ -22,6 +22,9 @@
 //   膨らみ≤上がり分・駅ごとに選ぶ形は使わない」「下がる駅は外さない。代わりに毎朝の数に駅ごとの差（1つの段−駅だけ）を並べて見張る。strict も朝の数に並べる」）:
 //   朝の数の口 shapeDailyOf を足した（map-check.mapCheckOf が毎朝読む）。数え方は shapeCompareOf を [駅だけ, 1つの段] で回す＝⓪-2 の「1つの段」と同じ。
 //   部品（数え・一番多い答え・細い線）は map-dist から読む（map-check ⇄ ここ の輪を作らない・中身は map-check にあった物と同じ）。
+// 2027-01-01 作業員W2（台帳 #2098 ⑧・KB b1092e9e・統括役 01/01「4か所（chainHitOf を含む）・value を新に・版 map-check@3」）:
+//   ここの数え（その会話を除く・会話で組に分ける）は、後の時刻の番と後から分かった札も表に入る＝甘い。朝の数の正は map-check の時刻をそろえた数え
+//   （shapeDailyTimeOf＝数える番の時に本番が読めた表だけ）で、shapeDailyOf は朝の行の detail.loo に参考として並べる（⓪-2 の比べの道具としては残す）。
 import { MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
 
 /** 駅だけの段の名（細かい鍵を使わない＝素朴な基準） */
@@ -259,6 +262,12 @@ export type ShapeDaily = {
   byNode: Record<string, { n: number; station: number; one: number; diff: number; strict: { station: number; one: number; diff: number } }>;
   /** 下がる駅（差が 0 より小さい駅・差の小さい順・同じ差は名の順）。外さない（見張るだけ）。番が MAP_THIN_N 未満の駅は1つの段でも駅だけ＝差は 0 で入らない */
   down: string[];
+  /**
+   * 2027-01-01 作業員W2（#2098 ⑧・KB b1092e9e）: 時刻をそろえた数え（map-check.shapeDailyTimeOf が作る）の印。cut＝数えの版（map-time-cut の MAP_TIME_CUT_V）・
+   *   lag＝夜の作り直しの遅れの字・noPred＝表が空で当てられない番（外れに数える）。時刻そろえは段を選ばない（読む段は決めで固定）・組に分けない＝
+   *   seeds・folds・picked は 0、one.whole・split・strict は同じ数、膨らみ 0。印の無い物はこのファイルの shapeDailyOf（その会話を除く古い数え＝参考）
+   */
+  cut?: string; lag?: string; noPred?: number;
 };
 /** 小数1桁（−0 は 0 に＝seed の平均の小さな誤差で差が −0 になる・2026-12-28 試験で見つけた） */
 const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
@@ -306,5 +315,7 @@ export function shapeDailyLineOf(d: ShapeDaily, step: 1 | 2, o: { src?: string }
   const sg = (x: number) => (x > 0 ? `+${x}` : `${x}`);
   const down = d.down.map((n) => `${n} ${sg(d.byNode[n]?.diff ?? 0)}（strict ${sg(d.byNode[n]?.strict.diff ?? 0)}）`).join("・");
   const head = o.src ? `#1966 ③・${o.src}の番` : "#1966 ④";
+  // #2098 ⑧（2027-01-01 作業員W2）: 時刻をそろえた数え（印 cut）は段を選ばず組に分けない＝分けて・組・strict の字を出さない（同じ数を2つに見せない）
+  if (d.cut) return `地図の先読みの1つの段（${head}・${step}手先・読むのは ${SHAPE_READ_LEVEL[step]}・${d.n}番・時刻そろえ ${d.cut}）: ${d.level} ${d.one.split}%・駅だけ ${d.station}%（上がり分 ${sg(d.gain)}・使う線 ${d.useLine ? "通る" : "通らない"}・段は選ばない＝膨らみ 0・表が空で当てられない ${d.noPred ?? 0}番）・下がる駅 ${down || "なし"}（外さない・赤にしない）`;
   return `地図の先読みの1つの段（${head}・${step}手先・読むのは ${SHAPE_READ_LEVEL[step]}・${d.n}番）: ${d.level} 分けて ${d.one.split}%・駅だけ ${d.station}%（上がり分 ${sg(d.gain)}・膨らみ ${d.inflation}・使う線 ${d.useLine ? "通る" : "通らない"}・組 ${d.picked}/${d.folds} で ${d.level}）・strict ${d.strict.level}% 対 ${d.strict.station}%・下がる駅 ${down || "なし"}（外さない・赤にしない）`;
 }

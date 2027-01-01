@@ -67,6 +67,12 @@ export type MapTreeKnown = {
 
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const dAt = (base: number, d: unknown): number | null => (num(d) && d >= 0 && Number.isFinite(base) ? base + (d + MAP_TIME_D_PAD_DAYS) * D : null);
+/**
+ * 後の駅（direction_detail.later[i]・turn-backplan.laterStationsOf の1つ）が分かった時刻（ms・純関数）＝番の時刻＋（d＋丸めの分）日。
+ * d が読めない・負・番の時刻が無い時は null（時刻をそろえた数えでは表に入れない＝甘くしない側）。
+ * 2027-01-01 作業員W2（#2098 ⑧・map-check の次の駅の当たり）: mapTreeKnownOf の laterAt と同じ式を1つの口にした（式を2つに書かない）
+ */
+export const mapTimeLaterAtOf = (atMs: number, d: unknown): number | null => dAt(atMs, d);
 
 /** 表の行の outcome（使う欄だけ） */
 export type MapTimeOutcome = {

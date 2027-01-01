@@ -41,6 +41,19 @@
 //   ④ 言い直し（私の要約）: 「朝の数と赤は、実際に読む段（1手先 駅×場面・2手先 駅）で数える。読む段が駅でない手先だけ素朴を下回ったら赤。読む段と赤の段がずれたら赤」。
 // 2026-12-30 作業員W2（台帳 #2116・統括役 12/30 12時台「良い案です」）: 数えた表の指紋（mapTableFpOf・地図が読む列だけ）と行の数を朝の行の detail.table に写す。
 //   前の朝と比べて「表が前の朝と同じ（動いていない）」の印を付けるのは scripts/lib/map-same.ts（書く前の朝の点検が足す・value と赤は変えない・版 @2 のまま）。
+// 2027-01-01 作業員W2（台帳 #2098 ⑧・KB b1092e9e・統括役 01/01「#2098 ⑧: 4か所（chainHitOf を含む）・value を新に・版 map-check@3 で作ってよい。
+//   chainHitOf は私の 12/31 のコードだが、直してよい」）: 次の駅の当たりを時刻そろえに（版 map-check@3）。
+//   理解の書面 ① 形: 順に行う手（数える番ごとに、その番の時に本番が読めた表を作る → その表で当てる → 当たりを数える）。分かれ道は1つ
+//      （表の番が足りるか＝細かい段 → 駅 → 全部の順に戻す・表が空＝当てられない番として外れに数える）。古い数え（その会話を除く）は参考の道＝detail.loo（合流しない）。
+//   ② 前提: 入口は表の行の turn_at と direction_detail.later の n・d（記録の番は laterStationsOf の n・d）。札（次の駅）の分かった時刻＝turn_at＋（d＋0.05）日
+//      （map-time-cut.mapTimeLaterAtOf＝W1 の mapTreeKnownOf と同じ式）。切りは map-time-cut.mapTimeCutOf（作り直し 22:25・表 01:50）をそのまま使い、
+//      同じ会話の前の番も切りより前なら入る（本番の表にも入っている）。例外: d の無い札は表に入れない（答え合わせの正解には使う）・turn_at の読めない番は数えない（untimed）。
+//   ③ 入れ物: 次の駅の見本（Sample）に番の時刻 atMs と札の分かった時刻 yAt を足した。4か所: nextHitOf → nextHitTimeOf（1手先・2手先の 全体・駅だけ・駅×札・駅×場面）／
+//      shapeDailyOf → shapeDailyTimeOf（value の読む段・use_line・駅ごとの差）／nextShapeRecord（全部の記録の番）／chainHitOf → chainHitTimeOf（2手先の連鎖）。
+//      朝の行 backdata:map:next1・next2 の value・naive・margin・sub・shape・shape_record・chain は新、古い数えは detail.loo に同じ欄名で並べる（loo.one_out＝その番だけ除く）。
+//      読む側: map-red（value_level・read・naive_level・cut で訳の字）・station-expect の gate1（shape_record → shape の level・station・one.split・use_line＝新の数が入る）・流れの点検 map_foresight。
+//   ④ 言い直し（私の要約）: 「朝の地図の当たりも、本番がその番の時に持っていた表だけで当て、後から分かった次の駅を混ぜない。古い数えは参考に並べる」。
+//   朝の数は新で下がる見込み（12/31 晩の W1 の数え直し ⑥: 駅 36.9→32.4%・駅:場面 42.7→35.5%・2手先 素朴 29.2→21.6%）。下がるのは数え方の直しで、質の下がりではない。
 import type { CheckRow, OwnerTurn } from "./backdata-check";
 import { turnKeyMs } from "./rag-vector-compare";
 import { DIRECTION_AFTER_APPLY, DIRECTIONS, tableTurnLinksOf, TURN_SEND_MAX_MS } from "./turn-backdata";
@@ -49,11 +62,13 @@ import { SUBSTATES, SUBSTATE_ALSO_AT, substateSceneOf } from "../../app/lib/appl
 import { MAP_METRIC, MAP_RED_LINE } from "./map-red";
 import { FLOW_LINE_AFTER, FLOW_LINE_BETWEEN } from "../../app/lib/turn-flow-line";
 import { MAP_THIN_N, mapDistAdd, mapDistTop, type MapDist } from "./map-dist";
-import { shapeDailyLineOf, shapeDailyOf, shapeReadHitOf, shapeSceneKeyOf, shapeSceneOf, SHAPE_READ_LEVEL, SHAPE_SCENE, SHAPE_STATION, type ShapeDaily, type ShapeSample } from "./map-shape-compare";
+import { shapeDailyLineOf, shapeDailyOf, shapeReadHitOf, shapeSceneKeyOf, shapeSceneOf, shapeUseLineOf, SHAPE_READ_LEVEL, SHAPE_SCENE, SHAPE_STATION, type ShapeDaily, type ShapeSample } from "./map-shape-compare";
 import { laterStationsOf } from "./turn-backplan";
+import { MAP_TIME_CUT_V, MAP_TIME_LAG, mapTimeGroupsOf, mapTimeLagLabelOf, mapTimeLaterAtOf, type MapTimeLag } from "./map-time-cut";
 
-/** 版（2026-12-29 #1966 ③⑤ で @2: thin・next1・next2 の value を決めた段に替えた＝@1 の行の value は駅×札の段） */
-export const MAP_CHECK_VERSION = "map-check@2";
+/** 版（2026-12-29 #1966 ③⑤ で @2: thin・next1・next2 の value を決めた段に替えた＝@1 の行の value は駅×札の段。
+ *  2027-01-01 #2098 ⑧ で @3: next1・next2 の value・naive・sub・shape・shape_record・chain を時刻そろえに替えた＝@2 の行の数はその会話を除く古い数え） */
+export const MAP_CHECK_VERSION = "map-check@3";
 /** 前の段（駅×札＝表の札・route_substate）。@1 の thin・next1・next2 の value の段。@2 からは detail.sub に残す（消さない） */
 export const MAP_SUB_LEVEL = "駅×札";
 /** ゴール（申込）。向きが「申込以降」の行は対象外の結末（番を埋めない） */
@@ -226,14 +241,21 @@ export type MapCheck = {
   goalFront: { rows: number; convs: number; byNode: Record<string, number>; record: { total: number; inScope: number; between: number; byNode: Record<string, number>; inTable: number; missing: number; byKind: Record<string, number>; privacy: number; ruleOut: number; label: number; buildMiss: number; beforeTable: number } | null };
   /** 流れの線の番の数（記録に印がある日だけ・無い日は null）: between＝申込の前（atGoalFront＝ゴールの手前の駅・elsewhere＝ほかの駅ごと）・after＝申込の後（申込中・成約＝埋めない） */
   flow: { between: number; atGoalFront: number; elsewhere: Record<string, number>; after: number } | null;
+  /** その会話を除く古い数え（nextHitOf・#2098 ⑧ から参考＝朝の行の detail.loo） */
   next: NextHit[];
+  /** 時刻をそろえた次の駅の当たり（#2098 ⑧・nextHitTimeOf・[1手先, 2手先]）＝朝の行の value・naive・sub の正 */
+  nextTime: [NextHitTime, NextHitTime];
   /**
-   * 1つの段（⓪-2 の決め＝駅×場面）の朝の数（#1966 ④・[1手先, 2手先]・番の無い手先は null）: 駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線。
-   *   ⓪-2 の比べ（map-shape-compare.shapeCompareOf）と同じ数え方・同じ番（next と同じ）。赤にしない（統括役 12/28「並べて見張る」・先読みの赤は #1964 の物差しの作り手）
+   * 1つの段（⓪-2 の決め＝駅×場面）の朝の数（#1966 ④・[1手先, 2手先]・番の無い手先は null）: 駅ごとの差（1つの段−駅だけ）・使う線。
+   *   #2098 ⑧ から時刻そろえ（shapeDailyTimeOf・nextTime と同じ番と表）。赤にしない（統括役 12/28「並べて見張る」・先読みの赤は #1964 の物差しの作り手）
    */
   nextShape: [ShapeDaily | null, ShapeDaily | null];
-  /** 2手先を連鎖で読む当たり（#2065・chainHitOf・並べて見張る＝value・赤・読む段は替えない）。2手先の番が無い日は null */
+  /** 1つの段のその会話を除く古い数え（⓪-2 の比べと同じ shapeDailyOf・#2098 ⑧ から参考＝朝の行の detail.loo.shape） */
+  nextShapeLoo: [ShapeDaily | null, ShapeDaily | null];
+  /** 2手先を連鎖で読む当たり（#2065・#2098 ⑧ から時刻そろえ chainHitTimeOf・並べて見張る＝value・赤・読む段は替えない）。2手先の番が無い日は null */
   nextChain: ChainHit | null;
+  /** 連鎖のその会話を除く古い数え（chainHitOf・#2098 ⑧ から参考＝朝の行の detail.loo.chain） */
+  nextChainLoo: ChainHit | null;
   /**
    * 枝の正本（#1966 ③・駅×場面＝⓪-2 の1つの段・場面なしは駅だけの枝）。表の対象の番（駅が正本の番＝thin と同じ番）の枝・細い枝・太い枝・場面なし。
    *   record＝竹内さんの全部の記録の対象の番（scope in・駅が正本）で数え直した物（記録が無い日・場面の欄の無い記録は null）: filled＝表の細い枝のうち記録では MAP_THIN_N 番以上の枝
@@ -252,8 +274,9 @@ export type MapCheck = {
   /**
    * 記録の番の1つの段（#1966 ③・[1手先, 2手先]・nextShape と同じ数え方 shapeDailyOf）。後の駅は turn-backplan.laterStationsOf（表の direction_detail.later の作り手と同じ数え方・
    *   相談の台帳の申込の時刻は記録に無い＝申込は申込以降の番で数える）。convs＝記録の対象の会話のうち表の会話 id に引き直せた数（full）・頭8字のまま（head8）。記録が無い日・場面の欄が無い記録は null
+   *   #2098 ⑧: steps＝時刻そろえ（記録の番の時刻と後の駅の d・nextShape と同じ切り）・stepsLoo＝その会話を除く古い数え（参考）
    */
-  nextShapeRecord: { steps: [ShapeDaily | null, ShapeDaily | null]; convs: { full: number; head8: number } } | null;
+  nextShapeRecord: { steps: [ShapeDaily | null, ShapeDaily | null]; stepsLoo: [ShapeDaily | null, ShapeDaily | null]; convs: { full: number; head8: number } } | null;
   reach: { finished: number; reached: number; byNode: Record<string, { rows: number; reached: number; eps: number; epsReached: number }>; byBranch: Array<[string, number, number]> };
   far: { linked: number; far: number; noSendAt: number; maxGapMin: number } | null;
   /**
@@ -280,15 +303,22 @@ const laterOf = (dd: unknown): Array<string | null> => {
   const l = dd && typeof dd === "object" ? (dd as { later?: unknown }).later : undefined;
   return Array.isArray(l) ? l.map((x) => (x && typeof x === "object" ? strOf((x as { n?: unknown }).n) : null)) : [];
 };
+/** 後の駅の d（番から何日後・direction_detail.later の d・位置は laterOf と同じ・数でない時は null）＝札の分かった時刻の元（#2098 ⑧） */
+const laterDOf = (dd: unknown): Array<number | null> => {
+  const l = dd && typeof dd === "object" ? (dd as { later?: unknown }).later : undefined;
+  return Array.isArray(l) ? l.map((x) => { const d = x && typeof x === "object" ? (x as { d?: unknown }).d : undefined; return typeof d === "number" && Number.isFinite(d) ? d : null; }) : [];
+};
 const topCounts = (o: Record<string, number>, k = BY_TOP): Record<string, number> => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, k).map(([n, c]) => [n.slice(0, 40), c]));
 
 // 数え（addTo）と一番多い答え（topOf）は map-dist（#1966 ④・2026-12-28 作業員W2）: 朝の数が形の比べ（map-shape-compare）を読むようになったので、
 //   両方が使う部品を map-dist に移した（map-check ⇄ map-shape-compare の輪を作らない・中身は同じ＝数え方を2つに分けない）
 type Dist = MapDist;
 const addTo = mapDistAdd, topOf = mapDistTop;
-/** 次の駅の1番。fine＝駅:細かい状態（表の札）・scene＝駅:場面（⓪-2 の1つの段の鍵 shapeSceneKeyOf・朝の1つの段の数え #1966 ④ だけが読む） */
-type Sample = { conv: string; node: string; fine: string | null; scene?: string | null; y: string };
-/** 次の駅の当たり（純関数）。細かい段（駅:状態）→駅→全体の順に、その会話を除いて MAP_THIN_N 番以上ある段で一番多い次の駅を当てる */
+/** 次の駅の1番。fine＝駅:細かい状態（表の札）・scene＝駅:場面（⓪-2 の1つの段の鍵 shapeSceneKeyOf・朝の1つの段の数え #1966 ④ だけが読む）。
+ *  atMs＝番の時刻・yAt＝答え（y＝後の駅）が分かった時刻（#2098 ⑧・mapTimeLaterAtOf・null＝分からない＝時刻そろえの表に入れない）。古い数え（nextHitOf・chainHitOf）は読まない */
+type Sample = { conv: string; node: string; fine: string | null; scene?: string | null; y: string; atMs?: number; yAt?: number | null };
+/** 次の駅の当たり（純関数・#2098 ⑧ から古い数え＝参考）。細かい段（駅:状態）→駅→全体の順に、その会話を除いて MAP_THIN_N 番以上ある段で一番多い次の駅を当てる。
+ *  その会話を除いても、後の時刻の番と後から分かった次の駅が表に入る＝甘い（KB b1092e9e）。正は nextHitTimeOf */
 export function nextHitOf(samples: ReadonlyArray<Sample>, step: 1 | 2): NextHit {
   const tot = { all: new Map<string, Dist>(), node: new Map<string, Dist>(), fine: new Map<string, Dist>() };
   const conv = { all: new Map<string, Dist>(), node: new Map<string, Dist>(), fine: new Map<string, Dist>() };
@@ -337,7 +367,10 @@ export type ChainHit = {
   /** 連鎖で当てた番（残りは駅だけに戻した）・連鎖だけ当たった番・駅だけ当たった番 */
   used: number; onlyChain: number; onlyStation: number;
   byNode: Record<string, { n: number; station: number; chain: number }>;
+  /** #2098 ⑧: 時刻そろえの印（chainHitTimeOf だけが付ける）と、表が空で連鎖も駅だけも当てられない番（外れに数える） */
+  cut?: string; noPred?: number;
 };
+/** 連鎖の古い数え（#2065・#2098 ⑧ から参考＝朝の行の detail.loo.chain）。正は chainHitTimeOf */
 export function chainHitOf(one: ReadonlyArray<Sample>, two: ReadonlyArray<Sample>): ChainHit | null {
   if (!two.length) return null;
   const t1 = new Map<string, Dist>(), c1 = new Map<string, Dist>();
@@ -385,16 +418,180 @@ function chainDetailOf(c: ChainHit | null, value: number): Record<string, unknow
   if (!c || !c.n) return null;
   const v = pct(c.chain, c.n), st = pct(c.station, c.n);
   const byNode = Object.fromEntries(Object.entries(c.byNode).sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1)).map(([k, x]) => [k, { n: x.n, station: x.station, chain: x.chain }]));
+  const how = c.cut ? `時刻そろえ（${c.cut}・数える番の時に本番が読めた1手先・2手先の表だけ・同じ会話の前の番も入る）` : "その会話を除いて";
   return {
     read: MAP_CHAIN_READ, value: v, station: st, margin: r1(v - st), beats_station: c.chain > c.station, vs_value: r1(v - value),
     used: c.used, only_chain: c.onlyChain, only_station: c.onlyStation, by_node: byNode,
-    note: "2手先を連鎖で読んだ当たり（#2065・1手先の表をその会話を除いて2回たどり、1手先の候補を全部重みで足す・1手先が5番未満の駅は駅だけへ戻す）。station＝同じ番・同じ戻し方の駅だけ（読む段が駅だけの日は value と同じ）。by_node は番の数（%でない）。value・赤・読む段は替えない（並べて見張る）",
+    ...(c.cut ? { cut: c.cut, no_pred: c.noPred ?? 0 } : {}),
+    note: `2手先を連鎖で読んだ当たり（#2065・1手先の表を${how}2回たどり、1手先の候補を全部重みで足す・1手先が5番未満の駅は駅だけへ戻す）。station＝同じ番・同じ戻し方の駅だけ（読む段が駅だけの日は value と同じ）。by_node は番の数（%でない）。value・赤・読む段は替えない（並べて見張る）`,
   };
 }
 
-/** 地図の物差しの数え（純関数）。表が空の日は null＝行を書かない。turns が null の日は記録の要る数を出さない。kindOf は記録の番の形（backdata-check.flowKindOf を渡す） */
-export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<MapTurn> | null, o: { kindOf?: (t: MapTurn) => string } = {}): MapCheck | null {
+// ─── 時刻そろえ（#2098 ⑧・2027-01-01 作業員W2・KB b1092e9e）─────────────────
+/** 全体の段の名（細かい鍵も駅も使わない） */
+export const MAP_ALL_LEVEL = "全体";
+/** 時刻そろえで数える段（全体・駅だけ＝素朴な基準・駅×札＝前の段・駅×場面＝1手先の読む段）。読む段（SHAPE_READ_LEVEL）がここに無い時は前の段を value に置く（nextValueOf） */
+export const MAP_TIME_LEVELS: readonly string[] = [MAP_ALL_LEVEL, SHAPE_STATION, MAP_SUB_LEVEL, SHAPE_SCENE];
+/**
+ * 時刻をそろえた次の駅の当たり（nextHitTimeOf）。n＝番の時刻の読める番（untimed＝読めない番は数えない）・hit＝段ごとの当たりの数・
+ * used＝段ごとの戻し（key＝その段の鍵・node＝駅へ戻した・all＝全体へ戻した・none＝表が空で当てられない＝外れに数える）・byNode＝駅ごとの番と段ごとの当たり・
+ * noKnown＝答えの分かった時刻が読めない番（d が無い＝表に入れない・答え合わせには使う）
+ */
+export type NextHitTime = {
+  step: 1 | 2; n: number; convs: number; cut: string; lag: string;
+  hit: Record<string, number>;
+  used: Record<string, { key: number; node: number; all: number; none: number }>;
+  byNode: Record<string, { n: number; hit: Record<string, number> }>;
+  untimed: number; noKnown: number;
+};
+type TimeTab = { all: Map<string, Dist>; node: Map<string, Dist>; key: Map<string, Map<string, Dist>> };
+const timeTabOf = (): TimeTab => ({ all: new Map(), node: new Map(), key: new Map() });
+const levelKeyOf = (s: Sample, level: string): string | null => (level === MAP_SUB_LEVEL ? s.fine : level === SHAPE_SCENE ? s.scene ?? null : null);
+const timeAdd = (t: TimeTab, s: Sample): void => {
+  addTo(t.all, "*", s.y); addTo(t.node, s.node, s.y);
+  for (const lv of [MAP_SUB_LEVEL, SHAPE_SCENE]) {
+    const k = levelKeyOf(s, lv);
+    if (!k) continue;
+    let m = t.key.get(lv);
+    if (!m) { m = new Map(); t.key.set(lv, m); }
+    addTo(m, k, s.y);
+  }
+};
+const isTimed = (s: Sample): boolean => typeof s.atMs === "number" && Number.isFinite(s.atMs);
+/** 表に入る時刻の順の出来事（答えの分かった時刻 yAt・番の時刻より後＝番より前には入らない）。yAt の無い番は入れない */
+const timeEventsOf = (xs: ReadonlyArray<Sample>): Array<{ at: number; s: Sample }> =>
+  xs.filter(isTimed).map((s) => ({ s, at: typeof s.yAt === "number" && Number.isFinite(s.yAt) ? Math.max(s.yAt, (s.atMs as number) + 1) : Number.NaN }))
+    .filter((e) => Number.isFinite(e.at)).sort((a, b) => a.at - b.at);
+/** 段の戻し方（nextHitOf・shapeDailyOf と同じ: 鍵の段 MAP_THIN_N 番以上 → 駅 MAP_THIN_N 番以上 → 全体）。表が空は当てない（none） */
+function timePredictOf(t: TimeTab, s: Sample, level: string): { p: string | null; by: "key" | "node" | "all" | "none" } {
+  const k = levelKeyOf(s, level);
+  if (k) { const f = topOf(t.key.get(level)?.get(k)); if (f.n >= MAP_THIN_N) return { p: f.top, by: "key" }; }
+  if (level !== MAP_ALL_LEVEL) { const nd = topOf(t.node.get(s.node)); if (nd.n >= MAP_THIN_N) return { p: nd.top, by: "node" }; }
+  const a = topOf(t.all.get("*"));
+  return a.top === null ? { p: null, by: "none" } : { p: a.top, by: "all" };
+}
+/**
+ * 時刻をそろえた次の駅の当たり（純関数・#2098 ⑧・KB b1092e9e の3つ）: 数える番ごとに、本番がその番の時に読めた表（切りの時刻 map-time-cut.mapTimeCutOf より前の番で、
+ *   答えの次の駅もそこまでに分かった物＝yAt ≦ 切り）だけで、段ごとに一番多い次の駅を当てる。同じ切りの番は同じ表（mapTimeGroupsOf）。同じ会話の前の番も入る。
+ *   素朴な基準（駅だけ）も同じ表・同じ戻し方（駅が MAP_THIN_N 番未満は全体）。表が空の番（最初の晩）は当てられない＝外れ（none）。lag＝null は遅れなし（試験の道）
+ */
+export function nextHitTimeOf(samples: ReadonlyArray<Sample>, step: 1 | 2, lag: MapTimeLag = MAP_TIME_LAG): NextHitTime {
+  const timed = samples.filter(isTimed);
+  const zero = () => Object.fromEntries(MAP_TIME_LEVELS.map((l) => [l, 0])) as Record<string, number>;
+  const out: NextHitTime = {
+    step, n: timed.length, convs: new Set(timed.map((s) => s.conv)).size, cut: MAP_TIME_CUT_V, lag: mapTimeLagLabelOf(lag),
+    hit: zero(), used: Object.fromEntries(MAP_TIME_LEVELS.map((l) => [l, { key: 0, node: 0, all: 0, none: 0 }])), byNode: {},
+    untimed: samples.length - timed.length, noKnown: 0,
+  };
+  const evs = timeEventsOf(timed);
+  out.noKnown = timed.length - evs.length;
+  const t = timeTabOf();
+  let ei = 0;
+  for (const g of mapTimeGroupsOf(timed, (s) => s.atMs as number, lag)) {
+    while (ei < evs.length && evs[ei].at <= g.cut) timeAdd(t, evs[ei++].s);
+    for (const s of g.items) {
+      const b = out.byNode[s.node] ?? (out.byNode[s.node] = { n: 0, hit: zero() });
+      b.n++;
+      for (const l of MAP_TIME_LEVELS) {
+        const r = timePredictOf(t, s, l);
+        out.used[l][r.by]++;
+        if (r.p !== null && r.p === s.y) { out.hit[l]++; b.hit[l]++; }
+      }
+    }
+  }
+  return out;
+}
+/** 朝の行の value（#2098 ⑧）: 読む段の時刻そろえの当たり（%）。読む段を数えていない時（MAP_TIME_LEVELS に無い段・全体）は前の段（駅×札）＝value_level で分かる（map-red の食い違いの赤） */
+export function nextValueOf(h: NextHitTime, read: string): { value: number; level: string } {
+  if (read !== MAP_ALL_LEVEL && Object.prototype.hasOwnProperty.call(h.hit, read)) return { value: pct(h.hit[read], h.n), level: read };
+  return { value: pct(h.hit[MAP_SUB_LEVEL] ?? 0, h.n), level: MAP_SUB_LEVEL };
+}
+/**
+ * 時刻をそろえた1つの段の朝の数（純関数・#2098 ⑧・ShapeDaily の形＝読む側 station-expect の gate1・shapeDailyLineOf がそのまま読む）:
+ *   station＝駅だけ・one＝level（同じ表・同じ番）。段は選ばない（読む段は決めで固定）・組に分けない＝seeds・folds・picked は 0・one.whole・split・strict は同じ数・膨らみ 0・
+ *   使う線＝上がり分 > 0（shapeUseLineOf の膨らみ 0）。駅ごとの差と下がる駅は shapeDailyOf と同じ形。level が駅だけ・数えていない段・番が無い時は null
+ */
+export function shapeDailyTimeOf(h: NextHitTime, level: string): ShapeDaily | null {
+  if (!level || level === SHAPE_STATION || level === MAP_ALL_LEVEL || !h.n || !Object.prototype.hasOwnProperty.call(h.hit, level)) return null;
+  const z = (x: number) => x + 0;
+  const pt = (a: number, b: number, n: number) => (n > 0 ? z(r1((100 * (a - b)) / n)) : 0);
+  const st = h.hit[SHAPE_STATION] ?? 0, one = h.hit[level] ?? 0;
+  const gainRaw = (100 * (one - st)) / h.n;
+  const byNode: ShapeDaily["byNode"] = {};
+  const downs: Array<[string, number]> = [];
+  for (const [node, x] of Object.entries(h.byNode).sort((a, b) => b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1))) {
+    const s0 = x.hit[SHAPE_STATION] ?? 0, o0 = x.hit[level] ?? 0;
+    const sP = pct(s0, x.n), oP = pct(o0, x.n), d = pt(o0, s0, x.n);
+    byNode[node] = { n: x.n, station: sP, one: oP, diff: d, strict: { station: sP, one: oP, diff: d } };
+    if (o0 - s0 < 0) downs.push([node, (o0 - s0) / x.n]);
+  }
+  const stP = pct(st, h.n), oneP = pct(one, h.n);
+  return {
+    level, n: h.n, convs: h.convs, seeds: 0, folds: 0, picked: 0,
+    station: stP, one: { whole: oneP, split: oneP, strict: oneP }, strict: { station: stP, level: oneP },
+    gain: z(r1(gainRaw)), inflation: 0, useLine: shapeUseLineOf(gainRaw, 0),
+    byNode, down: downs.sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map(([n]) => n),
+    cut: h.cut, lag: h.lag, noPred: h.used[level]?.none ?? 0,
+  };
+}
+/**
+ * 2手先を連鎖で読む当たりの時刻そろえ（純関数・#2098 ⑧・chainHitOf と同じ読み方）: 数える2手先の番ごとに、その番の時に本番が読めた1手先の表と2手先の表
+ *   （切りの時刻より前の番で、答えもそこまでに分かった物だけ・同じ会話の前の番も入る）で、P(1手先|今の駅) × P(その次|1手先) を足して一番大きい駅を当てる。
+ *   今の駅の1手先が MAP_THIN_N 番未満・たどれない時は駅だけ（2手先の表・駅が MAP_THIN_N 番未満は全体）。表が空は当てない（noPred・外れ）。2手先の番（時刻の読める）が無ければ null
+ */
+export function chainHitTimeOf(one: ReadonlyArray<Sample>, two: ReadonlyArray<Sample>, lag: MapTimeLag = MAP_TIME_LAG): ChainHit | null {
+  const timed2 = two.filter(isTimed);
+  if (!timed2.length) return null;
+  const t1 = new Map<string, Dist>(), t2 = { all: new Map<string, Dist>(), node: new Map<string, Dist>() };
+  const evs = [...timeEventsOf(one).map((e) => ({ ...e, w: 1 as const })), ...timeEventsOf(timed2).map((e) => ({ ...e, w: 2 as const }))].sort((a, b) => a.at - b.at);
+  const add = (e: (typeof evs)[number]) => { if (e.w === 1) addTo(t1, e.s.node, e.s.y); else { addTo(t2.all, "*", e.s.y); addTo(t2.node, e.s.node, e.s.y); } };
+  /** その駅の1手先の数え（切りまでの表・名の順・0 以下は入れない） */
+  const oneOf = (node: string): Array<[string, number]> => {
+    const d = t1.get(node);
+    if (!d) return [];
+    const out: Array<[string, number]> = [];
+    for (const k of [...d.keys()].sort()) { const v = d.get(k) ?? 0; if (v > 0) out.push([k, v]); }
+    return out;
+  };
+  const out: ChainHit = { n: timed2.length, convs: new Set(timed2.map((s) => s.conv)).size, chain: 0, station: 0, used: 0, onlyChain: 0, onlyStation: 0, byNode: {}, cut: MAP_TIME_CUT_V, noPred: 0 };
+  let ei = 0;
+  for (const g of mapTimeGroupsOf(timed2, (s) => s.atMs as number, lag)) {
+    while (ei < evs.length && evs[ei].at <= g.cut) add(evs[ei++]);
+    for (const s of g.items) {
+      const nd = topOf(t2.node.get(s.node));
+      const st = nd.n >= MAP_THIN_N ? nd.top : topOf(t2.all.get("*")).top;
+      const p1 = oneOf(s.node), n1 = p1.reduce((a, [, v]) => a + v, 0);
+      let ch: string | null = null;
+      if (n1 >= MAP_THIN_N) {
+        const score = new Map<string, number>();
+        for (const [y1, v1] of p1) {
+          const p2 = oneOf(y1), n2 = p2.reduce((a, [, v]) => a + v, 0);
+          if (!n2) continue;
+          for (const [z, v2] of p2) score.set(z, (score.get(z) ?? 0) + (v1 / n1) * (v2 / n2));
+        }
+        let bv = 0;
+        for (const z of [...score.keys()].sort()) { const v = score.get(z) ?? 0; if (v > bv) { bv = v; ch = z; } }
+      }
+      if (ch !== null) out.used++;
+      const p = ch ?? st;
+      if (p === null) out.noPred = (out.noPred ?? 0) + 1;
+      const hc = p !== null && p === s.y, hs = st !== null && st === s.y;
+      if (hc) out.chain++;
+      if (hs) out.station++;
+      if (hc && !hs) out.onlyChain++;
+      if (hs && !hc) out.onlyStation++;
+      const b = out.byNode[s.node] ?? (out.byNode[s.node] = { n: 0, station: 0, chain: 0 });
+      b.n++; if (hs) b.station++; if (hc) b.chain++;
+    }
+  }
+  return out;
+}
+
+/** 地図の物差しの数え（純関数）。表が空の日は null＝行を書かない。turns が null の日は記録の要る数を出さない。kindOf は記録の番の形（backdata-check.flowKindOf を渡す）。
+ *  lag＝時刻そろえの夜の作り直しの遅れ（#2098 ⑧・既定 MAP_TIME_LAG・null は遅れなし＝試験の道） */
+export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<MapTurn> | null, o: { kindOf?: (t: MapTurn) => string; lag?: MapTimeLag } = {}): MapCheck | null {
   if (!rows.length) return null;
+  const lag: MapTimeLag = o.lag === undefined ? MAP_TIME_LAG : o.lag;
   const m: MapCheck = {
     rows: rows.length, inScope: 0, afterApply: 0,
     table: { rows: rows.length, fp: mapTableFpOf(rows) },
@@ -405,7 +602,7 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     unknown: { rows: 0, node: {}, branch: {}, substate: {}, later: {}, direction: {} },
     thin: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0 },
     goalFront: { rows: 0, convs: 0, byNode: {}, record: null },
-    next: [], nextShape: [null, null], nextChain: null, nextShapeRecord: null,
+    next: [], nextTime: [nextHitTimeOf([], 1, lag), nextHitTimeOf([], 2, lag)], nextShape: [null, null], nextShapeLoo: [null, null], nextChain: null, nextChainLoo: null, nextShapeRecord: null,
     canon: { branches: 0, thin: 0, thick: 0, rows: 0, thinRows: 0, thickRows: 0, noScene: 0, toStation: 0, toStationRows: 0, record: null },
     labelScene: { labeled: 0, agree: 0, noTurnScene: 0, none: 0, noneIds: {}, missing: 0, missingIds: {}, mismatch: 0, mismatchSame: 0 },
     reach: { finished: 0, reached: 0, byNode: {}, byBranch: [] },
@@ -485,7 +682,9 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
       if (misplaced) { ls.mismatch++; if (same) ls.mismatchSame++; }
     }
     if (MAP_GOAL_FRONT.includes(node)) { m.goalFront.rows++; bump(m.goalFront.byNode, node); gfConvs.add(conv); }
-    for (const step of [0, 1] as const) { const y = later[step]; if (y) samples[step].push({ conv, node, fine, scene, y }); }
+    // #2098 ⑧: 番の時刻と、答え（後の駅）の分かった時刻（番の時刻＋その後の駅の d 日＋丸めの分）を見本に付ける（時刻そろえの表の入り方）
+    const atMs = msOf(r.turn_at) ?? Number.NaN, ds = laterDOf(r.direction_detail);
+    for (const step of [0, 1] as const) { const y = later[step]; if (y) samples[step].push({ conv, node, fine, scene, y, atMs, yAt: mapTimeLaterAtOf(atMs, ds[step]) }); }
     // 申込に届いた割合（行ごと・回ごと）
     const stage = strOf(r.outcome_stage);
     const ek = `${conv}|${typeof r.episode_no === "number" ? r.episode_no : "-"}`;
@@ -525,14 +724,19 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
     if (n >= MAP_THICK_N) { m.canon.thick++; m.canon.thickRows += n; }
   }
   for (const [k, n] of canonCount) if (n < MAP_THIN_N && canonScene.has(k)) { m.canon.toStation++; m.canon.toStationRows += n; }
+  // #2098 ⑧（2027-01-01 作業員W2）: 正は時刻そろえ（nextTime・nextShape・nextChain）・その会話を除く古い数え（next・nextShapeLoo・nextChainLoo）は参考に並べる（同じ見本）
   m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];
+  m.nextTime = [nextHitTimeOf(samples[0], 1, lag), nextHitTimeOf(samples[1], 2, lag)];
   // #2065（2026-12-31 統括役）: 2手先を連鎖で読む当たりも同じ番で数える（並べて見張る・value と赤は替えない）
-  m.nextChain = chainHitOf(samples[0], samples[1]);
+  m.nextChain = chainHitTimeOf(samples[0], samples[1], lag);
+  m.nextChainLoo = chainHitOf(samples[0], samples[1]);
   // #1966 ④（2026-12-28 作業員W2・統括役 12/28 5時台「下がる駅（物件ピックアップ −1.4・内覧調整 −3.4）は外さない。代わりに毎朝の数に駅ごとの差
   //   （1つの段−駅だけ）を並べて見張る。strict も朝の数に並べる（#1964 の材料）」）: ⓪-2 の決めの1つの段（駅×場面・場面は表の scene 列・other は場面なし）を、
   //   ⓪-2 と同じ数え方（shapeCompareOf を 駅だけ と 駅×場面 の2つで・seed 5つ）で毎朝数える。2手先は読むのが駅だけでも、同じ段を並べて見張る
   const shapeOf = (s: Sample): ShapeSample => ({ conv: s.conv, node: s.node, y: s.y, keys: { [SHAPE_SCENE]: s.scene ?? null } });
-  m.nextShape = [shapeDailyOf(samples[0].map(shapeOf), SHAPE_SCENE), shapeDailyOf(samples[1].map(shapeOf), SHAPE_SCENE)];
+  // #2098 ⑧: 1つの段も時刻そろえ（nextTime と同じ表・同じ番）が正・⓪-2 と同じ数え方（その会話を除く・組に分ける）は参考
+  m.nextShape = [shapeDailyTimeOf(m.nextTime[0], SHAPE_SCENE), shapeDailyTimeOf(m.nextTime[1], SHAPE_SCENE)];
+  m.nextShapeLoo = [shapeDailyOf(samples[0].map(shapeOf), SHAPE_SCENE), shapeDailyOf(samples[1].map(shapeOf), SHAPE_SCENE)];
 
   // 記録の番との結び（正本 tableTurnLinksOf・#1996: 送信の時刻 ±2分の番・送信の時刻が無い行だけお客様の通から7日の内・毎朝の点検の埋まりと流れ・埋める台本と同じ1つの関数）
   if (turns) {
@@ -613,12 +817,24 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
       const byConv = new Map<string, MapTurn[]>();
       for (const t of turns) { const xs = byConv.get(t.conv); if (xs) xs.push(t); else byConv.set(t.conv, [t]); }
       const rs: [ShapeSample[], ShapeSample[]] = [[], []];
+      // #2098 ⑧: 時刻そろえの見本（記録の番の時刻・後の駅の d で答えの分かった時刻＝表の行と同じ式 mapTimeLaterAtOf・同じ切り）
+      const rt: [Sample[], Sample[]] = [[], []];
       for (const t of recIn) {
         const after = laterStationsOf(t, byConv.get(t.conv) ?? [], { max: 2 });
-        const keys = { [SHAPE_SCENE]: shapeSceneKeyOf(t.station, t.scene) };
-        for (const step of [0, 1] as const) { const y = after[step]?.n; if (y) rs[step].push({ conv: convOf(t.conv), node: String(t.station), y, keys }); }
+        const sk = shapeSceneKeyOf(t.station, t.scene);
+        const keys = { [SHAPE_SCENE]: sk };
+        const atMs = msOf(t.at) ?? Number.NaN;
+        for (const step of [0, 1] as const) {
+          const a = after[step], y = a?.n;
+          if (!y) continue;
+          rs[step].push({ conv: convOf(t.conv), node: String(t.station), y, keys });
+          rt[step].push({ conv: convOf(t.conv), node: String(t.station), fine: null, scene: sk, y, atMs, yAt: mapTimeLaterAtOf(atMs, a.d) });
+        }
       }
-      m.nextShapeRecord = { steps: [shapeDailyOf(rs[0], SHAPE_SCENE), shapeDailyOf(rs[1], SHAPE_SCENE)], convs };
+      m.nextShapeRecord = {
+        steps: [shapeDailyTimeOf(nextHitTimeOf(rt[0], 1, lag), SHAPE_SCENE), shapeDailyTimeOf(nextHitTimeOf(rt[1], 2, lag), SHAPE_SCENE)],
+        stepsLoo: [shapeDailyOf(rs[0], SHAPE_SCENE), shapeDailyOf(rs[1], SHAPE_SCENE)], convs,
+      };
     }
   }
   return m;
@@ -627,12 +843,32 @@ export function mapCheckOf(rows: ReadonlyArray<MapRow>, turns: ReadonlyArray<Map
 /** 1つの段の朝の数（#1966 ④）を行の detail の形に（数と駅の id だけ・本文なし）。read＝その手先で読む段（⓪-2 の決め） */
 function shapeDetailOf(d: ShapeDaily | null, step: 1 | 2): Record<string, unknown> | null {
   if (!d) return null;
-  return { level: d.level, read: SHAPE_READ_LEVEL[step], seeds: d.seeds, folds: d.folds, picked: d.picked, n: d.n, convs: d.convs, station: d.station, one: d.one, strict: d.strict, gain: d.gain, inflation: d.inflation, use_line: d.useLine, by_node: d.byNode, down: d.down };
+  return {
+    level: d.level, read: SHAPE_READ_LEVEL[step], seeds: d.seeds, folds: d.folds, picked: d.picked, n: d.n, convs: d.convs, station: d.station, one: d.one, strict: d.strict, gain: d.gain, inflation: d.inflation, use_line: d.useLine, by_node: d.byNode, down: d.down,
+    // #2098 ⑧: 時刻そろえの印（shapeDailyTimeOf の物だけ・古い数えの shape には付かない）
+    ...(d.cut ? { cut: d.cut, lag: d.lag ?? null, no_pred: d.noPred ?? 0 } : {}),
+  };
 }
-/** 記録の番の1つの段（#1966 ③）を行の detail の形に（shape と同じ欄＋会話の引き直しの数） */
-function shapeRecordDetailOf(m: MapCheck, step: 1 | 2): Record<string, unknown> | null {
-  const r = m.nextShapeRecord, d = shapeDetailOf(r?.steps[step - 1] ?? null, step);
+/** 記録の番の1つの段（#1966 ③）を行の detail の形に（shape と同じ欄＋会話の引き直しの数）。loo＝その会話を除く古い数え（#2098 ⑧・参考） */
+function shapeRecordDetailOf(m: MapCheck, step: 1 | 2, loo = false): Record<string, unknown> | null {
+  const r = m.nextShapeRecord, d = shapeDetailOf((loo ? r?.stepsLoo : r?.steps)?.[step - 1] ?? null, step);
   return r && d ? { ...d, conv_ids: { full: r.convs.full, head8: r.convs.head8 } } : null;
+}
+/** 次の駅の行の detail.loo（#2098 ⑧・参考＝その会話を除く古い数え・map-check@2 の value の数え方を同じ欄名で）。one_out＝その番だけ除く（@2 の loo） */
+function nextLooDetailOf(m: MapCheck, h: NextHit): Record<string, unknown> {
+  const read = SHAPE_READ_LEVEL[h.step], naive = pct(h.naive, h.n), subV = pct(h.fine, h.n);
+  const sh = m.nextShapeLoo[h.step - 1];
+  const at = shapeReadHitOf(sh, read);
+  const value = at ?? subV, level = at !== null ? read : MAP_SUB_LEVEL;
+  return {
+    cut: "loo", n: h.n, convs: h.convs, value, value_level: level, naive, naive_in_sample: pct(h.naiveIn, h.n), overall: pct(h.overall, h.n),
+    margin: r1(value - naive), beats_naive: value > naive,
+    sub: { level: MAP_SUB_LEVEL, value: subV, margin: r1(subV - naive), beats_naive: h.fine > h.naive },
+    one_out: { fine: pct(h.loo.fine, h.n), naive: pct(h.loo.naive, h.n) }, paired: { n: h.paired.n, naive: pct(h.paired.naive, h.paired.n), fine: pct(h.paired.fine, h.paired.n) },
+    used: h.used, shape: shapeDetailOf(sh, h.step), shape_record: shapeRecordDetailOf(m, h.step, true),
+    ...(h.step === 2 ? { chain: chainDetailOf(m.nextChainLoo, value) } : {}),
+    note: "参考の古い数え（#2098 ⑧・その会話を除く＝後の時刻の番と後から分かった次の駅も表に入る＝甘い・map-check@2 までの value の数え方）。naive＝駅だけ（戻しなし）・naive_in_sample＝自分も入れた素朴な基準・one_out＝その番だけ除く・shape＝⓪-2 と同じ数え方（組に分ける）",
+  };
 }
 export type MapMetricOut = { metric: string; value: number; n: number; detail: Record<string, unknown> };
 /** 朝の点検の ③ の行（#1966 ③・audit-backdata-daily が書く前に出す＝dry でも出る・数と駅・場面の id だけ・本文と会話の id なし） */
@@ -674,20 +910,23 @@ export function mapMetricRows(m: MapCheck): MapMetricOut[] {
   row(MAP_METRIC.goalFront, m.goalFront.rows, m.goalFront.record?.total ?? 0, { unit: "番", by_node: m.goalFront.byNode, convs: m.goalFront.convs, record: m.goalFront.record && { total: m.goalFront.record.total, in_scope: m.goalFront.record.inScope, between: m.goalFront.record.between, by_node: m.goalFront.record.byNode, in_table: m.goalFront.record.inTable, missing: m.goalFront.record.missing, by_kind: m.goalFront.record.byKind, privacy: m.goalFront.record.privacy, rule_out: m.goalFront.record.ruleOut, label: m.goalFront.record.label, build_miss: m.goalFront.record.buildMiss, before_table: m.goalFront.record.beforeTable }, flow: m.flow && { between: m.flow.between, at_goal_front: m.flow.atGoalFront, elsewhere: m.flow.elsewhere, after: m.flow.after }, note: "ゴールの手前（内覧後・申込準備）の対象の番。record＝竹内さんの全部の記録の同じ駅の番（伏せの線の中＋流れの線で申込の前と分かった番・#1966 ⓪-4）のうち表にある・無い（無い番の形ごと・作れるのに表に無い番 build_miss が1以上で赤・伏せの線の番と決まりで外す番は数だけ）。flow＝流れの線の番（申込の後＝申込中・成約は埋めない）" });
   // #1966 ⑤（12/29 の決め）: value はその手先の読む段（SHAPE_READ_LEVEL・1手先 駅×場面＝分けて測る・2手先 駅だけ）の当たり。読む段を数えていない日は前の段（駅×札）の数を置き、
   //   value_level で分かる（map-red が「読む段と赤の段の食い違い」を赤にする）。前の段の数は sub に残す（消さない）
-  for (const h of m.next) {
+  // #2098 ⑧（2027-01-01 作業員W2・版 @3）: value・naive・margin・sub・shape・shape_record・chain は時刻そろえ（nextTime・正）。その会話を除く古い数えは loo（参考・同じ欄名）
+  for (const step of [1, 2] as const) {
+    const h = m.nextTime[step - 1], old = m.next[step - 1];
     if (!h.n) continue;
-    const read = SHAPE_READ_LEVEL[h.step], naive = pct(h.naive, h.n), subV = pct(h.fine, h.n);
-    const at = shapeReadHitOf(m.nextShape[h.step - 1], read);
-    const value = at ?? subV, level = at !== null ? read : MAP_SUB_LEVEL;
-    row(h.step === 1 ? MAP_METRIC.next1 : MAP_METRIC.next2, value, h.n, {
-      unit: "%", convs: h.convs, value_level: level, read, naive_level: SHAPE_STATION,
-      naive, naive_in_sample: pct(h.naiveIn, h.n), overall: pct(h.overall, h.n),
+    const read = SHAPE_READ_LEVEL[step];
+    const { value, level } = nextValueOf(h, read);
+    const naive = pct(h.hit[SHAPE_STATION] ?? 0, h.n), subV = pct(h.hit[MAP_SUB_LEVEL] ?? 0, h.n);
+    row(step === 1 ? MAP_METRIC.next1 : MAP_METRIC.next2, value, h.n, {
+      unit: "%", convs: h.convs, cut: h.cut, lag: h.lag, value_level: level, read, naive_level: SHAPE_STATION,
+      naive, overall: pct(h.hit[MAP_ALL_LEVEL] ?? 0, h.n),
       margin: r1(value - naive), beats_naive: value > naive,
-      sub: { level: MAP_SUB_LEVEL, value: subV, margin: r1(subV - naive), beats_naive: h.fine > h.naive },
-      loo: { fine: pct(h.loo.fine, h.n), naive: pct(h.loo.naive, h.n) }, paired: { n: h.paired.n, naive: pct(h.paired.naive, h.paired.n), fine: pct(h.paired.fine, h.paired.n) },
-      used: h.used, backoff_n: MAP_THIN_N, shape: shapeDetailOf(m.nextShape[h.step - 1] ?? null, h.step), shape_record: shapeRecordDetailOf(m, h.step),
-      ...(h.step === 2 ? { chain: chainDetailOf(m.nextChain, value) } : {}),
-      note: `その番の会話を除いて数えた${h.step}手先の次の駅の当たりを、読む段（read＝${read}・#1966 ⑤ 12/29 の決め）で数えた value（value_level＝value の段・${MAP_THIN_N}番未満の枝は駅→全体へ戻す・${SHAPE_STATION}でない段は分けて測った one.split）。naive＝駅だけで一番多い次の駅（素朴な基準・同じく会話を除く）・naive_in_sample＝自分も入れた素朴な基準（甘い）。赤は読む段が${SHAPE_STATION}でなく value が素朴な基準を下回る時と、value_level が read と食い違う時だけ（分母 ${L.nextMinN} 以上）。sub＝前の段（${MAP_SUB_LEVEL}＝表の札・細かい段→駅→全体・map-check@1 の value）。shape＝⓪-2 の1つの段（${SHAPE_SCENE}・場面は表の scene 列）を同じ番で数えた駅ごとの差（1つの段 分けて−駅だけ）・strict・使う線（組分けは表の会話 id を全部使う）・shape_record＝同じ数え方を竹内さんの全部の記録の番で（#1966 ③・後の駅は laterStationsOf・会話は表の id に引き直す＝conv_ids）（#1966 ④・この手先で読む段は ${read}）`,
+      no_pred: h.used[level]?.none ?? 0, untimed: h.untimed, no_known: h.noKnown,
+      sub: { level: MAP_SUB_LEVEL, value: subV, margin: r1(subV - naive), beats_naive: (h.hit[MAP_SUB_LEVEL] ?? 0) > (h.hit[SHAPE_STATION] ?? 0) },
+      used: h.used[level] ?? null, backoff_n: MAP_THIN_N, shape: shapeDetailOf(m.nextShape[step - 1] ?? null, step), shape_record: shapeRecordDetailOf(m, step),
+      ...(step === 2 ? { chain: chainDetailOf(m.nextChain, value) } : {}),
+      loo: old && old.n ? nextLooDetailOf(m, old) : null,
+      note: `${step}手先の次の駅の当たりを時刻そろえ（cut＝${h.cut}・#2098 ⑧ KB b1092e9e: 数える番の時に本番が読めた表だけ＝番より前の一番新しい夜の作り直しの日の表の埋めより前の番で、次の駅もそこまでに分かった物だけ・同じ会話の前の番も入る・lag＝${h.lag}）で、読む段（read＝${read}・#1966 ⑤ 12/29 の決め）で数えた value（value_level＝value の段・${MAP_THIN_N}番未満の枝は駅→全体へ戻す・表が空の番は当てられない＝外れ＝no_pred）。naive＝駅だけ（素朴な基準・同じ表・同じ戻し方）。赤は読む段が${SHAPE_STATION}でなく value が素朴な基準を下回る時と、value_level が read と食い違う時だけ（分母 ${L.nextMinN} 以上）。sub＝前の段（${MAP_SUB_LEVEL}＝表の札）を同じ表で。shape＝1つの段（${SHAPE_SCENE}・場面は表の scene 列）を同じ表・同じ番で数えた駅ごとの差と使う線（時刻そろえは段を選ばない＝膨らみ 0）・shape_record＝同じ数え方を竹内さんの全部の記録の番で（#1966 ③・後の駅は laterStationsOf の n と d・会話は表の id に引き直す＝conv_ids）。untimed＝番の時刻が読めない番（数えない）・no_known＝次の駅の d が無く表に入れない番。loo＝その会話を除く古い数え（map-check@2 までの value・後から分かった答えも混ざって甘い・参考）（この手先で読む段は ${read}）`,
     });
   }
   const rbn = Object.fromEntries(Object.entries(m.reach.byNode).sort((a, b) => b[1].rows - a[1].rows).map(([k, x]) => [k, { rows: x.rows, reached: x.reached, pct: pct(x.reached, x.rows), eps: x.eps, eps_reached: x.epsReached, eps_pct: pct(x.epsReached, x.eps) }]));

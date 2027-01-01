@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chainHitOf, MAP_CHAIN_READ, mapCheckOf, mapMetricRows, mapCanonLinesOf, mapShapeIssuesOf, nextHitOf, MAP_CANON_THIN_LIST_MAX, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, MAP_PRIVACY_KIND, MAP_RULE_OUT_KINDS, MAP_LABEL_KINDS, MAP_SUB_LEVEL, MAP_CHECK_VERSION, goalFrontSideOf, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
+import { chainHitOf, chainHitTimeOf, nextHitTimeOf, nextValueOf, shapeDailyTimeOf, MAP_ALL_LEVEL, MAP_TIME_LEVELS, MAP_CHAIN_READ, mapCheckOf, mapMetricRows, mapCanonLinesOf, mapShapeIssuesOf, nextHitOf, MAP_CANON_THIN_LIST_MAX, MAP_SHAPE, MAP_GOAL, MAP_GOAL_FRONT, MAP_NO_SUB_OK, MAP_SUB_TODO, MAP_THIN_N, MAP_FINISHED, MAP_AFTER_APPLY_DIRECTION, MAP_PRIVACY_KIND, MAP_RULE_OUT_KINDS, MAP_LABEL_KINDS, MAP_SUB_LEVEL, MAP_CHECK_VERSION, goalFrontSideOf, type MapRow, type MapTurn, type ShapeInput } from "../map-check";
 import { BACKDATA_COLS, DIRECTIONS, DIRECTION_AFTER_APPLY } from "../turn-backdata";
 import { shapeDailyOf, shapeFoldOf, shapeReadHitOf, SHAPE_DAILY_SEEDS, SHAPE_READ_LEVEL, SHAPE_SCENE, SHAPE_STATION, type ShapeSample } from "../map-shape-compare";
 import { mapFlowVerdict, mapRedOf, MAP_METRIC, MAP_RED_GROUP, MAP_RED_LEDGER, MAP_RED_LINE } from "../map-red";
@@ -13,6 +13,7 @@ import { MAIN_ROUTE, ROUTE_BRANCHES, ROUTE_NODES } from "../../../app/lib/apply-
 import { SUBSTATES } from "../../../app/lib/apply-route-substate";
 import { FLOW_LINE_AFTER, FLOW_LINE_BETWEEN, flowLinePlaceOf } from "../../../app/lib/turn-flow-line";
 import type { BackdataMetricRow } from "../backdata-red";
+import { MAP_TIME_CUT_V, MAP_TIME_LAG, mapTimeCutOf, mapTimeLagLabelOf, mapTimeLaterAtOf } from "../map-time-cut";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -201,51 +202,75 @@ const sceneRows = (sc: (i: number) => string | null): MapRow[] => Array.from({ l
   source_key: `msg:s${i}`, conversation_id: cv(100 + i), turn_at: iso(T0 + i * H), route_node: i < 16 ? "proposing" : "hearing", route_substate: i % 3 ? null : "rent_check",
   scene: sc(i), direction_detail: later(i % 2 ? "interested" : "estimate", i % 4 < 2 ? "pickup" : "viewing_arrange"),
 }));
+/** #2098 ⑧: sceneRows と同じ形を1日1番にした表（後の駅は 0.1日後に分かる＝番 i の時に本番が読めた表は番 0〜i−2＝夜の作り直しの遅れ）。時刻そろえの数が 0 でない形 */
+const laterD = (d: number, ...ns: string[]) => ({ later: ns.map((n) => ({ n, d, br: 0 })) });
+const daySceneRows = (sc: (i: number) => string | null): MapRow[] => Array.from({ length: 24 }, (_, i) => row({
+  source_key: `msg:d${i}`, conversation_id: cv(700 + i), turn_at: iso(T0 + i * D), route_node: i < 16 ? "proposing" : "hearing", route_substate: i % 3 ? null : "rent_check",
+  scene: sc(i), direction_detail: laterD(0.1, i % 2 ? "interested" : "estimate", i % 4 < 2 ? "pickup" : "viewing_arrange"),
+}));
 t("1つの段の朝の数（#1966 ④）: 表の scene 列から駅×場面の鍵を作り、next と同じ番を ⓪-2 と同じ数え方（shapeDailyOf）で数える", () => {
   const rows = sceneRows((i) => (i % 2 ? "ack" : "price"));
   const m = mapCheckOf(rows, null)!;
   const want = (step: 0 | 1): ShapeSample[] => rows.map((r) => ({ conv: r.conversation_id, node: String(r.route_node), y: ((r.direction_detail as { later: Array<{ n: string }> }).later[step]).n, keys: { [SHAPE_SCENE]: `${r.route_node}:${r.scene}` } }));
-  assert.deepEqual(m.nextShape, [shapeDailyOf(want(0), SHAPE_SCENE), shapeDailyOf(want(1), SHAPE_SCENE)]);
-  assert.deepEqual([m.nextShape[0]!.n, m.nextShape[1]!.n], [m.next[0].n, m.next[1].n], "next と同じ番");
-  assert.ok(m.nextShape[0]!.one.whole > m.nextShape[0]!.station, "場面で次の駅が分かれる番は1つの段が駅だけより当たる（分けずに）");
+  // #2098 ⑧: ⓪-2 と同じ数え方（その会話を除く）は参考（nextShapeLoo）・正は時刻そろえ（nextTime と同じ表・同じ番）
+  assert.deepEqual(m.nextShapeLoo, [shapeDailyOf(want(0), SHAPE_SCENE), shapeDailyOf(want(1), SHAPE_SCENE)]);
+  assert.deepEqual(m.nextShape, [shapeDailyTimeOf(m.nextTime[0], SHAPE_SCENE), shapeDailyTimeOf(m.nextTime[1], SHAPE_SCENE)]);
+  assert.deepEqual([m.nextShape[0]!.n, m.nextShape[1]!.n, m.nextShapeLoo[0]!.n, m.nextShapeLoo[1]!.n], [m.next[0].n, m.next[1].n, m.next[0].n, m.next[1].n], "next と同じ番");
+  assert.ok(m.nextShapeLoo[0]!.one.whole > m.nextShapeLoo[0]!.station, "場面で次の駅が分かれる番は1つの段が駅だけより当たる（古い数え・分けずに）");
+  // 24番とも同じ日の昼〜夜＝本番はその日の番をまだ表に持っていない（切りは前の晩の作り直しが読んだ 01:50 の表）＝最初の晩と同じ＝全部当てられない番
+  assert.deepEqual([m.nextShape[0]!.station, m.nextShape[0]!.one.split, m.nextShape[0]!.noPred, m.nextTime[0].used[SHAPE_SCENE].none], [0, 0, 24, 24], "表が空の番は外れに数える");
 });
 t("1つの段の朝の数（#1966 ④）: 場面の other・空は場面なし（同じ数）・場面は next（細かい状態の段）を動かさない・場面の無い日は差 0", () => {
   const withOther = mapCheckOf(sceneRows((i) => (i % 2 ? "ack" : "other")), null)!;
   const withNull = mapCheckOf(sceneRows((i) => (i % 2 ? "ack" : null)), null)!;
   const withBlank = mapCheckOf(sceneRows((i) => (i % 2 ? "ack" : "")), null)!;
-  assert.deepEqual(withOther.nextShape, withNull.nextShape);
-  assert.deepEqual(withBlank.nextShape, withNull.nextShape);
+  assert.deepEqual(withOther.nextShapeLoo, withNull.nextShapeLoo);
+  assert.deepEqual(withBlank.nextShapeLoo, withNull.nextShapeLoo);
   const a = mapCheckOf(sceneRows((i) => (i % 2 ? "ack" : "price")), null)!, b = mapCheckOf(sceneRows(() => null), null)!;
   assert.deepEqual(a.next, b.next, "next は細かい状態の段のまま（場面で動かない）");
   const flat = (sc: (i: number) => string | null) => sceneRows(sc).map((r) => ({ ...r, route_substate: null }));
   const fa = mapCheckOf(flat((i) => (i % 2 ? "ack" : "price")), null)!, fb = mapCheckOf(flat(() => null), null)!;
   assert.deepEqual(fa.next, fb.next, "細かい状態の無い番でも next は場面で動かない（場面の段は shape だけ）");
-  assert.ok(fa.nextShape[0]!.one.whole > fb.nextShape[0]!.one.whole, "場面は shape では効く");
-  const none = b.nextShape[0]!;
+  assert.ok(fa.nextShapeLoo[0]!.one.whole > fb.nextShapeLoo[0]!.one.whole, "場面は shape では効く");
+  const none = b.nextShapeLoo[0]!;
   assert.deepEqual([none.gain, none.inflation, none.useLine, none.picked, none.down], [0, 0, false, 0, []]);
   assert.ok(Object.values(none.byNode).every((x) => x.diff === 0));
+  // #2098 ⑧ 時刻そろえ（1日1番の表）: other・空は場面なしと同じ数・場面は駅×札と駅だけの当たりを動かさない・場面は1つの段では効く・場面の無い日は差 0
+  const tOther = mapCheckOf(daySceneRows((i) => (i % 2 ? "ack" : "other")), null)!, tNull = mapCheckOf(daySceneRows((i) => (i % 2 ? "ack" : null)), null)!;
+  assert.deepEqual(tOther.nextShape, tNull.nextShape);
+  assert.deepEqual(tOther.nextTime, tNull.nextTime);
+  const ta = mapCheckOf(daySceneRows((i) => (i % 2 ? "ack" : "price")), null)!, tb = mapCheckOf(daySceneRows(() => null), null)!;
+  for (const s of [0, 1] as const) for (const l of [MAP_ALL_LEVEL, SHAPE_STATION, MAP_SUB_LEVEL]) assert.equal(ta.nextTime[s].hit[l], tb.nextTime[s].hit[l], `${s + 1}手先 ${l} は場面で動かない`);
+  assert.ok(ta.nextShape[0]!.one.split > tb.nextShape[0]!.one.split, `場面は時刻そろえの1つの段でも効く（${ta.nextShape[0]!.one.split} 対 ${tb.nextShape[0]!.one.split}）`);
+  const tNone = tb.nextShape[0]!;
+  assert.deepEqual([tNone.gain, tNone.inflation, tNone.useLine, tNone.picked, tNone.down], [0, 0, false, 0, []]);
+  assert.ok(Object.values(tNone.byNode).every((x) => x.diff === 0));
 });
 t("1つの段の朝の数（#1966 ④）: next1・next2 の detail.shape に並べる（読む段は 1手先 駅×場面・2手先 駅だけ）・行の名前は増えない・赤にしない", () => {
-  const m = mapCheckOf(sceneRows((i) => (i % 2 ? "ack" : "price")), null)!;
+  // #2098 ⑧: shape は時刻そろえ（1日1番の表で数が 0 でない形）・⓪-2 と同じ数え方は detail.loo.shape（参考・同じ欄名）
+  const m = mapCheckOf(daySceneRows((i) => (i % 2 ? "ack" : "price")), null)!;
   const q = mapMetricRows(m);
   const n1 = q.find((r) => r.metric === MAP_METRIC.next1)!, n2 = q.find((r) => r.metric === MAP_METRIC.next2)!;
   const s1 = n1.detail.shape as Record<string, unknown>, s2 = n2.detail.shape as Record<string, unknown>;
-  assert.deepEqual(Object.keys(s1), ["level", "read", "seeds", "folds", "picked", "n", "convs", "station", "one", "strict", "gain", "inflation", "use_line", "by_node", "down"]);
-  assert.deepEqual([s1.level, s1.read, s2.level, s2.read], [SHAPE_SCENE, SHAPE_SCENE, SHAPE_SCENE, SHAPE_STATION]);
-  assert.deepEqual([s1.n, s2.n, s1.seeds, s1.folds], [n1.n, n2.n, 5, 10]);
+  const base = ["level", "read", "seeds", "folds", "picked", "n", "convs", "station", "one", "strict", "gain", "inflation", "use_line", "by_node", "down"];
+  assert.deepEqual(Object.keys(s1), [...base, "cut", "lag", "no_pred"]);
+  assert.deepEqual([s1.level, s1.read, s2.level, s2.read, s1.cut, s2.cut], [SHAPE_SCENE, SHAPE_SCENE, SHAPE_SCENE, SHAPE_STATION, MAP_TIME_CUT_V, MAP_TIME_CUT_V]);
+  assert.deepEqual([s1.n, s2.n, s1.seeds, s1.folds, s1.picked, s1.inflation], [n1.n, n2.n, 0, 0, 0, 0], "時刻そろえは段を選ばない・組に分けない");
+  const l1 = (n1.detail.loo as { shape: Record<string, unknown> }).shape;
+  assert.deepEqual([Object.keys(l1), l1.seeds, l1.folds, l1.n], [base, 5, 10, n1.n], "古い数えの shape は ⓪-2 と同じ数え方（印なし）");
   assert.deepEqual(s1.by_node, m.nextShape[0]!.byNode);
   assert.deepEqual(s2.by_node, m.nextShape[1]!.byNode, "2手先の行には2手先の数");
   assert.notDeepEqual(s1.by_node, s2.by_node);
   assert.equal(s1.use_line, m.nextShape[0]!.useLine);
-  assert.match(String(n1.detail.note), /shape＝⓪-2 の1つの段（駅×場面・場面は表の scene 列）.*（#1966 ④・この手先で読む段は 駅×場面）$/);
+  assert.match(String(n1.detail.note), /shape＝1つの段（駅×場面・場面は表の scene 列）を同じ表・同じ番で数えた駅ごとの差と使う線.*loo＝その会話を除く古い数え.*（この手先で読む段は 駅×場面）$/);
   assert.match(String(n2.detail.note), /この手先で読む段は 駅だけ）$/);
-  assert.deepEqual(q.map((r) => r.metric), mapMetricRows(mapCheckOf(sceneRows(() => null), null)!).map((r) => r.metric), "行の名前は場面の有無で変わらない");
+  assert.deepEqual(q.map((r) => r.metric), mapMetricRows(mapCheckOf(daySceneRows(() => null), null)!).map((r) => r.metric), "行の名前は場面の有無で変わらない");
   // 赤にしない: shape を消しても赤の訳は同じ（下がる駅・使う線を通らない日も赤を足さない）
   const day = (xs: typeof q) => xs.map((r) => ({ ...r, day: "2026-12-28" }));
   const bad = q.map((r) => (r.metric === MAP_METRIC.next1 ? { ...r, detail: { ...r.detail, shape: { ...s1, use_line: false, down: ["proposing"], gain: -5 } } } : r));
   const bare = q.map((r) => { const { shape: _s, ...rest } = r.detail; return { ...r, detail: rest }; });
   assert.deepEqual(mapRedOf(day(bad), []).reasons, mapRedOf(day(bare), []).reasons);
-  assert.ok(!JSON.stringify(s1).includes(cv(100)), "会話の id を写さない");
+  assert.ok(!/c0000/.test(JSON.stringify([s1, s2, n1.detail.loo, n2.detail.loo])), "会話の id を写さない（古い数えの欄も）");
 });
 t("配線（#1966 ④）: 朝の点検は scene を読む（今ある列・BACKDATA_COLS には入れない＝backdata:fill:scene を作らない）・1手先と2手先の1つの段の1行を出す", () => {
   const audit = readFileSync(join(__dirname, "..", "..", "audit-backdata-daily.ts"), "utf8").replace(/\r\n/g, "\n");
@@ -253,6 +278,9 @@ t("配線（#1966 ④）: 朝の点検は scene を読む（今ある列・BACKD
   assert.equal((BACKDATA_COLS as readonly string[]).includes("scene"), false, "埋めた列（BACKDATA_COLS）には入れない");
   assert.ok(/for \(const step of \[1, 2\] as const\) \{ const d = c\.map\?\.nextShape\[step - 1\]; if \(d\) console\.log\(shapeDailyLineOf\(d, step\)\); \}/.test(audit), "1手先・2手先の1行");
   assert.ok(audit.indexOf("shapeDailyLineOf(d, step)") < audit.indexOf("if (!WRITE)"), "dry でも出す（書く前に出す）");
+  // #2098 ⑧: 古い数え（その会話を除く）の1つの段も参考に並べる（書く前に出す）
+  assert.ok(audit.includes("const d = c.map?.nextShapeLoo[step - 1]; if (d) console.log(`参考 その会話を除く（旧・甘い）: ${shapeDailyLineOf(d, step)}`);"), "参考の古い数えの1行");
+  assert.ok(audit.indexOf("nextShapeLoo[step - 1]") < audit.indexOf("if (!WRITE)"));
 });
 // ─── #1966 ③ 枝の正本（駅×場面）・札を場面に束ねる・記録で数え直す（A・統括役 12/28 7時台・detail に足すだけ＝value と赤は今のまま） ─────────────────
 const canonRows = (): MapRow[] => {
@@ -359,14 +387,21 @@ t("記録の番の1つの段（#1966 ③）: 後の駅は laterStationsOf（同�
   const convOf = (i: number) => (i < 20 ? fulls[i] : fulls[i].slice(0, 8));
   const want = fulls.map((_, i) => recWant(convOf(i), i));
   const w1 = want.flatMap((x) => x[0]), w2 = want.flatMap((x) => x[1]);
-  assert.deepEqual(m.nextShapeRecord, { steps: [shapeDailyOf(w1, SHAPE_SCENE), shapeDailyOf(w2, SHAPE_SCENE)], convs: { full: 20, head8: 4 } });
+  // #2098 ⑧: 古い数え（その会話を除く）は stepsLoo・正の steps は記録の番の時刻と後の駅の d で時刻そろえ（会話は1日ずつ・番は5時間の内＝
+  //   答えはその日の夜までに分かる＝番 i の会話の時に本番が読めたのは 2日前までの会話）。答えの分かった時刻はその日の内ならどこでも同じ数＝+0.3日で作る
+  assert.deepEqual([m.nextShapeRecord!.stepsLoo, m.nextShapeRecord!.convs], [[shapeDailyOf(w1, SHAPE_SCENE), shapeDailyOf(w2, SHAPE_SCENE)], { full: 20, head8: 4 }]);
+  const tw = (step: 0 | 1) => want.flatMap((x, i) => x[step].map((s, k) => ({ conv: s.conv, node: s.node, fine: null, scene: (s.keys?.[SHAPE_SCENE] as string | undefined) ?? null, y: s.y, atMs: T0 + i * D + k * H, yAt: T0 + i * D + k * H + 0.3 * D })));
+  assert.deepEqual(m.nextShapeRecord!.steps, [shapeDailyTimeOf(nextHitTimeOf(tw(0), 1), SHAPE_SCENE), shapeDailyTimeOf(nextHitTimeOf(tw(1), 2), SHAPE_SCENE)]);
+  assert.deepEqual([m.nextShapeRecord!.steps[0]!.cut, m.nextShapeRecord!.steps[0]!.n, m.nextShapeRecord!.steps[1]!.n], [MAP_TIME_CUT_V, w1.length, w2.length]);
+  assert.ok(m.nextShapeRecord!.steps[0]!.noPred! >= 10 && m.nextShapeRecord!.steps[0]!.noPred! < w1.length, "最初の2日の会話は表が空（当てられない）・その後は当てる");
   // 引き直しが効いている（組分けが頭8字のままと違う＝この例では分けての数が動く）
   const head = (xs: ShapeSample[]) => xs.map((x) => ({ ...x, conv: x.conv.slice(0, 8) }));
   assert.notDeepEqual(shapeDailyOf(head(w1), SHAPE_SCENE), shapeDailyOf(w1, SHAPE_SCENE), "この例は組分けで数が動く（引き直しを外すと止まる）");
-  assert.deepEqual([shapeDailyOf(head(w1), SHAPE_SCENE)!.one.whole, shapeDailyOf(head(w1), SHAPE_SCENE)!.station], [m.nextShapeRecord!.steps[0]!.one.whole, m.nextShapeRecord!.steps[0]!.station], "その会話を除く whole と駅だけは頭8字でも同じ");
+  assert.deepEqual([shapeDailyOf(head(w1), SHAPE_SCENE)!.one.whole, shapeDailyOf(head(w1), SHAPE_SCENE)!.station], [m.nextShapeRecord!.stepsLoo[0]!.one.whole, m.nextShapeRecord!.stepsLoo[0]!.station], "その会話を除く whole と駅だけは頭8字でも同じ");
   // 同じ会話の番は対象の外の番も後の駅に使う（申込以降の番を落とすと申込が数えられない）
   const inOnly = mapCheckOf(rows, turns.filter((x) => x.scope === "in"))!;
-  assert.notDeepEqual(inOnly.nextShapeRecord!.steps[1], m.nextShapeRecord!.steps[1]);
+  assert.notDeepEqual(inOnly.nextShapeRecord!.stepsLoo[1], m.nextShapeRecord!.stepsLoo[1]);
+  assert.notDeepEqual(inOnly.nextShapeRecord!.steps[1], m.nextShapeRecord!.steps[1], "時刻そろえでも同じ");
 });
 t("組分けは会話 id を全部使う（#1966 ③・統括役 12/28 7時台）: 表の番は頭8字が同じでも別の会話・頭8字に縮めると whole と駅だけは同じで組分け（分けて・strict）だけが変わりうる＝写しの比べの数とのずれ", () => {
   const rows = sceneRows((i) => (i % 2 ? "ack" : "price"));
@@ -415,7 +450,7 @@ t("③ の朝の行（#1966 ③）: 枝の正本・札を場面に束ねる・�
   assert.equal(ls.length, 4);
   assert.match(ls[0], /^地図の枝の正本（#1966 ③・駅×場面・表 24番）: 枝 \d+・細い枝 \d+（その番 [\d.]+%）・場面なし 0番／記録 \d+番で数え直すと 枝 \d+・細い枝 \d+（その番 [\d.]+%）・表の細い枝 \d+ のうち記録で5番以上 \d+（表の \d+番）／駅へ束ねた \d+（その番 \d+・5番未満の駅×場面の枝は駅で読む）・記録で埋まる \d+（表の \d+番）（thin の value と赤はこの段＝細い枝にいる番 20% を越えたら赤・#1966 ③ 12\/29 の決め）$/);
   assert.match(ls[1], /^札を場面に束ねる（#1966 ③・名前の辞書）: 札のある番 8・/);
-  assert.match(ls[2], /^地図の先読みの1つの段（#1966 ③・記録の番・1手先・読むのは 駅×場面・\d+番）: .*（会話は表の id 24・頭8字のまま 0）$/);
+  assert.match(ls[2], /^地図の先読みの1つの段（#1966 ③・記録の番・1手先・読むのは 駅×場面・\d+番・時刻そろえ time-cut@1）: 駅×場面 [\d.]+%・駅だけ [\d.]+%（上がり分 [-+\d.]+・使う線 (通る|通らない)・段は選ばない＝膨らみ 0・表が空で当てられない \d+番）.*（会話は表の id 24・頭8字のまま 0）$/);
   assert.match(ls[3], /^地図の先読みの1つの段（#1966 ③・記録の番・2手先・読むのは 駅だけ・/);
   assert.ok(!/c0000/.test(ls.join("\n")), "会話の id を写さない");
   const none = mapCanonLinesOf(mapCheckOf(rows, null)!);
@@ -652,7 +687,7 @@ t("行の名前は1つずつ・全部 backdata:map:*・版と線を持つ・本�
   assert.equal(new Set(names).size, names.length);
   assert.ok(names.every((n) => n.startsWith("backdata:map:")));
   assert.deepEqual(names, Object.values(MAP_METRIC), "記録のある日は 12行（並びも名の表と同じ）");
-  assert.ok(q.every((r) => r.detail.version === "map-check@2") && MAP_CHECK_VERSION === "map-check@2", "12/29 #1966 ③⑤ で thin・next1・next2 の value の段が替わった＝版を上げる");
+  assert.ok(q.every((r) => r.detail.version === "map-check@3") && MAP_CHECK_VERSION === "map-check@3", "12/29 #1966 ③⑤ で @2・01/01 #2098 ⑧ で next1・next2 の数を時刻そろえに替えた＝版を上げる");
   const js = JSON.stringify(q);
   assert.ok(!js.includes("secret") && !js.includes(cv(1)), "鍵・会話の id は写さない");
 });
@@ -696,6 +731,8 @@ t("赤の線: 次の駅は読む段で当てる（読む段が駅でない手先
   const nx = (k: string, value: number, n: number, detail: Record<string, unknown>) => mapRedOf(swap(k, (r) => ({ ...r, value, n, detail })), []);
   // 1手先（読む段 駅×場面）: 下回ると赤・同じ・上回るは緑
   assert.match(nx(MAP_METRIC.next1, 36.1, 939, nxD(36.2, SHAPE_SCENE)).reasons.join(), /^1手先の次の駅の当たり: 読む段 駅×場面 36\.1% が素朴な基準（駅だけ）36\.2% を下回る（939番・その会話を除いて数える）$/);
+  assert.match(nx(MAP_METRIC.next1, 36.1, 939, { ...nxD(36.2, SHAPE_SCENE), cut: MAP_TIME_CUT_V }).reasons.join(), /（939番・時刻をそろえて数える）$/, "#2098 ⑧: 行の cut が time-cut なら訳の字も時刻そろえ");
+  assert.match(nx(MAP_METRIC.next1, 36.1, 939, { ...nxD(36.2, SHAPE_SCENE), cut: "loo" }).reasons.join(), /（939番・その会話を除いて数える）$/);
   assert.equal(nx(MAP_METRIC.next1, 36.2, 939, nxD(36.2, SHAPE_SCENE)).red, false, "同じは下回らない（済みの字の 上回る とは別・赤は下回る時だけ）");
   assert.equal(nx(MAP_METRIC.next1, 40.4, 939, nxD(36.0, SHAPE_SCENE)).red, false, "12/29 06:33 の本番 40.4 対 36.0");
   // 2手先（読む段 駅だけ＝素朴な基準そのもの）: 下回っても比べない
@@ -846,35 +883,50 @@ t("読む段の当たり（shapeReadHitOf）: 駅だけ＝station・読む段＝
   assert.equal(shapeReadHitOf(null, SHAPE_STATION), null);
   assert.equal(shapeReadHitOf(undefined, SHAPE_SCENE), null);
 });
-t("書く側（map-check@2）: next1 の value は読む段（駅×場面）の one.split・next2 は駅だけの station・前の段（駅×札）は sub・印は value_level＝read・naive_level＝駅だけ", () => {
-  // 1会話1番の24番: 1手先は場面で決まる（ack→気に入った・price→見積）・札（rent_check）は1手先を分けない／2手先は札で決まる（札あり→物件ピックアップ）
-  //   ＝読む段（1手先 駅×場面・2手先 駅だけ）と前の段（駅×札）の数が違う番（同じ数の番では value を前の段のままにしても通ってしまう）
+t("書く側（map-check@3・#2098 ⑧）: next1 の value は読む段（駅×場面）の時刻そろえの当たり・next2 は駅だけ・前の段（駅×札）は sub（同じ表）・印は value_level＝read・naive_level＝駅だけ・cut＝time-cut・古い数えは loo", () => {
+  // 1日1会話1番の24番（後の駅は 0.1日後に分かる＝番 i の時に本番が読めたのは番 0〜i−2）: 1手先は場面で決まる（ack→気に入った・price→見積）・札は1手先を分けない／
+  //   2手先は札で決まる（札ありの後半＝内覧調整・札なしの前半＝物件ピックアップ）＝読む段と前の段の数が違う番（同じ数の番では value を前の段のままにしても通ってしまう）
   const readRows = Array.from({ length: 24 }, (_, i) => row({
-    source_key: `msg:r${i}`, conversation_id: cv(500 + i), turn_at: iso(T0 + i * H), route_node: "proposing", route_substate: i < 12 ? "rent_check" : null,
-    scene: i % 2 ? "ack" : "price", direction_detail: later(i % 2 ? "interested" : "estimate", i < 12 ? "pickup" : "viewing_arrange"),
+    source_key: `msg:r${i}`, conversation_id: cv(500 + i), turn_at: iso(T0 + i * D), route_node: "proposing", route_substate: i >= 12 ? "rent_check" : null,
+    scene: i % 2 ? "ack" : "price", direction_detail: laterD(0.1, i % 2 ? "interested" : "estimate", i < 12 ? "pickup" : "viewing_arrange"),
   }));
   const m = mapCheckOf(readRows, null)!;
   const q = mapMetricRows(m), n1 = q.find((r) => r.metric === MAP_METRIC.next1)!, n2 = q.find((r) => r.metric === MAP_METRIC.next2)!;
-  assert.deepEqual([n1.value, n1.detail.value_level, n1.detail.read, n1.detail.naive_level], [m.nextShape[0]!.one.split, SHAPE_SCENE, SHAPE_SCENE, SHAPE_STATION]);
-  assert.deepEqual([n2.value, n2.detail.value_level, n2.detail.read, n2.detail.naive_level], [m.nextShape[1]!.station, SHAPE_STATION, SHAPE_STATION, SHAPE_STATION]);
+  assert.deepEqual([n1.value, n1.detail.value_level, n1.detail.read, n1.detail.naive_level, n1.detail.cut], [m.nextShape[0]!.one.split, SHAPE_SCENE, SHAPE_SCENE, SHAPE_STATION, MAP_TIME_CUT_V]);
+  assert.deepEqual([n2.value, n2.detail.value_level, n2.detail.read, n2.detail.naive_level, n2.detail.cut], [m.nextShape[1]!.station, SHAPE_STATION, SHAPE_STATION, SHAPE_STATION, MAP_TIME_CUT_V]);
   const s1 = (n1.detail.sub as { value: number }).value, s2 = (n2.detail.sub as { value: number }).value;
-  assert.deepEqual([s1, s2, n1.detail.naive, n2.detail.naive], [0, 50, 0, 0], "前の段: 1手先は札で分かれない・2手先は札で決まる／素朴な基準はどちらも 0（会話を除くと逆の答え）");
+  // 1手先: 場面の段は 11日目から当たる（ack の番が5つ表に入る）＝13＋前の偶数 5＝18/24・駅だけと札は名の順で見積＝偶数の日 11/24
+  // 2手先: 駅だけは物件ピックアップのまま（2〜11日目 10/24）・札は 18日目から内覧調整（6）＋10＝16/24
+  assert.deepEqual([n1.value, s1, n1.detail.naive, n2.value, s2, n2.detail.naive], [75, 45.8, 45.8, 41.7, 66.7, 41.7]);
+  assert.deepEqual([n1.detail.no_pred, n2.detail.no_pred, n1.detail.untimed, n1.detail.no_known], [2, 2, 0, 0], "最初の2日は表が空＝外れに数える");
   assert.ok(n1.value > s1 && n2.value < s2, `読む段と前の段が違う番で試す（1手先 ${n1.value} 対 ${s1}・2手先 ${n2.value} 対 ${s2}）`);
   const pc = (a: number, b: number) => Math.round(((100 * a) / b) * 10) / 10;
-  for (const [x, h] of [[n1, m.next[0]], [n2, m.next[1]]] as const) {
+  for (const [x, h] of [[n1, m.nextTime[0]], [n2, m.nextTime[1]]] as const) {
     const sub = x.detail.sub as Record<string, unknown>;
-    assert.deepEqual([sub.level, sub.value, sub.beats_naive], [MAP_SUB_LEVEL, pc(h.fine, h.n), h.fine > h.naive], "前の段の数は sub に残す");
-    assert.deepEqual([x.n, x.detail.naive, x.detail.margin, x.detail.beats_naive], [h.n, pc(h.naive, h.n), Math.round(10 * (x.value - pc(h.naive, h.n))) / 10, x.value > pc(h.naive, h.n)], "margin と beats_naive は読む段の value で");
+    assert.deepEqual([sub.level, sub.value, sub.beats_naive], [MAP_SUB_LEVEL, pc(h.hit[MAP_SUB_LEVEL], h.n), h.hit[MAP_SUB_LEVEL] > h.hit[SHAPE_STATION]], "前の段の数は sub（同じ表）");
+    assert.deepEqual([x.n, x.detail.naive, x.detail.margin, x.detail.beats_naive, x.detail.overall], [h.n, pc(h.hit[SHAPE_STATION], h.n), Math.round(10 * (x.value - pc(h.hit[SHAPE_STATION], h.n))) / 10, x.value > pc(h.hit[SHAPE_STATION], h.n), pc(h.hit[MAP_ALL_LEVEL], h.n)], "margin と beats_naive は読む段の value で");
   }
+  // 古い数え（その会話を除く）は loo に同じ欄名で（@2 の value の数え方＝1つの段は組に分けた one.split・札は nextHitOf の fine・その番だけ除くは one_out）
+  for (const [x, h, s] of [[n1, m.next[0], 0], [n2, m.next[1], 1]] as const) {
+    const lo = x.detail.loo as Record<string, unknown>, sh = m.nextShapeLoo[s]!;
+    assert.deepEqual([lo.cut, lo.n, lo.value, lo.value_level, lo.naive, (lo.sub as { value: number }).value, lo.one_out], ["loo", h.n, s === 0 ? sh.one.split : sh.station, SHAPE_READ_LEVEL[s === 0 ? 1 : 2], pc(h.naive, h.n), pc(h.fine, h.n), { fine: pc(h.loo.fine, h.n), naive: pc(h.loo.naive, h.n) }]);
+  }
+  // 古い 1つの段（one.split）は組に分けた数え＝その会話を除く数えより甘いとは限らない（甘さは後から分かった答えの混ざり＝下の「時刻そろえ」の試験で見る）
   assert.equal(mapRedOf(q.map((r) => ({ ...r, n: 600, day: "2026-12-29" })), []).byGroup.foresight.some((x) => /食い違う/.test(x)), false, "書く側の行は読む段と食い違わない（分母を足して比べる）");
 });
-t("書く側: 読む段を数えられない日（1つの段の数が無い＝会話の id が空の番）は前の段の数を value に置き value_level＝駅×札＝赤は食い違い（静かに別の段を見張らない）", () => {
-  const rows = sceneRows((i) => (i % 2 ? "ack" : "price")).map((r) => ({ ...r, conversation_id: "" }));
+t("書く側（#2098 ⑧）: 会話の id が空の番でも時刻そろえは読む段で数える（会話は数の convs だけ）・古い数えは1つの段が無い＝loo は前の段・読む段を数えていない段の名なら value は前の段で value_level＝駅×札＝赤は食い違い", () => {
+  const rows = daySceneRows((i) => (i % 2 ? "ack" : "price")).map((r) => ({ ...r, conversation_id: "" }));
   const m = mapCheckOf(rows, null)!;
-  assert.deepEqual([m.nextShape[0], m.next[0].n > 0], [null, true], "番はあるが1つの段の数が無い");
+  assert.deepEqual([m.nextShapeLoo[0], m.next[0].n > 0, m.nextShape[0] !== null], [null, true, true], "古い数えの1つの段は無い・時刻そろえはある");
   const q = mapMetricRows(m), n1 = q.find((r) => r.metric === MAP_METRIC.next1)!;
-  assert.deepEqual([n1.detail.value_level, n1.detail.read, n1.value], [MAP_SUB_LEVEL, SHAPE_SCENE, (n1.detail.sub as { value: number }).value]);
-  const big = q.map((r) => ({ ...r, n: 600, day: "2026-12-29" }));
+  assert.deepEqual([n1.detail.value_level, n1.detail.read, n1.value], [SHAPE_SCENE, SHAPE_SCENE, m.nextShape[0]!.one.split]);
+  assert.deepEqual([(n1.detail.loo as { value_level: string }).value_level, n1.detail.convs], [MAP_SUB_LEVEL, 1]);
+  // 読む段を数えていない段（例 駅×一手）は前の段へ戻す＝行の value_level で分かる → map-red の食い違いの赤
+  const h = m.nextTime[0];
+  assert.deepEqual(nextValueOf(h, "駅×一手"), { value: Math.round((1000 * h.hit[MAP_SUB_LEVEL]) / h.n) / 10, level: MAP_SUB_LEVEL });
+  assert.deepEqual(nextValueOf(h, MAP_ALL_LEVEL).level, MAP_SUB_LEVEL, "全体は読む段にしない");
+  assert.deepEqual(nextValueOf(h, SHAPE_SCENE), { value: m.nextShape[0]!.one.split, level: SHAPE_SCENE });
+  const big = q.map((r) => (r.metric === MAP_METRIC.next1 ? { ...r, n: 600, day: "2026-12-29", detail: { ...r.detail, value_level: MAP_SUB_LEVEL } } : { ...r, n: 600, day: "2026-12-29" }));
   assert.match(mapRedOf(big, []).byGroup.foresight.join("／"), /1手先の次の駅の当たり: 赤を当てる value の段 駅×札 が読む段 駅×場面 と食い違う/);
 });
 t("駅へ束ねた・記録で埋まる（#1966 ③）: 5番未満の駅×場面の枝だけ駅へ束ねる（場面なしの駅だけの枝は入れない）・記録で5番以上になる枝はそのうち記録で埋まる・行と朝の1行に出る", () => {
@@ -934,20 +986,89 @@ t("2手先の連鎖（#2065）: 重みが同じ駅は名の順で先（毎朝同
   const thin = chainHitOf(one.filter((x) => x.node !== "hearing" || x.conv !== "a6"), two)!;
   assert.equal(thin.used, 0, "hearing の1手先がその会話を除いて4番＜5＝連鎖は使わない");
 });
-t("2手先の連鎖（#2065）: 朝の next2 の行にだけ detail.chain（read＝連鎖・station＝value）・value・赤・版は替えない", () => {
-  const rows = [1, 2, 3, 4, 5, 6].map((i) => row({ source_key: `msg:${i}`, conversation_id: cv(i), turn_at: iso(T0 + i * H), route_node: "hearing", direction_detail: later("pickup", "proposing") }));
+t("2手先の連鎖（#2065・#2098 ⑧）: 朝の next2 の行にだけ detail.chain（read＝連鎖・station＝value・時刻そろえ）・古い数えは loo.chain・value・赤は替えない", () => {
+  // 1日1番（後の駅は 0.1日後に分かる）: 番 i の時に読めたのは番 1〜i−2 ＝ 1・2日目は表が空（外れ）・3日目からは全体へ戻して当たる
+  const rows = [1, 2, 3, 4, 5, 6].map((i) => row({ source_key: `msg:${i}`, conversation_id: cv(i), turn_at: iso(T0 + i * D), route_node: "hearing", direction_detail: laterD(0.1, "pickup", "proposing") }));
   const m = mapCheckOf(rows, null)!;
-  assert.ok(m.nextChain && m.nextChain.n === 6, "mapCheckOf が数える");
+  assert.ok(m.nextChain && m.nextChain.n === 6 && m.nextChainLoo && m.nextChainLoo.n === 6, "mapCheckOf が両方数える");
   const q = mapMetricRows(m);
   const n2 = q.find((r) => r.metric === MAP_METRIC.next2)!, n1 = q.find((r) => r.metric === MAP_METRIC.next1)!;
   const ch = n2.detail.chain as Record<string, unknown>;
-  assert.deepEqual([ch.read, ch.station, ch.value, ch.margin, ch.used], [MAP_CHAIN_READ, n2.value, 100, 0, 0], "1手先の駅（pickup）の1手先が無い＝たどれず駅だけ");
-  assert.ok(!("chain" in n1.detail), "1手先の行には足さない");
-  assert.equal(n2.detail.version, MAP_CHECK_VERSION, "値は替えない＝版は上げない");
+  assert.deepEqual([ch.read, ch.station, ch.value, ch.margin, ch.used, ch.cut, ch.no_pred], [MAP_CHAIN_READ, n2.value, 66.7, 0, 0, MAP_TIME_CUT_V, 2], "1手先の駅（pickup）の1手先が無い＝たどれず駅だけ・最初の2日は表が空");
+  const lc = (n2.detail.loo as { chain: Record<string, unknown> }).chain;
+  assert.deepEqual([lc.read, lc.value, lc.used, "cut" in lc], [MAP_CHAIN_READ, 100, 0, false], "古い数え（その会話を除く・後の番も入る）は 100%＝甘い");
+  assert.ok(!("chain" in n1.detail) && !("chain" in (n1.detail.loo as object)), "1手先の行には足さない");
+  assert.equal(n2.detail.version, MAP_CHECK_VERSION);
   const src = readFileSync(join(__dirname, "..", "map-check.ts"), "utf8").replace(/\r\n/g, "\n");
-  assert.ok(src.includes("m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];\n  // #2065") && src.includes("m.nextChain = chainHitOf(samples[0], samples[1]);"), "連鎖は next と同じ見本で数える");
+  assert.ok(src.includes("m.next = [nextHitOf(samples[0], 1), nextHitOf(samples[1], 2)];\n  m.nextTime = [nextHitTimeOf(samples[0], 1, lag), nextHitTimeOf(samples[1], 2, lag)];"), "正と古い数えは同じ見本");
+  assert.ok(src.includes("m.nextChain = chainHitTimeOf(samples[0], samples[1], lag);") && src.includes("m.nextChainLoo = chainHitOf(samples[0], samples[1]);"), "連鎖も同じ見本で両方");
   assert.ok(!/SHAPE_READ_LEVEL[^\n]*連鎖/.test(src), "読む段にはまだ入れない（並べて見張る）");
 });
 
+// #2098 ⑧（KB b1092e9e の3つ）: 時刻そろえの数えが後から分かった答えを混ぜないか・同じ会話の前の番を使うか・夜の作り直しの遅れ・読めない番の扱いを、見本を直に作って確かめる
+type TS = Parameters<typeof nextHitTimeOf>[0][number];
+const tsm = (o: { conv: string; node?: string; y: string; day: number; d?: number | null; fine?: string | null; scene?: string | null }): TS => {
+  const atMs = T0 + o.day * D;
+  return { conv: o.conv, node: o.node ?? "hearing", fine: o.fine ?? null, scene: o.scene ?? null, y: o.y, atMs, yAt: mapTimeLaterAtOf(atMs, o.d === undefined ? 0.1 : o.d) };
+};
+t("時刻そろえ（#2098 ⑧）: 後から分かった答えは表に入れない（d=10日＝数える番の時はまだ分からない＝全部当てられない）・古い数え（その会話を除く）は同じ番を全部当てる＝甘い", () => {
+  const late = [0, 1, 2, 3, 4, 5, 6].map((i) => tsm({ conv: cv(i), y: "pickup", day: i, d: 10 }));
+  const h = nextHitTimeOf(late, 1, null);
+  assert.deepEqual([h.n, h.hit[MAP_ALL_LEVEL], h.hit[SHAPE_STATION], h.used[SHAPE_STATION].none, h.noKnown, h.cut], [7, 0, 0, 7, 0, MAP_TIME_CUT_V], "10日後に分かる答えは7日の内の番の表に入らない");
+  const old = nextHitOf(late, 1);
+  assert.equal(old.naive, 7, "古い数えは後の番の答えも使う＝7番とも当たる");
+  // 同じ番の並びで答えが 0.1日後に分かる形: 最初の番だけ表が空・後は全部当たる（5番より前は全体へ戻す・5番からは駅）
+  const soon = [0, 1, 2, 3, 4, 5, 6].map((i) => tsm({ conv: cv(i), y: "pickup", day: i }));
+  const s = nextHitTimeOf(soon, 1, null);
+  assert.deepEqual([s.hit[SHAPE_STATION], s.used[SHAPE_STATION]], [6, { key: 0, node: 2, all: 4, none: 1 }]);
+});
+t("時刻そろえ（#2098 ⑧）: 同じ会話の前の番も使う（本番の表にも入っている）・古い数えはその会話を除くので1会話だけだと当てられない", () => {
+  const one = [0, 1, 2, 3, 4, 5].map((i) => tsm({ conv: cv(1), y: "pickup", day: i }));
+  const h = nextHitTimeOf(one, 1, null);
+  assert.deepEqual([h.n, h.convs, h.hit[SHAPE_STATION], h.used[SHAPE_STATION].none], [6, 1, 5, 1]);
+  assert.equal(nextHitOf(one, 1).naive, 0, "その会話を除くと表が空");
+});
+t("時刻そろえ（#2098 ⑧）: 夜の作り直しの遅れ（作り直し 22:25・表 01:50 JST）＝同じ日の昼の番の答えは次の晩の作り直しまで表に入らない・lag=null は番の時刻そのもの", () => {
+  // T0＝JST 12/01 12:00。番 r1＝翌日 12:00（その時の木は 12/01 22:25 の作り直し＝表は 12/01 01:50 まで＝r0 は入らない）・r2＝12/04 0:00（12/03 22:25 の作り直し＝表は 12/03 01:50 まで＝r0 と r1 が入る）
+  const xs = [tsm({ conv: cv(1), y: "pickup", day: 0 }), tsm({ conv: cv(2), y: "pickup", day: 1 }), tsm({ conv: cv(3), y: "pickup", day: 2.5 })];
+  assert.equal(mapTimeCutOf(T0 + D), T0 - 10 * H - 10 * M, "r1 の切り＝12/01 01:50 JST（T0 より前）");
+  const lagged = nextHitTimeOf(xs, 1);
+  const raw = nextHitTimeOf(xs, 1, null);
+  assert.deepEqual([lagged.hit[SHAPE_STATION], lagged.used[SHAPE_STATION].none, lagged.lag], [1, 2, mapTimeLagLabelOf(MAP_TIME_LAG)], "遅れありは r2 だけ当たる");
+  assert.deepEqual([raw.hit[SHAPE_STATION], raw.used[SHAPE_STATION].none, raw.lag], [2, 1, "遅れなし"], "遅れなしは r1 から当たる");
+});
+t("時刻そろえ（#2098 ⑧）: 答えの分かった時刻が読めない番（d が無い）は表に入れない＝noKnown（答え合わせには数える）・番の時刻の無い番は数えない＝untimed", () => {
+  const xs: TS[] = [tsm({ conv: cv(1), y: "pickup", day: 0, d: null }), tsm({ conv: cv(2), y: "pickup", day: 1 }), tsm({ conv: cv(3), y: "pickup", day: 2 }), { conv: cv(4), node: "hearing", fine: null, y: "pickup" }];
+  const h = nextHitTimeOf(xs, 1, null);
+  assert.deepEqual([h.n, h.untimed, h.noKnown, h.hit[SHAPE_STATION], h.used[SHAPE_STATION].none], [3, 1, 1, 1, 2], "r0 は表に入らない＝r1 も表が空・r2 は r1 で当たる");
+  assert.equal(mapTimeLaterAtOf(T0, -1), null, "負の d は分からない扱い");
+  assert.ok(Math.abs((mapTimeLaterAtOf(T0, 0.1) ?? 0) - (T0 + 0.15 * D)) < 1, "丸めの分 0.05日を遅い側に足す");
+});
+t("時刻そろえ（#2098 ⑧）: 2手先の連鎖も後から分かった1手先は使わない（1手先 d=10 なら連鎖は1度も使わない・d=0.1 なら5番たまってから使う）・2手先の番が無ければ null", () => {
+  const mk = (d1: number) => {
+    const one: TS[] = [], two: TS[] = [];
+    for (let i = 0; i < 12; i++) {
+      const hearing = i % 2 === 1;
+      one.push(tsm({ conv: cv(i), node: hearing ? "hearing" : "pickup", y: hearing ? "pickup" : "proposing", day: i, d: d1 }));
+      if (hearing) two.push(tsm({ conv: cv(i), node: "hearing", y: "proposing", day: i, d: 0.1 }));
+    }
+    return chainHitTimeOf(one, two, null)!;
+  };
+  const soon = mk(0.1), late = mk(10);
+  assert.deepEqual([soon.n, soon.used, soon.cut, soon.noPred], [6, 1, MAP_TIME_CUT_V, 1], "hearing の1手先が5番そろう最後の番だけ連鎖");
+  assert.deepEqual([late.n, late.used, late.noPred], [6, 0, 1], "1手先が分からないうちは駅だけ");
+  assert.equal(chainHitTimeOf([], [{ conv: cv(1), node: "hearing", fine: null, y: "pickup" }], null), null, "時刻の読める2手先の番が無い");
+});
+t("時刻そろえの1つの段（#2098 ⑧・shapeDailyTimeOf）: 組に分けない（seeds・folds・picked 0・whole＝split＝strict・膨らみ 0）・使う線＝上がり分 > 0・駅だけ／全体／数えていない段／番 0 は null", () => {
+  const rows = daySceneRows((i) => (i % 2 ? "ack" : "price"));
+  const m = mapCheckOf(rows, null)!;
+  const h = m.nextTime[0], d = shapeDailyTimeOf(h, SHAPE_SCENE)!;
+  assert.deepEqual([d.seeds, d.folds, d.picked, d.inflation, d.one.whole === d.one.split && d.one.split === d.one.strict, d.useLine, d.cut, d.lag], [0, 0, 0, 0, true, d.gain > 0, MAP_TIME_CUT_V, h.lag]);
+  assert.equal(d.noPred, h.used[SHAPE_SCENE].none);
+  assert.deepEqual(m.nextShape[0], d, "朝の数の nextShape は時刻そろえ");
+  for (const lv of [SHAPE_STATION, MAP_ALL_LEVEL, "駅×一手", ""]) assert.equal(shapeDailyTimeOf(h, lv), null, `段 ${lv || "空"} は null`);
+  assert.equal(shapeDailyTimeOf({ ...h, n: 0 }, SHAPE_SCENE), null);
+  assert.deepEqual(MAP_TIME_LEVELS, [MAP_ALL_LEVEL, SHAPE_STATION, MAP_SUB_LEVEL, SHAPE_SCENE], "数える段の並び");
+});
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
