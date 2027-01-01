@@ -4,7 +4,7 @@
 // 2027-01-01 作業員W2（統括役 01/01 16時台の答え 問1〜3 ア）: 数え方は scripts/lib/exam-takeuchi-coverage.ts（純関数・試験 scripts/lib/__tests__/exam-takeuchi-coverage.test.ts）。
 //   読む: 表 scripts/brain-exam/realmiss-table.json（窓の rows の書き手と takeuchi の行き先）・line_watch_turns の全部（id・会話・時刻・場面・札の書き手だけ）・
 //   takeuchi_records（送った文・押した AIX・退役していない物の会話と時刻だけ）。テストの会話は除く。
-//   出す: 数だけ（会話・本文・名前は出さない）。22時〜翌8時だけ（全部の行の読み）。--write で quality_daily に書く
+//   出す: 数だけ（会話・本文・名前は出さない）。22時〜翌9時だけ（全部の行の読み）。--write で quality_daily に書く
 // 実行: npx tsx --env-file=.env.local scripts/audit-exam-takeuchi.ts [--write] [--out=<json>]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -20,7 +20,7 @@ const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 
 const isTest = (c: string | null | undefined) => !!c && (isTestConversation(c) || isNoLineTestConversation(c));
 
 async function main() {
-  if (!nightOkJst()) { console.log("見張りの番と記録の全部の行の読みは 22時〜翌8時だけ"); return; }
+  if (!nightOkJst()) { console.log("見張りの番と記録の全部の行の読みは 22時〜翌9時だけ"); return; }
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
   const table = existsSync(EXAM_TAKEUCHI_TABLE_FILE) ? (JSON.parse(readFileSync(EXAM_TAKEUCHI_TABLE_FILE, "utf8")) as { windows?: Record<string, TableWindowLite> }) : {};
   const windows = Object.values(table.windows ?? {});

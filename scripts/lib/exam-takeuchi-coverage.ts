@@ -197,8 +197,10 @@ export function missNightLoadOf(o: { misses: number; draft: number; unit: { brai
   return { usd, over: usd > o.mainCapUsd + 1e-9, roomUsd: Math.round((o.mainCapUsd - usd) * 1e4) / 1e4 };
 }
 
-/** messages・見張りの全部の行を読むのは 22時〜翌8時だけ（JST） */
-export function nightOkJst(nowMs = Date.now()): boolean { const h = new Date(nowMs + 9 * 3600e3).getUTCHours(); return h >= 22 || h < 8; }
+/** messages・見張りの全部の行を読むのは 22時〜翌9時だけ（JST） */
+//   2027-01-01 作業員W2（#2225・朝の鎖 EXAM_TAKEUCHI_MORNING_STEP）: 翌8時→翌9時まで（朝の鎖の窓 JST 4:00〜8:59 と同じ・営業時間 9〜22時の全部の行の読みはしないまま）。
+//   8時のままだと、列が空くのが8時台の朝は朝の鎖の一番後のこの段が「夜だけ」で書かずに終わり、その晩の数が抜けた
+export function nightOkJst(nowMs = Date.now()): boolean { const h = new Date(nowMs + 9 * 3600e3).getUTCHours(); return h >= 22 || h < 9; }
 
 /** 記録の番の窓（問3 ア: お客様の番から12時間以内を「その番の一手」とみなす・広げない） */
 export const RECORD_TURN_WINDOW_MS = 12 * 3600_000;

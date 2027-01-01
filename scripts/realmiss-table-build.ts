@@ -17,7 +17,7 @@
 //   型の字: --types=scripts/brain-exam/realmiss-types-1202-1219.json（見張りの id → 型の字・無い番は "-"）
 //   竹内さんの番だけ（2027-01-01 作業員W2・台帳 #2225・統括役 01/01 16時台の答え 問1〜3 ア）: … --writer=takeuchi --since=2026-08-01 --until=2026-08-31 [--cap=60] [--guards=60] [--apply]
 //     書き手＝見張りの札（verdict_detail.staff_writer）→ 無ければ番の後48時間の最初のスタッフの送信の messages.staff_writer（sure だけ・writer-labels と同じ）。
-//     テストの会話は竹内さんの番に数えない。窓の名は <MMDD-MMDD>@takeuchi（--roll の窓の始まりを動かさない）。messages を読むので 22時〜翌8時だけ。
+//     テストの会話は竹内さんの番に数えない。窓の名は <MMDD-MMDD>@takeuchi（--roll の窓の始まりを動かさない）。messages を読むので 22時〜翌9時だけ。
 //     外れの問題は1晩に新しく作るのが --cap（既定 60）まで・薄い場面（表の行の少ない場面）を先に。上限の外は「上限で次の晩へ」（held）＝次の晩に同じ窓を回すと続きを作る。
 //     守りは窓に --guards（既定 60）まで・上限の外の合っていた番は unpicked（種ができるまで分けていない扱い・問2 ア）。
 //   どの窓でも、竹内さんの番1つずつの行き先（問題・守り・訳付きの外し・held・unpicked）を表の窓の takeuchi に残す（物差し exam_takeuchi:coverage の分母と分子・scripts/audit-exam-takeuchi.ts）
@@ -57,7 +57,7 @@ async function main() {
   const writerMode = arg("writer");
   if (writerMode && writerMode !== "takeuchi") throw new Error(`--writer は takeuchi だけ（${writerMode}）`);
   if (writerMode && flag("roll")) throw new Error("--writer=takeuchi と --roll は一緒に使わない（竹内さんの窓は過去の月を埋める物）");
-  if (writerMode && !nightOkJst()) { console.error("--writer=takeuchi は messages を番ごとに読むので 22時〜翌8時だけ"); process.exitCode = 2; return; }
+  if (writerMode && !nightOkJst()) { console.error("--writer=takeuchi は messages を番ごとに読むので 22時〜翌9時だけ"); process.exitCode = 2; return; }
   const tkCap = Math.max(0, Math.floor(Number(arg("cap", String(TAKEUCHI_WINDOW_CAP))) || 0));
   // 竹内さんの窓（<MMDD-MMDD>@takeuchi）は --roll の窓の始まりを動かさない（rollWindowsOnly）
   const rolled = flag("roll") ? rollWindowOf(rollWindowsOnly(existsSync(TABLE_FILE) ? (JSON.parse(readFileSync(TABLE_FILE, "utf8")) as { windows?: Record<string, { until?: unknown }> }).windows : null), new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)) : null;

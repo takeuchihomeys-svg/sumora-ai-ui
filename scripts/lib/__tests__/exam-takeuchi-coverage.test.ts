@@ -112,7 +112,7 @@ try {
 } finally { rmSync(pd, { recursive: true, force: true }); }
 
 // ── 夜だけ ─────────────────────────────
-eq([nightOkJst(Date.parse("2027-01-01T13:00:00Z")), nightOkJst(Date.parse("2027-01-01T22:59:00Z")), nightOkJst(Date.parse("2027-01-01T07:00:00Z")), nightOkJst(Date.parse("2027-01-01T12:59:00Z"))], [true, true, false, false], "22時〜翌8時だけ（JST）");
+eq([nightOkJst(Date.parse("2027-01-01T13:00:00Z")), nightOkJst(Date.parse("2027-01-01T22:59:00Z")), nightOkJst(Date.parse("2027-01-01T07:00:00Z")), nightOkJst(Date.parse("2027-01-01T12:59:00Z")), nightOkJst(Date.parse("2027-01-01T23:59:00Z")), nightOkJst(Date.parse("2027-01-02T00:00:00Z"))], [true, true, false, false, true, false], "22時〜翌9時だけ（JST・朝の鎖の窓 4:00〜8:59 の 8時台も書く・9:00 は書かない）");
 
 // ── record_reach ───────────────────────
 const T = (h: number) => new Date(Date.parse("2026-09-01T00:00:00Z") + h * 3600_000).toISOString();
