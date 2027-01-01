@@ -64,8 +64,8 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
     since: "2.8.390",
     label: "送付完了の合図が来ず件数も無い待ち切れは件数不明とし、0件とみなして第2希望へ進まない",
     must: [
-      /if \(!\(_sentPartial > 0\)\) _out\.countUnknown = true;/,
-      /_unkBulk \? null/,
+      /if \(_saw\) _out\.countUnknown = true;/,
+      /var _unkBulk = !!\(!_out1 \|\| _out1\.countUnknown\);/,
     ],
     files: ["background"],
     auditBad: /batch_timeout.*枝=tier2|件数不明.*第2希望へ/,
