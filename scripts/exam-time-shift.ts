@@ -15,14 +15,16 @@
 //   ③ 弾く切り替え EXAM_TIME_SHIFT_DROP（既定 off＝数えるだけ）。on の時だけ brain-exam-add.buildProblem が作らない（この台本は何も書かない）
 //
 // 実行（夜だけ全部・昼は --sample=5 まで・DB を読まないのは --no-db）:
-//   npx tsx --env-file=.env.local scripts/exam-time-shift.ts [--exam-dir=<作業ツリー>] [--cache=<exam-cache>] [--sample=5] [--no-db] [--ids] [--json=<書き出すファイル>]
+//   npx tsx --env-file=.env.local scripts/exam-time-shift.ts [--exam-dir=<作業ツリー>] [--cache=<exam-cache>] [--sample=5] [--no-db] [--ids] [--recut] [--json=<書き出すファイル>]
+//   --recut＝切り直しの下見（書かない）: ずれた問題を recutPlanOf の切れ（お客様の後→正解の直前のお客様の通／no_burst→正解の直前のこちらの通＋afterOurs）で
+//     buildProblem に通し、作れる数・正解の文が入る数・作れない訳を数える（DB を読む量が増える＝夜だけ）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { validLabelOf, isOwnerStandard, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
 import {
-  EXAM_TIME_SHIFT_VERSION, NO_BURST_KINDS, SHIFTED_KINDS, TIME_SHIFT_KINDS, burstFirstOf, problemTimeShiftOf, tallyTimeShift, timeShiftLine, timeShiftOf,
+  EXAM_TIME_SHIFT_VERSION, NO_BURST_KINDS, SHIFTED_KINDS, TIME_SHIFT_KINDS, burstFirstOf, problemTimeShiftOf, recutPlanOf, tallyTimeShift, timeShiftLine, timeShiftOf,
   type ShiftMsg, type TimeShiftKind,
 } from "./lib/exam-time-shift";
 
@@ -93,16 +95,17 @@ async function main() {
   const rtIds = new Set(Object.values(table?.windows ?? {}).flatMap((w) => (w.rows ?? []).map((r) => String(r.id ?? ""))).filter(Boolean));
   const thoughtDir = join(cache, "thought-exam");
   const thoughtSets = existsSync(thoughtDir) ? readdirSync(thoughtDir).filter((d) => existsSync(join(thoughtDir, d, "problems.json"))) : [];
-  const shiftCache = new Map<string, { kind: TimeShiftKind; otherFirst: boolean }>();
-  async function probShift(p: Prob): Promise<{ kind: TimeShiftKind; otherFirst: boolean }> {
+  type Shifted = { kind: TimeShiftKind; otherFirst: boolean; goldAt: string | null; msgs: ShiftMsg[] };
+  const shiftCache = new Map<string, Shifted>();
+  async function probShift(p: Prob): Promise<Shifted> {
     const conv = String(p.conv ?? ""), at = String(p.at ?? "");
     const k = `${conv}|${at}`;
     const hit = shiftCache.get(k); if (hit) return hit;
-    if (!conv || !Number.isFinite(Date.parse(at)) || !sb) { const r = { kind: "no_gold" as TimeShiftKind, otherFirst: false }; shiftCache.set(k, r); return r; }
+    if (!conv || !Number.isFinite(Date.parse(at)) || !sb) { const r: Shifted = { kind: "no_gold", otherFirst: false, goldAt: null, msgs: [] }; shiftCache.set(k, r); return r; }
     const after = await readAfter(sb, conv, new Date(Date.parse(at)).toISOString());
     const s = problemTimeShiftOf(at, after, { limit: READ_N });
     const first = after.find((m) => m.sender !== "customer");
-    const r = { kind: s.kind, otherFirst: !!first && !!first.staff_writer && first.staff_writer !== "takeuchi" };
+    const r: Shifted = { kind: s.kind, otherFirst: !!first && !!first.staff_writer && first.staff_writer !== "takeuchi", goldAt: s.goldAt, msgs: after };
     shiftCache.set(k, r); return r;
   }
   if (!noDb) {
@@ -129,21 +132,25 @@ async function main() {
     const d = join(cache, dir);
     if (existsSync(d)) for (const f of readdirSync(d).filter((f) => /^run-.*\.json$/.test(f)).sort()) frsFiles.push({ dir, file: f });
   }
+  type RecutIn = { prob: Prob; goldAt: string; cutAt: string; kind: TimeShiftKind; msgs: ShiftMsg[] };
+  const frsProbs = new Map<string, Prob>(), recutFrs = new Map<string, RecutIn>();
   if (!noDb && sb) {
-    const frsCache = new Map<string, { kind: TimeShiftKind; burstNull: boolean }>();
+    const frsCache = new Map<string, { kind: TimeShiftKind; burstNull: boolean; msgs: ShiftMsg[] }>();
     let disagree = 0; const disagreeIds: string[] = [];
     const allRows: Array<{ id: string; kind: TimeShiftKind }> = [];
     for (const { dir, file } of frsFiles) {
       const run = readJson<{ items?: RunItem[]; problemsFile?: string; provider?: string; copiedFrom?: { provider?: string; label?: string } | null }>(join(cache, dir, file));
       const items = cap(run?.items ?? []);
       const probsFile = run?.problemsFile && existsSync(run.problemsFile) ? run.problemsFile : join(cache, dir, file.replace(/^run-/, "problems-"));
-      const full = new Map((readJson<Prob[]>(probsFile) ?? []).map((p) => [p.id, String(p.conv ?? "")]));
+      const fp = readJson<Prob[]>(probsFile) ?? [];
+      const full = new Map(fp.map((p) => [p.id, String(p.conv ?? "")]));
+      for (const p of fp) if (!frsProbs.has(p.id)) frsProbs.set(p.id, p);
       const rows = await pool(items, 3, async (it) => {
         const conv = full.get(it.id) ?? "";
         const k = `${conv}|${it.at}|${it.custAt}`;
         let r = frsCache.get(k);
         if (!r) {
-          if (!conv) r = { kind: "no_gold", burstNull: false };
+          if (!conv) r = { kind: "no_gold", burstNull: false, msgs: [] };
           else {
             const sendIso = new Date(Date.parse(it.at)).toISOString();
             const prev = await readPrev(sb, conv, sendIso);
@@ -152,11 +159,12 @@ async function main() {
             // 間の通が読んだ数より多い番は、切れから送信までを読み直す（間は全部こちらの通＝no_burst は決まっている・追客か他の人の後かを決めるため）
             if (truncated) { msgs = await readBetween(sb, conv, new Date(cut).toISOString(), sendIso); truncated = msgs.length >= BETWEEN_N; }
             const s = timeShiftOf({ cutAt: it.custAt, goldAt: it.at, msgs, truncated });
-            r = { kind: s.kind, burstNull: burstFirstOf(prev) === null };
+            r = { kind: s.kind, burstNull: burstFirstOf(prev) === null, msgs };
           }
           frsCache.set(k, r);
         }
         if ((r.kind === "aligned" || r.kind === "cust_after" || NO_BURST_KINDS.has(r.kind)) && r.burstNull !== NO_BURST_KINDS.has(r.kind)) { disagree++; disagreeIds.push(it.id); }
+        if (SHIFTED_KINDS.has(r.kind) && conv) { const pr = frsProbs.get(it.id); if (pr && !recutFrs.has(it.id)) recutFrs.set(it.id, { prob: pr, goldAt: it.at, cutAt: it.custAt, kind: r.kind, msgs: r.msgs }); }
         return { id: it.id, kind: r.kind };
       });
       allRows.push(...rows);
@@ -178,6 +186,34 @@ async function main() {
     }
   }
 
+  // ── 切り直しの下見（--recut・書かない）: ずれた問題を recutPlanOf の切れで buildProblem に通し、作れるか・正解の文が入るかだけ数える
+  const recutLines: string[] = [];
+  const recutOut: Record<string, { n: number; ok: number; okWithGold: number; why: Record<string, number>; ids: { ok: string[]; ng: string[] } }> = {};
+  if (flag("recut") && !noDb) {
+    const { buildProblem } = await import("./brain-exam-add"); // 台本の入口（require.main）は走らない＝問題を作る部品だけ
+    const specs = new Map((readJson<Array<{ id: string } & Record<string, unknown>>>(join(examDir, "scripts/brain-exam/spec.json")) ?? []).map((x) => [x.id, x]));
+    const probIn: RecutIn[] = [];
+    for (const p of problems) {
+      const sh = shiftCache.get(`${String(p.conv ?? "")}|${String(p.at ?? "")}`);
+      if (sh && SHIFTED_KINDS.has(sh.kind) && sh.goldAt) probIn.push({ prob: (specs.get(p.id) as Prob | undefined) ?? p, goldAt: sh.goldAt, cutAt: String(p.at), kind: sh.kind, msgs: sh.msgs });
+    }
+    for (const [name, ins] of [["problems（試験の問題集）", probIn], ["frs（解き直し・id で重ねない）", [...recutFrs.values()]]] as const) {
+      const o = { n: ins.length, ok: 0, okWithGold: 0, why: {} as Record<string, number>, ids: { ok: [] as string[], ng: [] as string[] } };
+      for (const x of ins) {
+        const plan = recutPlanOf({ cutAt: x.cutAt, goldAt: x.goldAt, msgs: x.msgs, kind: x.kind });
+        if (!plan) { o.why["切り直しの案が無い"] = (o.why["切り直しの案が無い"] ?? 0) + 1; o.ids.ng.push(x.prob.id); continue; }
+        const { afterOurs: _drop, ...base } = x.prob as Record<string, unknown>;
+        const spec = { ...base, at: plan.at, ...(plan.afterOurs ? { afterOurs: true } : {}) };
+        const b = await buildProblem(spec as never, { goldAt: x.goldAt });
+        if (typeof b === "string") { const w = b.startsWith("申込の門") ? "申込の門" : b.slice(0, 24); o.why[w] = (o.why[w] ?? 0) + 1; o.ids.ng.push(x.prob.id); continue; }
+        o.ok++; o.ids.ok.push(x.prob.id);
+        if (String((b as { staffText?: string }).staffText ?? "").trim()) o.okWithGold++;
+      }
+      recutOut[name] = o;
+      recutLines.push(`切り直しの下見 ${name}: ${o.n}問 → 作れる ${o.ok}（正解の文が入る ${o.okWithGold}）・作れない ${o.n - o.ok}${Object.keys(o.why).length ? `（${Object.entries(o.why).map(([k, v]) => `${k} ${v}`).join("・")}）` : ""}`);
+    }
+  }
+
   // ── 出力
   console.log(`■ 試験の正解の時点のずれ（版 ${EXAM_TIME_SHIFT_VERSION}・切れの後 ${READ_N}通まで読む${sample ? `・試しに各組 ${sample}問` : ""}${noDb ? "・DB を読まない" : ""}）`);
   for (const o of outs) {
@@ -186,9 +222,10 @@ async function main() {
   }
   const tn = Object.values(turnJoined).reduce((a, b) => a + b, 0);
   if (tn) console.log(`  turns（番の表 ${tn}番・DB なし）: ${Object.entries(turnJoined).map(([k, v]) => `${k} ${v}`).join("・")}（no_burst＝after_other＋followup ${(turnJoined.after_other ?? 0) + (turnJoined.followup ?? 0)}）`);
+  for (const l of recutLines) console.log(`  ${l}`);
   for (const n of notes) console.log(`  注: ${n}`);
   const out = arg("json");
-  if (out) { writeFileSync(out, JSON.stringify({ v: EXAM_TIME_SHIFT_VERSION, at: new Date().toISOString(), readN: READ_N, sample, sets: outs, turns: turnJoined, notes }, null, 1)); console.log(`  書いた: ${out}`); }
+  if (out) { writeFileSync(out, JSON.stringify({ v: EXAM_TIME_SHIFT_VERSION, at: new Date().toISOString(), readN: READ_N, sample, sets: outs, turns: turnJoined, recut: recutOut, notes }, null, 1)); console.log(`  書いた: ${out}`); }
 }
 
 main().catch((e) => { console.error(String(e)); process.exit(1); });

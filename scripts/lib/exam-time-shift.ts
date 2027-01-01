@@ -107,6 +107,23 @@ export function problemTimeShiftOf(cutAt: string, after: ReadonlyArray<ShiftMsg>
   return timeShiftOf({ cutAt, goldAt: g.created_at, msgs: after, truncated: false });
 }
 
+/**
+ * 切り直しの案（下見の物・書かない）。外す代わりに、正解が切れの直後の一手になる所で切り直す。
+ *   お客様の後 → 切れを正解の直前のお客様の通へ（束の最後の通＝問題に入っていなかったお客様の通を場面に入れる）
+ *   no_burst（他の人の後・追客）→ 切れを正解の直前のこちらの通へ・afterOurs（「こちらの通の後」の番＝間のこちらの通と時の空きを場面に残す・brain-exam-add の sceneSliceOf）
+ *   ずれ無し・正解なし・届かない は null
+ */
+export type RecutPlan = { at: string; afterOurs: boolean; from: "cust_after" | "no_burst" };
+export function recutPlanOf(o: { cutAt: string; goldAt: string | null; msgs: ReadonlyArray<ShiftMsg>; kind: TimeShiftKind }): RecutPlan | null {
+  if (!o.goldAt || !SHIFTED_KINDS.has(o.kind)) return null;
+  const cut = t(o.cutAt), gold = t(o.goldAt);
+  const between = o.msgs.filter((m) => { const x = t(m.created_at); return x > cut && x < gold; }).sort((a, b) => t(a.created_at) - t(b.created_at));
+  const prev = between[between.length - 1];
+  if (!prev) return null;
+  if (o.kind === "cust_after") return prev.sender === "customer" ? { at: prev.created_at, afterOurs: false, from: "cust_after" } : null;
+  return prev.sender !== "customer" ? { at: prev.created_at, afterOurs: true, from: "no_burst" } : null;
+}
+
 /** 種類ごとの数（全部の種類を 0 から） */
 export function tallyTimeShift(kinds: ReadonlyArray<TimeShiftKind>): Record<TimeShiftKind, number> & { shifted: number; noBurst: number; n: number } {
   const c = Object.fromEntries(TIME_SHIFT_KINDS.map((k) => [k, 0])) as Record<TimeShiftKind, number>;

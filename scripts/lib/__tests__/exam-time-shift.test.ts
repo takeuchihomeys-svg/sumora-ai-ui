@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  BURST_PREV_MAX, NO_BURST_KINDS, SHIFTED_KINDS, TIME_SHIFT_BETWEEN_MAX, TIME_SHIFT_DROP_PREFIX, TIME_SHIFT_KINDS, burstFirstOf, firstStaffAfterOf, problemTimeShiftOf, tallyTimeShift, timeShiftDropOn,
+  BURST_PREV_MAX, NO_BURST_KINDS, SHIFTED_KINDS, TIME_SHIFT_BETWEEN_MAX, TIME_SHIFT_DROP_PREFIX, TIME_SHIFT_KINDS, burstFirstOf, firstStaffAfterOf, problemTimeShiftOf, recutPlanOf, tallyTimeShift, timeShiftDropOn,
   timeShiftBuildWhy, timeShiftDropWhy, timeShiftLine, timeShiftOf, type ShiftMsg, type TimeShiftKind,
 } from "../exam-time-shift";
 import { TIME_SHIFT_BUILDERS, TIME_SHIFT_CHOKE, TIME_SHIFT_EXISTING, timeShiftMapLines } from "../exam-time-shift-map";
@@ -126,6 +126,20 @@ t("弾く切り替えは既定 off（何もしない）・on の時だけずれ�
     const why = timeShiftDropWhy({ kind: k }, on);
     if (SHIFTED_KINDS.has(k)) assert.ok(why?.startsWith(`${TIME_SHIFT_DROP_PREFIX}: `), k); else assert.equal(why, null, k);
   }
+});
+
+t("切り直しの案: お客様の後→正解の直前のお客様の通（afterOurs なし）・no_burst→正解の直前のこちらの通＋afterOurs・切り直した切れではずれ無し", () => {
+  const ms1 = [c(0), c(3), c(4), s(9)];
+  const p1 = recutPlanOf({ cutAt: at(0), goldAt: at(9), msgs: ms1, kind: "cust_after" });
+  assert.deepEqual(p1, { at: at(4), afterOurs: false, from: "cust_after" });
+  assert.equal(timeShiftOf({ cutAt: p1!.at, goldAt: at(9), msgs: ms1 }).kind, "aligned");
+  const ms2 = [c(0), s(5, "employee"), s(7), s(7 + H24)];
+  const p2 = recutPlanOf({ cutAt: at(0), goldAt: at(7 + H24), msgs: ms2, kind: "followup" });
+  assert.deepEqual(p2, { at: at(7), afterOurs: true, from: "no_burst" });
+  assert.equal(timeShiftOf({ cutAt: p2!.at, goldAt: at(7 + H24), msgs: ms2 }).kind, "aligned");
+  for (const k of ["aligned", "no_gold", "too_far"] as const) assert.equal(recutPlanOf({ cutAt: at(0), goldAt: at(9), msgs: ms1, kind: k }), null, k);
+  assert.equal(recutPlanOf({ cutAt: at(0), goldAt: null, msgs: ms1, kind: "cust_after" }), null);
+  assert.equal(recutPlanOf({ cutAt: at(0), goldAt: at(9), msgs: ms1, kind: "after_other" }), null, "種類と間の形が合わない時は案を出さない");
 });
 
 async function buildWhyChecks() {
