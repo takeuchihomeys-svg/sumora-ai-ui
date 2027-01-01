@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { STAGED_SWITCHES } from "../../app/lib/switch-stage";
 import type { Stage } from "../../app/lib/rollout";
 import { foundationNowLines, foundationNowOf, FOUNDATION_NOW_DAYS, FOUNDATION_NOW_STAGES, type FnEvent, type FnItem, type FnSwitchStage, type FoundationNowRow } from "./foundation-now";
+import { fetchAllRowsResult } from "./fetch-all-rows";
 
 const ITEM_COLS = "id,title,stage,origin,priority,owner,switch_name,kb_ids,created_at";
 export const stageText = (s: Stage): string => (s.kind === "pct" ? `pct:${s.pct}` : s.kind);
@@ -45,7 +46,8 @@ export async function foundationNowFromDb(sb: SupabaseClient, o: { nowMs?: numbe
   const nowMs = o.nowMs ?? Date.now();
   const days = o.days ?? FOUNDATION_NOW_DAYS;
   const since = new Date(nowMs - days * 86_400_000).toISOString();
-  const ev = await sb.from("work_item_events").select("item_id,at,to_stage,from_stage,kind").gte("at", since).in("to_stage", [...FOUNDATION_NOW_STAGES]).order("at", { ascending: false }).limit(1000);
+  // 2027-01-02 作業員W1: .limit(1000) は 1,000行で黙って切れる（試験 supabase-limit-guard が止めた）→頁で全部読む（7日の移りは 100行ほど・上限 20,000）
+  const ev = await fetchAllRowsResult<FnEvent>((a, b) => sb.from("work_item_events").select("item_id,at,to_stage,from_stage,kind").gte("at", since).in("to_stage", [...FOUNDATION_NOW_STAGES]).order("at", { ascending: false }).order("id", { ascending: false }).range(a, b), { max: 20_000, label: "work_item_events" });
   if (ev.error) throw new Error(`work_item_events: ${ev.error.message}`);
   const events = (ev.data ?? []) as FnEvent[];
   const items = new Map<number, FnItem>();
@@ -55,7 +57,7 @@ export async function foundationNowFromDb(sb: SupabaseClient, o: { nowMs?: numbe
     if (error) throw new Error(`work_items: ${error.message}`);
     for (const r of (data ?? []) as FnItem[]) items.set(r.id, r);
   }
-  const made = await sb.from("work_items").select(ITEM_COLS).gte("created_at", since).in("stage", [...FOUNDATION_NOW_STAGES]).limit(1000);
+  const made = await fetchAllRowsResult<FnItem>((a, b) => sb.from("work_items").select(ITEM_COLS).gte("created_at", since).in("stage", [...FOUNDATION_NOW_STAGES]).order("id").range(a, b), { max: 20_000, label: "work_items（作った時から）" });
   if (made.error) throw new Error(`work_items（作った時から）: ${made.error.message}`);
   for (const r of (made.data ?? []) as FnItem[]) items.set(r.id, r);
   const all = [...items.values()];
