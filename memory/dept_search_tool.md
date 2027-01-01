@@ -13,6 +13,11 @@
 - **試験**: `action-playbook.test.ts`（型が複数なら本当の揺れ・型が1つなら抜けに出さない・型の数が無い旧い束は従来どおり）、`learn-flow-steps.test.ts`（値の判定・値だけ違う2回は型1通り・順番が違えば型2通り）、`playbook-step-grasp.test.ts`（🕒 予告を手にしない・未分類に出さない）、`learn-supervisor-scenes.test.ts`（迷いは欄を並べ替えて見る）。`npx tsc --noEmit` 0。
 - **反映**: `PLAYBOOK_BUILD_V=47` で Vercel の `refreshPlaybookIfStale` が次回の束の読みで作り直す（自動）。拡張の版は変わらない。実機・本番の手順書の作り直し・抜けの再監査（`scripts/check-playbook-sync.ts`）は未確認。
 
+## 2027-01-01 土台強化（続）: 駅名（〜駅で終わらない「布施」等）を選択ラベルのタグで値と判定
+- **症状**: 上の「順番を型で数える」で `isVariantValue`／`normalizePlaybookSteps` は駅名を「〜駅」という名前の形でしか値と見ていなかった。実データの駅の録画は `左の布施｜label.one_station` のように「駅」で終わらない名前（布施・梅田・難波）もあるため、①駅名の違いを「型の違い（迷い）」と誤認（`variant_types` が増える）し、②手順書で「未分類（布施）」が出る、という2つの取りこぼしが残っていた。
+- **直し**: ①`learn-flow-steps.ts` の `isVariantValue` ②`action-playbook.ts` の `normalizePlaybookSteps` の両方で、飾りを落とす**前に**選択ラベルのタグ（`｜label.one_station`／`one_line`／`one_city`／`one_town`）を見て値と判定（タグが付いていれば駅・沿線・区・町の選択＝値）。欄の語（「駅の設定へ進む」など）はタグが付かないので誤らない。
+- **試験**: `learn-flow-steps.test.ts`（「布施」「梅田」がタグで値・駅名が違う2回でも型1通り）、`action-playbook.test.ts`（「布施｜label.one_station」が未分類に出ない・values_dropped=1）。`npx tsc --noEmit` 0。
+
 ## 2027-01-01 拡張 2.8.401（最終客の送付後「一括完了」が消えず「全員完了」が出るように）
 - **症状**: 竹内さん「自動、二人で回したけどこれちゃんとできてたかな？今の部分終わった後でさ、ちゃんと完了したってならへんのはなんでなん？物件取得してる最中にずっと出てる部分なんだろう？」。自動2人（#1821 1人目・#1822 優海）の実測で、検索・送付・リセットは完走（#1821 sent=4／#1822 全14室が送付済みで sent=0）しているのに、パネルが「一括2人 全員完了」にならず、「物件を取得している最中」のまま残った。
 - **本番DBの実データ**: run 1822（2.8.400・優海=2/2）。`dl:all_sent_done`→`dl:loop_advance 客完了・一括末（2/2）いま=優海`（最終客と認識）→`reset_press 押した`→`reset_settled 押して31秒待った→空を確認（完了）`→`kick_advance_finished 送付済みのあと一括ループが途切れていた→kick_end:batch_done_no_loop・結果は残して回を閉じる`→`finish ok`。裏の見張りが**強制で**回を閉じていた（＝自然に「完了」へ進めていなかった証拠）。

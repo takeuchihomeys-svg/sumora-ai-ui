@@ -44,6 +44,8 @@ console.log("■ 欄の名前（人が読む形・連続の畳み）");
   ok("間取りの値を外し、同じ欄の連続は1つにする", d.steps.join(" > ") === "賃料（下限） > 間取りの欄（チェック）", d.steps.join(" > "));
   const u = normalizePlaybookSteps(["所在地絞り込み＋", "千林", "city_code[]"]);
   ok("分からない名前は『未分類』として残す（黙って消さない）", u.steps.some((s) => s.startsWith("未分類")) && u.unknown.length === 1, u.steps.join(" > "));
+  const st = normalizePlaybookSteps(["沿線・駅絞り込み＋", "布施｜label.one_station", "station_id[]", "駅の設定へ進む"]);
+  ok("駅名（〜駅で終わらない「布施」）はタグで値と判定し『未分類』に出さない", !st.steps.some((s) => /布施/.test(s)) && st.unknown.length === 0 && st.values_dropped === 1, st.steps.join(" > ") + " / values=" + st.values_dropped);
 }
 
 console.log("■ 場面の手順（束の scene_flows から）");

@@ -650,7 +650,11 @@ export function normalizePlaybookSteps(steps: ReadonlyArray<string>): {
   const unknown: string[] = [];
   let values_dropped = 0;
   for (const raw of steps) {
-    const n = cleanPlaybookName(String(raw ?? ""));
+    const s = String(raw ?? "");
+    // 選択ラベル（｜label.one_station / one_line / one_city / one_town）は値。駅名は「布施」など「駅」で終わらない名前もあるため、
+    //   タグで拾う（名前の形だけだと「未分類」になる・2.8.401 土台強化）。
+    if (/｜label\.one_(?:station|line|city|town)(?:[^a-zA-Z0-9_]|$)/.test(s)) { values_dropped++; continue; }
+    const n = cleanPlaybookName(s);
     if (!n) continue;
     if (PLAYBOOK_MARKER_RE.test(n)) continue;
     if (isPlaybookValue(n)) { values_dropped++; continue; }

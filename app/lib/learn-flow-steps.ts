@@ -404,7 +404,12 @@ function med(a: number[]): number | null {
  *     形だけで値かどうかを決める（欄の名前は「絞り込み」「設定」「確定」「[]」等の形なので当たらない）。
  */
 export function isVariantValue(raw: string): boolean {
-  const n = String(raw ?? "")
+  const s = String(raw ?? "");
+  // 選択ラベル（｜label.one_station / one_line / one_city / one_town）は「このお客様が選んだ駅・沿線・区・町」＝値。
+  //   実測: 駅名は「布施」「梅田」「難波」のように「駅」で終わらない名前もあるため、名前の形（〜駅）だけでは拾えない。
+  //   タグが付いている時点で値と決める（欄の語「駅の設定へ進む」「沿線・駅絞り込み＋」などはタグが付かないので誤らない）。
+  if (/｜label\.one_(?:station|line|city|town)(?:[^a-zA-Z0-9_]|$)/.test(s)) return true;
+  const n = s
     .replace(/^(左の|右の|上の|下の|中央の)/, "")
     .replace(/｜[^｜]*$/, "")
     .replace(/🧠\d+通す$/u, "")

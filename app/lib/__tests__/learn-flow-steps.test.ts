@@ -237,6 +237,7 @@ console.log("\n■ ⑫ 順番の型の数（variant_types）: 値の違いと本
   // 値の判定（単体）
   ok("区の名前は値", isVariantValue("大阪市西区") && isVariantValue("大阪市西区｜label.one_city"));
   ok("駅名は値", isVariantValue("中津駅") && isVariantValue("左の中津駅｜label.one_station"));
+  ok("駅名（〜駅で終わらない）もタグで値", isVariantValue("布施｜label.one_station") && isVariantValue("左の布施｜label.one_station") && isVariantValue("梅田｜label.one_station"));
   ok("沿線名は値", isVariantValue("大阪メトロ谷町線") && isVariantValue("大阪メトロ谷町線｜label.one_line"));
   ok("間取り・数字は値", isVariantValue("2K") && isVariantValue("10万円") && isVariantValue("10分") && isVariantValue("100㎡"));
   ok("欄の名前は値にしない", !isVariantValue("city_code[]") && !isVariantValue("所在地絞り込み＋") && !isVariantValue("駅の設定へ進む") && !isVariantValue("確定してリストへ") && !isVariantValue("沿線・駅絞り込み＋"));
@@ -249,10 +250,10 @@ console.log("\n■ ⑫ 順番の型の数（variant_types）: 値の違いと本
   ok("値が違うだけなら variants は2通り", byWard?.variants === 2, byWard?.variants);
   ok("型は1通り（値の違いを除く）", byWard?.variant_types === 1, byWard?.variant_types);
 
-  // 駅名だけ違う2回 → 型は1通り
+  // 駅名だけ違う2回 → 型は1通り（「駅」で終わらない駅名「布施／梅田」もタグで値と判定）
   const byStation = learnSceneFlows([
-    [H("click:沿線・駅絞り込み＋", 1000), H("click:大阪メトロ谷町線｜label.one_line", 2000), H("click:route_id[]", 2100), H("click:駅の設定へ進む", 3000), H("click:中津駅｜label.one_station", 4000), H("click:station_id[]", 4100), H("click:確定してリストへ", 5000)],
-    [H("click:沿線・駅絞り込み＋", 1000), H("click:大阪メトロ谷町線｜label.one_line", 2000), H("click:route_id[]", 2100), H("click:駅の設定へ進む", 3000), H("click:東梅田駅｜label.one_station", 4000), H("click:station_id[]", 4100), H("click:確定してリストへ", 5000)],
+    [H("click:沿線・駅絞り込み＋", 1000), H("click:大阪メトロ谷町線｜label.one_line", 2000), H("click:route_id[]", 2100), H("click:駅の設定へ進む", 3000), H("click:布施｜label.one_station", 4000), H("click:station_id[]", 4100), H("click:確定してリストへ", 5000)],
+    [H("click:沿線・駅絞り込み＋", 1000), H("click:大阪メトロ谷町線｜label.one_line", 2000), H("click:route_id[]", 2100), H("click:駅の設定へ進む", 3000), H("click:梅田｜label.one_station", 4000), H("click:station_id[]", 4100), H("click:確定してリストへ", 5000)],
   ]).find((f) => f.scene === "station");
   ok("駅が違うだけなら variants は2通り", byStation?.variants === 2, byStation?.variants);
   ok("駅の場面も型は1通り", byStation?.variant_types === 1, byStation?.variant_types);
