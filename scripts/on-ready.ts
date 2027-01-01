@@ -24,7 +24,7 @@ import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load";
 import { isOwnerStandard, validLabelOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
 import { offSwitchesInDir } from "./lib/switch-mark-coverage";
-import { loadAllAllowlists } from "./audit-switch-marks";
+import { loadAllAllowlists, coveredSwitches } from "./audit-switch-marks";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
 import { effectSourceCounts, EFFECT_TARGET_SOURCES, EFFECT_TARGET_SOURCE_JA } from "./lib/effect-targets";
@@ -147,8 +147,9 @@ async function main() {
   const allow = loadAllAllowlists(); // 2027-01-02 作業員W2（問1＝ア）: 許しは2枚（11/27 の env で読む形・01/02 の段で読む既定 off）
   const markless = rs.filter((r, i) => r.candidate && !facts[i].mark && r.switchName);
   const inApp = new Set(markless.map((r) => r.switchName!).filter((n) => new RegExp(`(?<![A-Z0-9_])${n}(?![A-Z0-9_])`).test(code)));
+  const covered = coveredSwitches();
   const guards = new Map<MarkGuard, number>();
-  for (const r of markless) { const g = markGuardOf(r.switchName!, { allow, envChecked, stagedRead, inApp }); guards.set(g, (guards.get(g) ?? 0) + 1); }
+  for (const r of markless) { const g = markGuardOf(r.switchName!, { allow, envChecked, stagedRead, inApp, covered }); guards.set(g, (guards.get(g) ?? 0) + 1); }
   console.log(`  候補の印なし ${markless.length} の訳: ${[...guards].sort((a, c) => c[1] - a[1]).map(([g, n]) => `${MARK_GUARD_JA[g]} ${n}`).join("・")}`);
   console.log(`  材料: switch-life ${life.size}・効きの判定 ${eff.size}・正解の札 ${labels ? Object.keys(labels.labels ?? {}).length : "読めない"}・問題 ${problems?.length ?? "読めない"}・第2の竹内の見立て ${st2.size}・確認待ちのスイッチ ${pending.size}・影で負け ${shadow.size}・段が効かない ${hold.size}・正解の時点 ${shifts ? `読んだ ${[...shifts.values()].filter((x) => x != null).length}/${goldIds.length}（ずれ ${[...shifts.values()].filter((x) => (x ?? 0) > 0).length}）` : "読んでいない（--timing）"}`);
   console.log(`  今の門が見ている点検: ${ON_GATE_MAP.map((g) => `${g.id}=${[...g.sees.map((c) => ON_CHECK_MARK[c]), ...g.partial.map((c) => `(${ON_CHECK_MARK[c]})`)].join("") || "なし"}`).join("・")}`);

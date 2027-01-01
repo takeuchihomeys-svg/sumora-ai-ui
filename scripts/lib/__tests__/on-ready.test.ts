@@ -206,7 +206,12 @@ t("印が無い訳: 許し → env の点検 → 段で読む → app に無い 
   assert.equal(markGuardOf("D_SW", o), "staged_outside");
   assert.equal(markGuardOf("E_SW", o), "other");
   assert.equal(markGuardOf("F_SW", o), "not_in_app");
-  for (const k of ["allowlist", "staged_outside", "env_checked", "not_in_app", "other"] as const) assert.ok(MARK_GUARD_JA[k], k);
+  for (const k of ["allowlist", "covered_other", "staged_outside", "env_checked", "not_in_app", "other"] as const) assert.ok(MARK_GUARD_JA[k], k);
+  // 2027-01-02: 印の点検で印あり（書き手の表など）の物は「段で読む・印も許しも無い」と読まない・app に無ければ app に無い
+  const o2 = { ...o, covered: new Set(["D_SW", "G_SW"]) };
+  assert.equal(markGuardOf("D_SW", o2), "covered_other");
+  assert.equal(markGuardOf("G_SW", o2), "not_in_app");
+  assert.equal(markGuardOf("A_SW", o2), "allowlist", "許しが先");
 });
 
 t("外の訳の名簿と onOutOf の返す字がそろう", () => {
