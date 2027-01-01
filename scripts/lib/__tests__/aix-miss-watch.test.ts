@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/aix-miss-watch.test.ts — 2026-12-25 作業員W1（台帳 #1727）本番の見張りの外れ1番 → aix-miss-layer の入力（純関数）
 //   実行: npx tsx scripts/lib/__tests__/aix-miss-watch.test.ts
 //   値は全部つくり物（会話の id・時刻・AIX の種類だけ）。窓（後72時間・前14日）・その番の押下を後に入れない・書き手・見ていない欄の区別を見る。
-import { watchMissInput, watchWriterOf, type WatchMissRow, type PressRow, type DecisionRow } from "../aix-miss-watch";
+import { watchMissInput, watchWriterOf, watchConditionOf, type WatchMissRow, type PressRow, type DecisionRow } from "../aix-miss-watch";
 import { aixMissLayerOf } from "../../../app/lib/aix-miss-layer";
 
 let pass = 0, fail = 0;
@@ -67,6 +67,21 @@ b = watchMissInput(row({ should_be: { key: "viewing_invite", via: "hand", match:
 t("手書きがブレインと違う AIX → staffHandAix", b.input.staffHandAix === "viewing_invite");
 t("外れの種類でない番は null", watchMissInput(row({ aix_verdict: "same" }), dec, [], vocab) === null && watchMissInput(row({ aix_verdict: null }), dec, [], vocab) === null);
 t("書き手の3つ", watchWriterOf("takeuchi") === "竹内さん" && watchWriterOf("employee") === "従業員" && watchWriterOf(null) === "不明");
+
+// 2027-01-01 作業員W1（#2217）: 種類によらない欄（前の14日・塊・時間・段）は一致の番（比べの側）にも組む。外れの番は watchMissInput と同じ値
+console.log("■ 種類によらない欄（watchConditionOf・#2217）");
+{
+  const ps = [press(0.5, "estimate_sheet"), press(-30, "property_send"), press(-400, "condition_hearing"), press(-2, "viewing_invite", { conversation_id: "conv-b" })];
+  const hitRow = row({ aix_verdict: "same", verdict: "same", blocks: { empty: ["sentProps"], chars: { customerState: 10 }, customerStage: "viewed" } });
+  const c = watchConditionOf(hitRow, dec, ps);
+  t("一致の番（aix_verdict same）にも組める（watchMissInput は null）", !!c && watchMissInput(hitRow, dec, ps, vocab) === null);
+  t("前は14日まで・同じ会話だけ・その番より後は入れない", JSON.stringify(c?.before) === JSON.stringify([{ act: "aix:property_send", h: 30 }]));
+  t("段と時間と塊", c?.brainPhase === "proposing" && c?.customerStage === "interested" && c?.timing?.stale === false && (c?.blocks?.empty ?? []).includes("sentProps"));
+  const m = watchMissInput(row(), dec, ps, vocab)!, c2 = watchConditionOf(row(), dec, ps)!;
+  t("外れの番は watchMissInput と同じ値（前・塊・時間・段）", JSON.stringify([m.input.before, m.input.blocks, m.input.timing, m.input.brainPhase, m.input.customerStage]) === JSON.stringify([c2.before, c2.blocks, c2.timing, c2.brainPhase, c2.customerStage]));
+  t("判断の記録が無い番: 段は塊の customerStage・ブレインの段は null", (() => { const x = watchConditionOf(hitRow, null, ps); return x?.brainPhase === null && x?.customerStage === "viewed"; })());
+  t("番の時刻が読めない番は null", watchConditionOf(row({ customer_turn_at: "x" }), dec, ps) === null);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
