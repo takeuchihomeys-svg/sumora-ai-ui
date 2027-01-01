@@ -34,10 +34,13 @@ const calls = { openai: 0, deepseek: 0, anthropic: 0 };
 const dsBodies: string[] = [];
 let seq = 0;
 const okJson = (o: unknown) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+// 2027-01-02 作業員W1（#2193 案1 の後の直し）: OpenAI の答えを読める JSON の作り文にする。案1（449c199d1）から録音は読めない答えを
+//   戦略の層の1番目の鍵（layer1）に残さない＝前の作り文（JSON でない字）では brain_full の layer1 が書かれず「録音」の試験が 1 ng のままだった。
+//   この試験が見たいのは「網に当たらない番は今まで通り録る（layer1 も）」なので、答えを読める形にして layer1 の書きも見続ける
 const stub = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
   const body = String(init?.body ?? "");
-  if (url.includes("api.openai.com")) { calls.openai++; seq++; let m = ""; try { m = String((JSON.parse(body) as { model?: string }).model); } catch { /* */ } return okJson({ id: `oa-${seq}`, model: m, choices: [{ message: { content: `作り文の答え OA${seq}` }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1 } }); }
+  if (url.includes("api.openai.com")) { calls.openai++; seq++; let m = ""; try { m = String((JSON.parse(body) as { model?: string }).model); } catch { /* */ } return okJson({ id: `oa-${seq}`, model: m, choices: [{ message: { content: JSON.stringify({ 作り文: `答え OA${seq}` }) }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1 } }); }
   if (url.includes("api.deepseek.com")) { calls.deepseek++; seq++; dsBodies.push(body); return okJson({ id: `ds-${seq}`, model: "deepseek-v4-pro", choices: [{ message: { content: `作り文の答え DS${seq}` }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 1 } }); }
   if (url.includes("api.anthropic.com")) { calls.anthropic++; return okJson({ content: [{ type: "text", text: "ok" }], usage: { input_tokens: 10, output_tokens: 1 } }); }
   return okJson([]);
