@@ -2,11 +2,13 @@
 // 実行: npx tsx scripts/lib/__tests__/realmiss-candidates.test.ts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
+import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, ledgerNowLinesOf, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
 import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, NET_STOP_WHY, reportLines, rowVerdictOf, sumLine, stageDiffOf, STAGE_DIFF_WHY, tallyRows, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
+/** 前の読み方（next_step の全文）で当たった言い方（realmiss-candidates の HUMAN_WAIT_RE と同じ字・#2264 の試験で「前は待ちだった」を確かめる） */
+const HUMAN_WAIT_ANY = /画面で確かめ|画面で確認|YUMA\s*で\s*(?:見て|確かめ|目読み|確認)|見てから\s*on|竹内さんの確認待ち|竹内さんが確かめ|竹内さんに見て|竹内さんの(?:答え|判断|決め)(?:を)?待|竹内さんに(?:聞いて|聞く|確認中)|答え待ち/i;
 
 // ─── 候補 ───
 const facts = (o: Partial<CandFacts> = {}): CandFacts => ({
@@ -30,6 +32,54 @@ t("② 次の一手が竹内さんの答え待ち・YUMA で見てから on も�
   humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", next_step: "12/13 main。竹内さんの答え待ち: 申込の前の確かめの線" } }), undefined)?.includes("#9") === true
   && humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", blocker: "YUMA で見てから on" } }), undefined) !== null
   && humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", next_step: "目読み誤り0を確かめた（済み）" } }), undefined) === null);
+{
+  // 2027-01-02 作業員W1（#2264・統括役の決め ア）: 竹内さん待ちに読むのは 段 waiting_owner・止まりの欄・次の一手の今の行（頭の1行／時刻の一番新しい1行）だけ。
+  //   文は作った物（本番の台帳の文は入れない）。01/01 の候補の7本は id と「古い行だけに待つ言葉がある」形だけを使う
+  const NOW = Date.parse("2027-01-02T04:00:00+09:00");
+  const L = (id: number, o: { stage?: string; blocker?: string | null; next_step?: string | null }) => ci({ ledger: { id, stage: o.stage ?? "built_off", blocker: o.blocker ?? null, next_step: o.next_step ?? null } });
+  const w = (id: number, o: Parameters<typeof L>[1]) => humanWaitWhy(L(id, o), undefined, NOW);
+  // 悪い入力を止める自己点検（統括役の頼みの3つ）
+  t("自己点検: 古い行だけに待ちの字がある → 待ちにしない",
+    w(9, { next_step: "[01/01 10:00 作業員W1] 試験の結果を書いた（悪化0）\n[12/30 12:00 作業員W1] 竹内さんの答え待ち（選択の広げ方）" }) === null);
+  // 2027-01-02 統括役の決め イ: 止まりの欄は「竹内さん」の字か人の確かめの言い方がある時だけ待ち。時刻だけの「待ち:」は試験の時刻を待つ決まった形＝待ちにしない
+  t("自己点検: 止まりの欄の時刻だけの「待ち:」→ 待ちにしない（今の #2003 の形・昼の束の形・全角の：も）",
+    w(2003, { stage: "testing", blocker: "待ち: 01/03 08:00 rt-on-0102 の答案の route_fit の印（直しが main に入った後の晩）", next_step: "[01/02 04:32 統括役] 段はそのまま" }) === null
+    && w(9, { blocker: "待ち: 01/02 14:00 昼の束で合流してから" }) === null && w(9, { blocker: "待ち：01/03 朝の数" }) === null);
+  t("自己点検: 止まりの欄に「竹内さん」の字がある → 待ち（#1771 の形・次の一手が進んでいても）",
+    /#1771 の止まり「竹内さんの答え 4b4a9eac/.test(w(1771, { stage: "testing", blocker: "竹内さんの答え 4b4a9eac（作った表を残して毎朝使うか）", next_step: "[01/02 03:00 作業員W1] 作った" }) ?? "")
+    && w(9, { blocker: "竹内さんの答え待ち: 問い abcd1234" }) !== null && w(9, { blocker: "待ち: 01/03 08:00 竹内さんの実機の確かめ" }) !== null);
+  t("自己点検: 止まりの欄の人の確かめの言い方（YUMA で見てから on）→ 待ち", w(9, { blocker: "YUMA で見てから on" }) !== null);
+  t("自己点検: 段が waiting_owner → 待ち（次の一手が進んでいても）",
+    /waiting_owner/.test(w(9, { stage: "waiting_owner", next_step: "[01/02 03:00 作業員W1] 作った" }) ?? ""));
+  // 今の行の決まり
+  t("今の行: 並びが新しい順でなくても時刻の一番新しい1行を読む（#104・#1964 の形）",
+    w(9, { next_step: "[12/31 07:36 統括役] 数えた\n[12/31 11:02 統括役] 竹内さんの答え待ち（締めの形）\n[12/31 03:14 作業員W1] 作った" }) !== null
+    && w(9, { next_step: "[12/31 07:36 統括役] 竹内さんの答え待ち（締めの形）\n[12/31 11:02 統括役] 答えが来た→段を決める\n[12/31 03:14 作業員W1] 作った" }) === null);
+  t("今の行: 年をまたいでも新しい方（01/01 が 12/25 より新しい）",
+    ledgerNowLinesOf("[12/25 19:40 統括役] 竹内さんに聞く\n[01/01 19:33 統括役] 承認済みで順番待ち", NOW).join("") === "[01/01 19:33 統括役] 承認済みで順番待ち"
+    && w(9, { next_step: "[12/25 19:40 統括役] 竹内さんに聞く\n[01/01 19:33 統括役] 承認済みで順番待ち" }) === null);
+  t("今の行: 頭の【線】の行は読まない（線の中の字で待ちにしない）",
+    w(9, { next_step: "【線】竹内さんの答え待ちの数 = 0\n[01/01 10:00 作業員W1] 作った" }) === null
+    && ledgerNowLinesOf("【線】x:y = 0\n[01/01 10:00 作業員W1] 作った", NOW)[0] === "[01/01 10:00 作業員W1] 作った");
+  t("今の行: 頭に時刻の印が無い時は頭の1行も読む（古さが分からない＝待ちのまま）",
+    w(9, { next_step: "12/13 main。竹内さんの答え待ち: 確かめの線\n[12/26 16:37 統括役] 柱の子へ" }) !== null
+    && ledgerNowLinesOf("頭の文\n[12/26 16:37 統括役] 柱の子へ", NOW).length === 2);
+  t("今の行: 時刻の印の無い古い行（頭でない）は読まない",
+    w(9, { next_step: "[01/01 10:00 作業員W1] 作った\n前の持ち主の書き残し: 竹内さんの答え待ち" }) === null);
+  t("今の行: 「\\n」の2字でくっついた時刻付きの行も分ける（stampedLines と同じ）",
+    ledgerNowLinesOf("[12/30 10:00 作業員W1] 竹内さんの答え待ち\\n[01/01 09:00 統括役] 答えが来た", NOW).join("") === "[01/01 09:00 統括役] 答えが来た");
+  t("今の行: 空・【線】だけは読む行が無い（待ちにしない）", ledgerNowLinesOf(null, NOW).length === 0 && ledgerNowLinesOf("【線】a:b = 1", NOW).length === 0 && w(9, { next_step: "" }) === null);
+  // 01/01 の候補の実物の7本（id と形だけ）: 待つ言葉は済んだ古い行だけ・頭は新しい進み
+  const old7: Array<[number, string]> = [[440, "竹内さんに聞く"], [598, "#1771 の答え待ち"], [1516, "問いの答え待ち"], [1664, "YUMA の画面で確かめ"], [1927, "竹内さんの答え待ち"], [1943, "統括役の答え待ち"], [2003, "答え待ち・触らない"]];
+  for (const [id, word] of old7) {
+    const ns = `[01/01 19:00 統括役] 進みの1行\n[12/25 19:40 統括役] ${word}\n[12/20 10:00 作業員W1] 作った`;
+    t(`01/01 の #${id}: 古い行だけの「${word}」は待ちにしない（全文を読む前の形では待ちだった）`, w(id, { stage: id === 440 || id === 1664 ? "todo" : "testing", next_step: ns }) === null && HUMAN_WAIT_ANY.test(ns));
+  }
+  t("01/01 の #2003: 止まりの欄が時刻だけの「待ち:」でも、次の一手の古い行の「答え待ち」でも待ちにしない",
+    w(2003, { stage: "testing", blocker: "待ち: 01/01 08:00 晩の答案の印", next_step: "[12/31 06:58 統括役] 束に合わせた\n[12/30 10:00 作業員W1] 答え待ち・触らない" }) === null);
+  const inc = classifyCandidate(L(1943, { stage: "testing", next_step: "[01/02 04:08 統括役] 読みを受け取った\n[12/30 12:50 作業員W1] 統括役の答え待ち" }), facts())!;
+  t("古い行だけに待ちの字がある物は候補に戻る（全部 on の組に入る）", inc.cls === "候補" && inc.include);
+}
 t("② 竹内さんへの開いた質問に名前が出る物も竹内さん待ち", classifyCandidate(ci({}), facts({ ownerAsks: new Map([["BRAIN_X", "abcd1234（AIX）"]]) }))!.cls === "竹内さん待ち");
 t("③ 名前の出る一番新しいコミットが revert で悪化の印 → 外す", classifyCandidate(ci({}), facts({ latestCommit: new Map([["BRAIN_X", { sha: "eaf7e6b38aa", subject: "revert(統括役): BRAIN_X を既定 off に戻す（on の後に q057 が 0/4）" }]]) }))!.cls === "試験で悪化して戻した");
 t("③ revert でも悪化の印が無い（記録だけではなかった等）は外さない", examRevertWhy(ci({}), { sha: "c3add1757", subject: "revert(BRAIN_X #619): 既定 off に戻す（記録だけではない＝書き手に届く）" }) === null);
