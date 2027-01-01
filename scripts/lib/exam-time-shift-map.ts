@@ -42,9 +42,12 @@ export const TIME_SHIFT_EXISTING = { file: "scripts/brain-exam.ts", fn: "filterG
 /**
  * 1か所目を通らない道（2か所目でしか止まらない）: 本物の外れの表は、同じ会話で10分以内の今ある問題を使い回す（spec を書き換えない＝buildProblem を呼ばない）。
  *   今ある問題の切れが束の最初の通（customer_turn_at）に近いと、表の切れ（customer_last_at）より前で切れたまま表に入る。01/02 の数えで本物の外れの表のずれ 3問は3問とも使い回し（reused）だった
+ *   2027-01-02 作業員W1（#2256 の子・統括役の決め #2254）: 使い回す前に切れの一致（timeShiftOf）と資料の読みを見る関所を足した（guard・scripts/realmiss-table-build.ts が refuse で渡す）。
+ *     合わない他の作りの問題は使い回さずに新しく作る（buildProblem＝1か所目を通る）。自分の問題は数えるだけ。戻す REALMISS_REUSE_CHECK=off
  */
 export const TIME_SHIFT_BYPASS = [
-  { file: "scripts/lib/realmiss-table.ts", fn: "assignExisting", why: "10分以内の今ある問題を使い回す（切れの一致を見ない）", windowMs: 10 * 60_000 },
+  { file: "scripts/lib/realmiss-table.ts", fn: "assignExisting", why: "10分以内の今ある問題を使い回す（2027-01-02 から切れの一致と資料の読みを見てから・合わない他の作りの問題は新しく作る）", windowMs: 10 * 60_000,
+    guard: { file: "scripts/lib/realmiss-reuse-check.ts", fn: "reuseCutCheckOf", caller: "scripts/realmiss-table-build.ts", env: "REALMISS_REUSE_CHECK" } },
 ] as const;
 
 /** 地図の1行（画面・報告に出す形） */

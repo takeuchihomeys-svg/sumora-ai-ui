@@ -5,6 +5,7 @@
 //   ② 外れの番 → 正解（accept＝スタッフの道・mustNot＝本番の AI の違う道）。外す: 申込以降・スタッフだけが知る事の手打ち・M・?・道だけでは見えない
 //   ③ 合っていた番から守りの番を場面ごとに偏らないように選ぶ（accept＝スタッフの道・mustNot なし）
 //   ④ もう試験にある番（同じ会話・10分以内）は今の id を使う（spec は書き換えない）
+//      2027-01-02 W1（#2256 の子）: 使う前に切れの一致と資料の読みを見る（合わない他の作りの問題は使わずに新しく作る・scripts/lib/realmiss-reuse-check.ts・REALMISS_REUSE_CHECK=off で戻す）
 //   ⑤ --apply の時だけ: 問題を作り（brain-exam-add.buildProblem＝申込の門・申込の書類の手前で切る・伏せる）、伏せた後に個人の値が残れば足さない。
 //      spec.json・problems.json・共有の置き場・表のファイル（scripts/brain-exam/realmiss-table.json）を書く
 //   部品と決まりは scripts/lib/realmiss-table.ts。手順書 memory/test_protocol_brain.md（申込の書類の手前で切る・伏せる・YUMA 以外の会話に書かない）
@@ -19,6 +20,7 @@ import { createClient } from "@supabase/supabase-js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { copyGoldAtOf, REUSE_SIP_READ, reuseCandidateIdsOf, reuseCheckOn, reuseCutCheckOf, reuseSipCheckOf, reuseTallyLines, reuseVerdictOf, rowGoldAtOf, tallyReuse, type ReuseEvent, type SipProdRowLite } from "./lib/realmiss-reuse-check";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { addressNamesOf } from "../app/lib/text-mask-names";
 import { assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, rollWindowOf, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
@@ -103,7 +105,37 @@ async function main() {
   type Item = { spec: TableSpec; meta: TableMeta; reuse: string | null; mine: boolean };
   // もう試験にある問題の id を当てる（外れ→守りの順・同じ id は1つの番だけ・この作りの問題は同じ見張りの番に当てる）
   const ordered = [...missOut, ...pickGuards(guardCands, guardCands.length)];
-  const asg = assignExisting(ordered.map((o) => { const r = rowsById.get(o.meta.watchId)!; return { watchId: r.id, conv: r.conversation_id, ats: [r.customer_turn_at, r.customer_last_at ?? r.customer_turn_at] }; }), spec, (s) => isMine(specById.get(s.id)));
+  const asgItems = ordered.map((o, idx) => { const r = rowsById.get(o.meta.watchId)!; return { idx, watchId: r.id, conv: r.conversation_id, ats: [r.customer_turn_at, r.customer_last_at ?? r.customer_turn_at] }; });
+  // 2027-01-02 作業員W1（#2256 の子・統括役の決め #2254「使い回しも切れの一致を見るように直す」・KB f1083025）: 使い回しの関所。
+  //   候補ごとに ①切れの一致（W2 の exam-time-shift.timeShiftOf）②資料の読み（pickSipRowsAsOfDesc と同じ決まり＝本番のその時点の写しに読みがあるのに今の写しに無い）を見る。
+  //   他の作りの問題で合わない物は使い回さずに新しく作る側へ（訳を数えて出す）・自分の問題は数えるだけ（作り直しても同じ写し＝毎回 id が変わるだけ）。
+  //   資料の表（sent_image_properties）は候補の会話と切れごとに1回だけ軽く読む（時刻と読みの有無だけ・中身は読まない）。読めない時は資料の読みを見ない（通す・数える）
+  const reuseEvents: ReuseEvent[] = [];
+  let refuse: ((it: (typeof asgItems)[number], s: { id: string; conv: string; at: string }, own: boolean) => string | null) | undefined;
+  if (reuseCheckOn()) {
+    const copyById = new Map(readProblems().map((p) => { const q = p as unknown as { id?: string; at?: unknown; staffDelayMin?: unknown; ledger?: unknown }; return [String(q.id ?? ""), q] as const; }));
+    const specTyped = new Map(spec.map((x) => [x.id, x]));
+    const sipByKey = new Map<string, SipProdRowLite[] | null>(), sipById = new Map<string, SipProdRowLite[] | null>();
+    for (const id of reuseCandidateIdsOf(asgItems, spec, (x) => isMine(specById.get(x.id)))) {
+      const c = specTyped.get(id); if (!c) continue;
+      const k = `${c.conv}|${c.at}`;
+      if (!sipByKey.has(k)) {
+        const { data, error } = await sb.from("sent_image_properties").select("created_at, source, facts_read_at, image_url, fsrc:facts->>src, fmodel:facts->>model").eq("conversation_id", c.conv).lte("created_at", c.at).order("created_at", { ascending: false }).limit(REUSE_SIP_READ);
+        if (error) console.warn(`  ⚠ 使い回しの関所: 資料の表を読めない（${id}）: ${error.message}＝資料の読みは見ない`);
+        sipByKey.set(k, error ? null : ((data ?? []) as unknown as Array<{ created_at: string; source: string | null; facts_read_at: string | null; image_url: string | null; fsrc: string | null; fmodel: string | null }>).map((r) => ({ created_at: r.created_at, source: r.source, facts_read_at: r.facts_read_at, image_url: r.image_url, has_facts: !!(r.fsrc || r.fmodel) })));
+      }
+      sipById.set(id, sipByKey.get(k) ?? null);
+    }
+    refuse = (it, s, own) => {
+      const r = rowsById.get(it.watchId)!, copy = copyById.get(s.id) ?? null, copyGold = copyGoldAtOf(copy);
+      const cut = reuseCutCheckOf({ existingAt: s.at, row: r, copyGoldAt: copyGold });
+      const sip = reuseSipCheckOf({ copy, prodRows: sipById.get(s.id) ?? null, at: s.at, goldAt: copyGold ?? rowGoldAtOf(r) });
+      const v = reuseVerdictOf({ own, cut, sip });
+      reuseEvents.push({ index: it.idx, id: s.id, own, whys: v.whys, refused: !!v.refuse, cutKind: cut.kind, sipProdHas: sip.prodHas });
+      return v.refuse;
+    };
+  }
+  const asg = assignExisting(asgItems, spec, (s) => isMine(specById.get(s.id)), undefined, { refuse });
   const allItems: Item[] = ordered.map((o, i) => ({ spec: o.spec, meta: o.meta, reuse: asg[i]?.id ?? null, mine: !!asg[i]?.mine }));
   // 2027-01-01 統括役（#1428 ②）: --roll の守りの数は外れの問題の候補と同じ（--guards が無い時・少なくとも 5）。手で決める窓は今まで通り 100
   const guardsN = guardsArg || (rw ? Math.max(missOut.length, 5) : 100);
@@ -119,6 +151,7 @@ async function main() {
   const items: Item[] = [...allItems.filter((x) => x.meta.kind === "miss"), ...(flag("apply") ? guardOrder : guardsPicked)];
   const reusedAll = items.filter((x) => x.reuse);
   const reused = [...reusedAll.filter((x) => x.meta.kind === "miss"), ...reusedAll.filter((x) => x.meta.kind === "guard" && guardsPicked.includes(x))];
+  if (reuseCheckOn()) for (const l of reuseTallyLines(tallyReuse(reuseEvents, asg))) console.log(l);
   console.log(`  もう試験にある番 ${reused.length}（外れ ${reused.filter((x) => x.meta.kind === "miss").length}・守り ${reused.filter((x) => x.meta.kind === "guard").length}）＝今の id を使う: ${reused.map((x) => x.reuse).join(",") || "なし"}`);
   const byPair = new Map<string, number>(); for (const x of items.filter((i) => i.meta.kind === "miss")) { const k = x.spec.tags.find((t) => t.startsWith("外れ:")) ?? "?"; byPair.set(k, (byPair.get(k) ?? 0) + 1); }
   console.log(`  外れの道の組: ${[...byPair].map(([k, v]) => `${k} ${v}`).join("・")}`);
