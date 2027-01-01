@@ -4,7 +4,7 @@ import {
   DAY_MS, CLUSTER_MIN_CONV, clusterVar, clusterDiffSePt, judgeCluster, placeboFalseDown, placeboAllChange,
   weeklyRates, markReach, anyMarkBound, nPerWeekToSee, zeroReachByAge, ZERO_REACH_FRESH_DAYS, ZERO_REACH_LONG_DAYS, type EffTurn,
 } from "../rollout-effect";
-import { MORNING_HOLD_Q, lowerQuantile, morningHoldOf, morningHoldRows, onMinusOffPt, placeboDiffsOf, tailShareLE } from "../rollout-effect"; // 12/30 統括役（#2111）
+import { MORNING_HOLD_Q, lowerQuantile, morningHoldOf, morningHoldReachOf, morningHoldRows, onMinusOffPt, placeboDiffsOf, tailShareLE } from "../rollout-effect"; // 12/30 統括役（#2111）・01/01 効きの道（#2218）
 
 let n = 0;
 const t = (name: string, ok: boolean, info?: unknown) => { n++; if (!ok) { console.error("NG:", name, info ?? ""); process.exitCode = 1; } };
@@ -119,6 +119,27 @@ t("偽で y%: x 以下の割合", tailShareLE([-10, -5, 0, 5, 10], -5) === 40 &&
   const inWin = rows.filter((r) => Date.parse(r.at) >= night - 3.5 * DAY_MS && Date.parse(r.at) < night).length;
   t("朝の止め線の行: pct の段で晩より前に変えた物だけ・窓は段を変えた時から・on と off で窓の番を分け切る",
     mh.length === 1 && mh[0].name === "SW_P50" && mh[0].from === "pct:50" && mh[0].on.n + mh[0].off.n === inWin && mh[0].placebo.tried === 40, { mh, inWin });
+}
+
+{
+  // 01/01 統括役（#2218・KB 1a9d7e9d）: 効きの道が AIX の文だけの物（書き手の印の表で path=aix・ブレインの印なし）は、返信の一致の比べで止める訳にしない
+  const night = Date.parse("2026-12-30T03:40:00+09:00");
+  const rows = Array.from({ length: 200 }, (_, i) => turn(9000 + i, i % 2 ? "same" : "differ", { at: new Date(night - (1 + (i % 6)) * DAY_MS).toISOString() }));
+  const ov = ["SW_AIX", "SW_AIX_MARK", "SW_DRAFT", "SW_NONE"].map((name) => ({ switch_name: name, stage: "pct:50", updated_at: new Date(night - 3.5 * DAY_MS).toISOString() }));
+  const pathOf = (nm: string): string | null => ({ SW_AIX: "aix", SW_AIX_MARK: "aix", SW_DRAFT: "draft" } as Record<string, string>)[nm] ?? null;
+  const markOf = (nm: string): string | null => (nm === "SW_AIX_MARK" ? "some_mark" : null);
+  const names = Array.from({ length: 40 }, (_, i) => `PLACEBO_T_${i}`);
+  const mh = morningHoldRows(rows, ov, night, names, MORNING_HOLD_Q, { pathOf, markOf });
+  const base = morningHoldRows(rows, ov, night, names);
+  const by = new Map(mh.map((r) => [r.name, r])), baseBy = new Map(base.map((r) => [r.name, r]));
+  const aix = by.get("SW_AIX"), aixBase = baseBy.get("SW_AIX");
+  t("AIX の文だけの道（path=aix・印なし）は止める訳にしない（null）・元の数と理由は残す",
+    !!aix && !!aixBase && aix.reach === "aix_text" && aix.hold === null && /効きの道が AIX の文/.test(aix.why) && aix.why.includes(aixBase.why) && aix.diffPt === aixBase.diffPt && aix.on.n === aixBase.on.n, aix);
+  t("ブレインの印がある物・draft の道・表に無い物は今まで通り（reply・hold も理由も同じ）",
+    ["SW_AIX_MARK", "SW_DRAFT", "SW_NONE"].every((nm) => by.get(nm)?.reach === "reply" && by.get(nm)?.hold === baseBy.get(nm)?.hold && by.get(nm)?.why === baseBy.get(nm)?.why), mh);
+  t("opts なしは全部 reply（今までの呼び方を変えない）", base.length === 4 && base.every((r) => r.reach === "reply"), base);
+  t("効きの道の決め: path=aix かつ印なしだけ aix_text（印を見ない形・表に無い物を aix にする形を止める）",
+    morningHoldReachOf("SW_AIX", { pathOf, markOf }) === "aix_text" && morningHoldReachOf("SW_AIX_MARK", { pathOf, markOf }) === "reply" && morningHoldReachOf("SW_DRAFT", { pathOf, markOf }) === "reply" && morningHoldReachOf("SW_NONE", { pathOf, markOf }) === "reply" && morningHoldReachOf("X", {}) === "reply");
 }
 
 console.log(process.exitCode ? `NG（${n}件中に失敗あり）` : `ok ${n}件`);

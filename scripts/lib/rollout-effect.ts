@@ -217,6 +217,10 @@ export function zeroReachByAge(zeroMarks: ReadonlyArray<string>, markToSwitches:
 //   （12/30 の pct:50 の窓で効きの無い偽 1,985本の 50.4% が on＜off・9pt 以上 25.1%）。
 //   止める（上げずに待つ）訳は、同じ窓・同じ pct・同じ分け方の偽のスイッチの on−off の q 点（既定 10%）以下の時だけ＝効きの無い物では 1割しか起きない下げ。
 //   戻す（1段下げる）は今まで通り夜の見張りの線（SE の線・2晩続けて）だけ。止め線は「止める訳」の数だけで、戻す訳にはしない
+//   2027-01-01 統括役（台帳 #2218・KB 1a9d7e9d「効き目の比べはスイッチが材料を変えた番だけで数える」）: 効きの道が AIX の文だけの物
+//     （書き手の印の表 SWITCH_WRITER_MARK で path=aix・ブレインの印 SWITCH_TARGET_MARK なし＝例 AIX_CM_UNAVAIL_NAME_FIRST）は、返信の一致の
+//     全部の番の on−off では止める訳にしない（null・元の数は理由の文に残す）。その物は返信の下書きを変えないので、全部の番の差は会話の分かれ方の揺れだけ
+//     （12/30〜01/01 の3朝の「止める訳」は7日の窓が重なった同じ番の揺れ）。AIX の文の物差し（exam-aix-text・送った AIX の文との比べ）で見る
 export const MORNING_HOLD_Q = 0.1;
 /** on−off の差（pt・小数1桁・on が低いと負）。どちらかが ROLLOUT_MIN_N 番より少ないと null */
 export function onMinusOffPt(on: GroupRate, off: GroupRate): number | null {
@@ -242,11 +246,23 @@ export function tailShareLE(sorted: ReadonlyArray<number>, x: number): number | 
   if (!sorted.length) return null;
   return pct1(sorted.filter((d) => d <= x).length, sorted.length);
 }
+/** 効きの道（01/01 #2218）: reply＝返信の一致の判定に届き得る／aix_text＝AIX の文だけを変える（path=aix・ブレインの印なし） */
+export type MorningHoldReach = "reply" | "aix_text";
 export type MorningHoldRow = {
   name: string; from: string; on: GroupRate; off: GroupRate; diffPt: number | null;
   placebo: { tried: number; judged: number; linePt: number | null; p50: number | null };
-  tailPct: number | null; hold: boolean | null; why: string;
+  tailPct: number | null; hold: boolean | null; why: string; reach?: MorningHoldReach;
 };
+/** 朝の止め線の表の引き方（01/01 #2218）: pathOf＝書き手の印の表の道（draft／aix）・markOf＝ブレインの印。無ければ全部 reply（今まで通り） */
+export type MorningHoldOpts = { pathOf?: (name: string) => string | null | undefined; markOf?: (name: string) => string | null | undefined };
+/** 効きの道（純）: 書き手の印の表で path=aix かつブレインの印が無い物だけ aix_text・ほか（表に無い物も）は reply */
+export function morningHoldReachOf(name: string, opts: MorningHoldOpts): MorningHoldReach {
+  return opts.pathOf?.(name) === "aix" && !opts.markOf?.(name) ? "aix_text" : "reply";
+}
+/** 効きの道が AIX の文だけの物の行（純）: 止める訳にしない（null）・元の数と理由は残す */
+export function morningHoldAixText(row: MorningHoldRow): MorningHoldRow {
+  return { ...row, hold: null, reach: "aix_text", why: `効きの道が AIX の文（書き手の印の表で path=aix・ブレインの印なし）＝返信の下書きを変えない物の、返信の一致の全部の番の比べ（${row.why}）は止める訳にしない・AIX の文の物差し（exam-aix-text・送った AIX の文との比べ）で見る` };
+}
 /** 1本の朝の止め線（純）。hold: true＝止める訳になる・false＝ならない・null＝数が足りない（止める訳にしない） */
 export function morningHoldOf(name: string, from: string, on: GroupRate, off: GroupRate, placebo: { tried: number; diffs: ReadonlyArray<number> }, q = MORNING_HOLD_Q): MorningHoldRow {
   const diffPt = onMinusOffPt(on, off);
@@ -261,7 +277,7 @@ export function morningHoldOf(name: string, from: string, on: GroupRate, off: Gr
     : { ...base, hold: false, why: `on−off ${diffPt}pt（偽で ${tailPct}%・偽の ${qp}% 点 ${linePt}pt）＝止める訳にならない` };
 }
 /** 朝の止め線の行（pct の段の物だけ・夜のなぞりと同じ窓＝段を変えた時から最大7日・同じ分け方＝bucket_key） */
-export function morningHoldRows(turns: ReadonlyArray<EffTurn>, overrides: ReadonlyArray<RolloutOverride>, nightMs: number, names: ReadonlyArray<string>, q = MORNING_HOLD_Q): MorningHoldRow[] {
+export function morningHoldRows(turns: ReadonlyArray<EffTurn>, overrides: ReadonlyArray<RolloutOverride>, nightMs: number, names: ReadonlyArray<string>, q = MORNING_HOLD_Q, opts: MorningHoldOpts = {}): MorningHoldRow[] {
   const seen = turns.filter((t) => atMs(t) < nightMs);
   const out: MorningHoldRow[] = [];
   for (const o of overrides) {
@@ -271,7 +287,8 @@ export function morningHoldRows(turns: ReadonlyArray<EffTurn>, overrides: Readon
     const week = seen.filter((t) => atMs(t) >= Math.max(since, nightMs - WATCH_DAYS * DAY_MS));
     const key = bucketKeyOf(o.switch_name, o.bucket_key);
     const on = week.filter((t) => bucketOf(t.conversationId, key) < stage.pct), off = week.filter((t) => bucketOf(t.conversationId, key) >= stage.pct);
-    out.push(morningHoldOf(o.switch_name, o.stage, tally(on), tally(off), placeboDiffsOf(week, names, stage.pct), q));
+    const row = morningHoldOf(o.switch_name, o.stage, tally(on), tally(off), placeboDiffsOf(week, names, stage.pct), q);
+    out.push(morningHoldReachOf(o.switch_name, opts) === "aix_text" ? morningHoldAixText(row) : { ...row, reach: "reply" });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
