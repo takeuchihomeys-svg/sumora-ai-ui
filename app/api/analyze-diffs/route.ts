@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse, after } from "next/server";
 import { supabase } from "@/app/lib/supabase-server";
 import { upsertKnowledge, buildKnowledgeEmbeddingInput, generateEmbedding } from "@/app/lib/knowledge-utils";
 import { promoteToConfirmed } from "@/app/lib/knowledge-promote";
@@ -1045,6 +1045,30 @@ async function detectRepeatedDeletions(): Promise<{ detected: number; demoted: n
   return { detected: repeated.length, demoted };
 }
 
+// ── 申込到達会話の自動学習を起こす（1か所）──
+// learned_at 未設定の申込段階会話があれば /api/analyze-applying を起動する（失敗してもメイン処理は止めない・
+// analyze-applying 側の learned_at 冪等ガードで多重起動も安全）。
+// 2027-01-02 流れの点検 ⑧「analyze-applying が 12-30 23:24 から止まっている」: 起こす所が「処理対象なし」と
+//   maintain の早く戻る道より後ろにだけあったため、年末年始で差分0の回が続くと申込の学びが起きなかった。
+//   早く戻る道でも after() で起こす（waitMs は送り出しを確かにするために待つ上限・本の道は従来どおり待たない 0）。
+async function triggerApplyingLearn(cronSecret: string | undefined, waitMs: number): Promise<void> {
+  try {
+    const { count: applyingPending, error: applyingErr } = await supabase
+      .from("conversations")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["applying", "approved", "application", "screening", "contract"])
+      .is("learned_at", null);
+    if (applyingErr || (applyingPending ?? 0) === 0) return;
+    const baseUrl = process.env.NEXT_PUBLIC_SITE_URL
+      ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
+    const sent = fetch(`${baseUrl}/api/analyze-applying`, {
+      method: "POST",
+      headers: cronSecret ? { Authorization: `Bearer ${cronSecret}` } : {},
+    }).then(() => undefined, () => undefined);
+    if (waitMs > 0) await Promise.race([sent, new Promise<void>((r) => setTimeout(r, waitMs))]);
+  } catch { /* ignore - 申込学習トリガー失敗はメイン処理を止めない */ }
+}
+
 export async function POST(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get("authorization");
@@ -1510,6 +1534,7 @@ export async function POST(req: NextRequest) {
   const hasAixBacklog = !!aixExamples && aixExamples.length > 0;
   if (mode !== "maintain" && (!examples || examples.length === 0) && !hasAixBacklog) {
     // 処理対象ゼロでも同期・decayは上で実行済み。cron logも完了させる（ok=null放置を防ぐ）
+    after(() => triggerApplyingLearn(cronSecret, 15_000)); // 2027-01-02 差分0の回でも申込の学びを起こす
     await finishCronLog(runLogId, true, { processed: 0, learned: 0, demotedConfirmed, promoted, promotedSilent, promotionAsked });
     return NextResponse.json({ ok: true, processed: 0, learned: 0, demotedConfirmed, promoted, promotedSilent, promotionAsked, message: `処理対象なし・confirmed差し戻し${demotedConfirmed}件・confirmed昇格${promoted}件（Tier1サイレント）・昇格承認起票${promotionAsked}件` });
   }
@@ -1524,6 +1549,7 @@ export async function POST(req: NextRequest) {
   // mode=maintain の場合は差分学習ループをスキップしてメンテナンス処理のみ実行
   if (mode === "maintain") {
     const sentinel = await sentinelPromise;
+    after(() => triggerApplyingLearn(cronSecret, 15_000)); // 2027-01-02 毎日 03:00 の maintain でも申込の学びを起こす
     await finishCronLog(runLogId, true, { processed: 0, learned: 0, demotedConfirmed, promoted, promotedSilent, promotionAsked, promotedAix });
     return NextResponse.json({
       ok: true, processed: 0, learned: 0, demotedConfirmed, promoted, promotedSilent, promotionAsked, promotedAix,
@@ -2450,25 +2476,9 @@ export async function POST(req: NextRequest) {
     }).catch(() => {});
   }
 
-  // ── 申込到達会話の自動学習トリガー（fire-and-forget）──
-  // learned_at 未設定の申込段階会話があれば /api/analyze-applying を起動する。
+  // ── 申込到達会話の自動学習トリガー（fire-and-forget・中身は triggerApplyingLearn の1か所）──
   // analyze-diffs は日次cronで複数回走るため、申込到達の翌cron実行時に自動学習される。
-  // 失敗してもメイン処理には影響させない（analyze-applying 側の learned_at 冪等ガードで多重起動も安全）。
-  try {
-    const { count: applyingPending, error: applyingErr } = await supabase
-      .from("conversations")
-      .select("id", { count: "exact", head: true })
-      .in("status", ["applying", "approved", "application", "screening", "contract"])
-      .is("learned_at", null);
-    if (!applyingErr && (applyingPending ?? 0) > 0) {
-      const baseUrl = process.env.NEXT_PUBLIC_SITE_URL
-        ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
-      void fetch(`${baseUrl}/api/analyze-applying`, {
-        method: "POST",
-        headers: cronSecret ? { Authorization: `Bearer ${cronSecret}` } : {},
-      }).catch(() => {});
-    }
-  } catch { /* ignore - 申込学習トリガー失敗はメイン処理を止めない */ }
+  await triggerApplyingLearn(cronSecret, 0);
 
   // ── ⑧ AIX日次パターン集約 → ai_prompt_rules + ai_feedback_items ──
   // 旧 aix-analyze-diffs cron（廃止 2026-08-20）が担っていた「actionType横断・24時間集約パターン検出」を統合。
