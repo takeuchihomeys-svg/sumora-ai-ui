@@ -15,7 +15,9 @@
 //        eq_comment   注の「名前＝定義」（／ まで）
 //        row          表の行の id/key/name/head/metric/switch が名前で、同じ行に ja/label/meaning/def/must/note/why か行末の注がある
 //        doc_list     注の行の頭が名前で、2つ以上の空白か「：」「: 」の後に説明（例 db-tidy の物差しの名前の一覧）
-//        switch_reader スイッチ（英大字と _）を読む所（stagedOn("名前"・process.env.名前）＝そのファイルの頭の注（「— 」の後）と、読む行のすぐ上の注
+//        switch_reader スイッチ（英大字と _）を読む所（stagedOn("名前"・process.env.名前・env.名前）＝そのファイルの頭の注（「— 」の後）と、読む行のすぐ上の注
+//          （2027-01-02 #2252: 引数の env で読む形 env.名前・env["名前"] も読む所にした。CONDUCTOR_COMBINE は env.名前 だけで読み、定義なしと出ていた。
+//           この形で読む名前は 1,282 あり、うち 1,130 は process.env・stagedOn の読みが無かった）
 //                     （01/01 の本番のコードで、スイッチの名前は *_JA の表にも「名前＝」にも無い物が多い＝入る物の説明はその読む所のファイルにある）
 //        metric_writer 物差し（名前に : がある）を quality_daily に書く所（metric: "名前" と value: が同じ行・value の式と上の注）
 //   ③ 入れ物: 出口は TermHit（種類・定義・ファイル・行・囲む表の名）の並び。DB の物（設計知見・段の表・今の数）は scripts/term.ts が足す。
@@ -146,7 +148,7 @@ export function termHitsInFile(name: string, file: string, text: string): TermHi
   const rowRe = new RegExp(`(?<![A-Za-z0-9_$.])(?:${ROW_KEYS})\\s*:\\s*["']${escapeRe(name)}["']`);
   const rowStartRe = new RegExp(`(?<![A-Za-z0-9_$.])(?:id|key|name|head)\\s*:\\s*["']`);
   const switchRe = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(name)
-    ? new RegExp(`stagedOn\\(\\s*["']${escapeRe(name)}["']|process\\.env\\.${escapeRe(name)}(?![A-Za-z0-9_])|process\\.env\\[["']${escapeRe(name)}["']\\]`) : null;
+    ? new RegExp(`stagedOn\\(\\s*["']${escapeRe(name)}["']|process\\.env\\.${escapeRe(name)}(?![A-Za-z0-9_])|process\\.env\\[["']${escapeRe(name)}["']\\]|(?<![A-Za-z0-9_$.])env\\.${escapeRe(name)}(?![A-Za-z0-9_])|(?<![A-Za-z0-9_$.])env\\[["']${escapeRe(name)}["']\\]`) : null;
   let switchDone = false;
   const metricRe = /:/.test(name) ? new RegExp(`(?<![A-Za-z0-9_$.])metric\\s*:\\s*["']${escapeRe(name)}["']`) : null;
   for (let i = 0; i < lines.length; i++) {

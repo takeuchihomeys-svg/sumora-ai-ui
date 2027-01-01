@@ -1,10 +1,11 @@
-// app/lib/conductor-combine.ts — 統括の順番の表の「combine」（何通・どの順・各通の受け持ち）を、判断の後に1回だけ決めて meta に置く（作業員5・11/05・既定 off・純関数）
+// app/lib/conductor-combine.ts — 統括の順番の表の「combine」（何通・どの順・各通の受け持ち）を、判断の後に1回だけ決めて meta に置く（作業員5・11/05 に既定 off で作り 11/18 から既定 on・純関数）
 //
 // 竹内さんの決定（KB 3701b532）: AIX と返信の組み合わせ（何通・順番・各通の役目＝答える／信頼／訴求）は統括が決める。
 //   中身は作業員7の two-message-plan.planForConductor。重点（P0 575a7cd5・meta.conductor_focus）は「訴求できる場面か」にだけ使う（canAppealFromFocus）。
 //   返信か AIX か（判断のブレインの action）は決め直さない＝後の役は前の役が決めた事を決め直さない（0dbfbc97）。
 //   置き場は meta.two_message_plan（1つの正・テンプレート・画面・書き手は planFromMeta で読むだけ）。digest は tm（組み立て）と or（使った順番）。
-// 切替: CONDUCTOR_COMBINE=on（既定 off＝meta に何も足さない＝今と同じ）
+// 切替: CONDUCTOR_COMBINE＝判断の後に combine を meta に置くか（既定 on＝2026-11-18 から・k1115-combine-p1/p2 の9問で悪化0・=off で meta に何も足さない＝11/05 の作った時の形）
+//   2027-01-02 作業員W1（台帳 #2252・統括役の頼み）: 注が「既定 off」のまま残っていた（コードは 11/18 から off でなければ on）。本番の DB でも直近1日の判断 11本とも digest に tm と or がある
 import { planForConductor, type PlanAsk, type TwoMessagePlan } from "./two-message-plan";
 import { FOCUS_KINDS, focusOrder, orderDigest, type Focus } from "./conductor-focus";
 

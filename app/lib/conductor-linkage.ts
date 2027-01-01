@@ -95,7 +95,8 @@ export const CONDUCTOR_LINKS: readonly ConductorLink[] = [
     //   順: 材料（second-message-materials・既定 on）→ 訴求の判断（second-appeal-judge・LLM・既定 on）→ 書き手 → 締めを揃える（recommend-cta.setRecommendClosing）。
     //   道（返信か AIX か）は決めない（aix-second-link も材料だけ）。
     //   宿題（2026-11-12 統括役・作業員25）: 違う番の読み直し（AIX_SECOND_REREAD）でも twoMsgPlan の planFromMeta(brainMeta)（meta.two_message_plan）は外していない。
-    //     今は CONDUCTOR_COMBINE が既定 off で置かれないので効かない。CONDUCTOR_COMBINE を on にする時に、違う番では planFromMeta を読まない（turn_contract.asks から作り直す）ようにする。
+    //     CONDUCTOR_COMBINE は 2026-11-18 から既定 on で meta.two_message_plan が置かれる。AIX_SECOND_REREAD がコードの既定 off（01/02 の本番の段の表に行なし）なので今は効かない。
+    //     AIX_SECOND_REREAD を on にする時に、違う番では planFromMeta を読まない（turn_contract.asks から作り直す）ようにする（01/02 時点でまだ。route の planFromMeta は rereadOn を決める前に読む）。
     id: "aix_second", name: "AIX の2通目の書き手（✨・材料→訴求の判断→書き手→締めを揃える）", owner: "作業員25（点検）・作業員5（訴求の判断）", stage: "compose",
     files: ["app/api/aix-template-generate/route.ts", "app/lib/second-appeal-judge.ts", "app/lib/second-message-materials.ts", "app/lib/aix-second-link.ts", "app/lib/aix-second-reread.ts", "app/lib/recommend-cta.ts"],
     reads: ["meta.action（AIX の種類）", "AIX の1通目（sentMessage・second-message-materials.sentThisTurn）", "meta.customer_mindset（決め手の残り decideGap・AIX_SECOND_LINK）", "meta.two_message_plan（この通で答える質問）", "meta.engagement_stance", "recommend-cta の刺さり具合の網（締め）"],
@@ -112,7 +113,7 @@ export const CONDUCTOR_LINKS: readonly ConductorLink[] = [
     files: ["app/lib/two-message-plan.ts", "app/lib/conductor-combine.ts"],
     reads: ["meta.turn_contract.asks", "meta.action", "meta.conductor_focus（訴求できる場面か）", "meta.analyzed_msg_ts"],
     writes: ["meta.two_message_plan", "digest.tm", "digest.or"],
-    switch: "CONDUCTOR_COMBINE（既定 off）・TWO_MESSAGE_PLAN",
+    switch: "CONDUCTOR_COMBINE（既定 on・11/18 から）・TWO_MESSAGE_PLAN",
     redecides: [],
   },
   {

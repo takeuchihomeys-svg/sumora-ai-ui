@@ -43,6 +43,7 @@ export const ST2_INGESTED_BY = "second-takeuchi-import";
 
 /** 記録の種類（DDL の CHECK と同じ並び） */
 export const ST2_KINDS = ["decision", "instruction", "correction", "answer", "meeting", "pointer", "memory_note", "sent_line", "pressed_aix", "edited_draft", "exemplar"] as const;
+// 2027-01-02 作業員W1（台帳 #2252）: sent_line＝第2の竹内の記録（takeuchi_records.kind）の1つ: 竹内さん本人の送信（messages の staff_writer=takeuchi・sure）のうち AIX でない送信（origin_ref は msg:<id>・AIX の送信は pressed_aix）
 export type St2Kind = (typeof ST2_KINDS)[number];
 
 /** takeuchi_records の1行（id・ingested_at は表が付ける） */

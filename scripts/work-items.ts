@@ -40,6 +40,8 @@ export const STAGE_JA: Record<Stage, string> = {
   todo: "まだ", building: "作っている", built_off: "作った（off）", testing: "試験中", passed: "悪化0", on: "既定 on", done: "本番 READY",
   blocked: "止まっている", waiting_owner: "竹内さん待ち", dropped: "やめた",
 };
+// 2027-01-02 作業員W1（台帳 #2252・始めの表示の定義の無い印）: 出どころ（origin・DDL の CHECK は app/api/migrate-schema/route.ts の work_items）の1つ
+//   found_gap＝見張り・点検の台本（audit-* 等が --add か insert で足す）や作業員が見つけた弱い所から作った台帳の行（棚卸し unfinished-inventory では work_log の行のうち竹内さんの名の無い物）。竹内さんの頼み owner_request と違い、--add の時は【線】が無くても足す（始める時に --line で書く）
 const ORDER: Stage[] = ["todo", "building", "built_off", "testing", "passed", "on"];
 export const isStage = (s: string): s is Stage => (STAGES as readonly string[]).includes(s);
 /** 段の進み方の確かめ（純関数）: 前に戻る・飛ばすのは note が要る（戻った・止まった理由を残す） */

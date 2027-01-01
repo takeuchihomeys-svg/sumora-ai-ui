@@ -24,6 +24,7 @@
 import { SHADOW_NOT_TARGET_NAMES, providerOfRow } from "../../app/lib/brain-shadow";
 import { isSingleGroup } from "./night-results";
 
+// 2027-01-02 作業員W1（台帳 #2252）: exam_shadow_agree＝quality_daily の物差し（毎朝 scope all の1行）: スイッチごとに、晩の試験の判定の向きと本番の影（shadow_brain_runs 30日）の当たりの向きが合う率（合う÷（合う＋食い違う）の %・数は合う＋食い違う・片方だけのスイッチは率に入れない）
 export const EXAM_SHADOW_AGREE_METRIC = "exam_shadow_agree";
 export const EXAM_SHADOW_AGREE_VERSION = "exam-shadow-agree@1";
 export const EXAM_SHADOW_AGREE_WINDOW_DAYS = 30;

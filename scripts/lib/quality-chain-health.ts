@@ -24,6 +24,7 @@ const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) +
 const H_MS = 3_600_000, D_MS = 86_400_000;
 
 /** 点検する夜の台本（metric の頭）。from＝書くはずの最初の晩（晩の鍵・無ければ前の晩も全部見る）＝足した日より前の晩を「書いていない」と数えない */
+// 2027-01-02 作業員W1（台帳 #2252）: NIGHT_JOBS＝毎朝の流れの点検（chainHealth の①）が見る晩の台本の名簿: 台本ごとに quality_daily の metric の頭（re）・持ち主・書くはずの最初の晩（from）を持ち、昨夜（晩の鍵の日か次の日）の行が1本も無い台本を赤（job）にする
 export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp; from?: string }> = [
   { name: "root-cause-diff", owner: "F", re: /^root_layer:/ },
   { name: "brain-dir-loss", owner: "D", re: /^brain_dir_loss:/ },

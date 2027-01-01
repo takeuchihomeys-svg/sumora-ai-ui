@@ -19,6 +19,7 @@ import { termCodeFilesOf } from "./lib/term-lookup-files";
 import { sourceWarnsOf, termSourceEntryOf, type TermSource } from "./lib/term-sources";
 import { ledgerAreaOf } from "../app/lib/ledger-area-dict";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+import { codeDefaultsOf, defaultDriftOf, DEFAULT_HOW_JA } from "./lib/default-note-drift"; // 2027-01-02 作業員W1（#2252）: スイッチのコードの既定と、注の既定のずれ
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -44,7 +45,7 @@ async function sourceNow(sb: SupabaseClient, s: TermSource): Promise<string> {
 }
 
 /** DB なしで足す行: 同じ言葉の出どころの名簿（DB があれば今の数つき）・スイッチの名簿の既定・台帳の分野の名前 */
-async function pureLines(sb: SupabaseClient | null, name: string): Promise<string[]> {
+async function pureLines(sb: SupabaseClient | null, name: string, files: readonly CodeFile[]): Promise<string[]> {
   const out: string[] = [];
   const ent = termSourceEntryOf(name);
   if (ent) {
@@ -53,6 +54,15 @@ async function pureLines(sb: SupabaseClient | null, name: string): Promise<strin
   }
   const code = STAGED_SWITCHES.find((s) => s.name === name);
   if (code) out.push(`  ◆ スイッチの名簿（app/lib/switch-stage.ts STAGED_SWITCHES）: コードの既定 ${code.defaultStage.kind === "pct" ? `pct:${code.defaultStage.pct}` : code.defaultStage.kind}`);
+  // 2027-01-02 作業員W1（#2252）: 名簿に無いスイッチは env の読みの形で既定を出す（CONDUCTOR_COMBINE は名簿に無く、読みは off でなければ on なのに、古い注は off と書いていた）。
+  //   注の既定が本当の既定と違う所は ⚠ で出す（報告の点検でも出る）。決まりは scripts/lib/default-note-drift.ts
+  if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(name)) {
+    const defs = codeDefaultsOf(files, STAGED_SWITCHES, [name]);
+    const d = defs.get(name);
+    if (d && d.how === "env") out.push(`  ◆ コードの既定（${DEFAULT_HOW_JA.env}）: ${d.d}（${d.at}）`);
+    const drift = defaultDriftOf(files, defs);
+    if (drift.length) out.push(`  ⚠ 注の既定が本当の既定（${d?.d}）と違う ${drift.length} か所: ${drift.slice(0, 3).map((x) => `${x.file}:${x.line}`).join("・")}${drift.length > 3 ? " ほか" : ""}（scripts/audit-default-notes.ts --name=${name}）`);
+  }
   const area = ledgerAreaOf(name);
   if (area.how === "name" || area.how === "alias") out.push(`  ◆ 台帳の分野の名前 → ${area.area}（${area.how === "alias" ? "言い換え" : "正式の名前"}・app/lib/ledger-area-dict.ts）`);
   return out;
@@ -100,7 +110,7 @@ async function lookupMany(names: readonly string[], files: readonly CodeFile[], 
     const ent = termSourceEntryOf(n);
     // 名簿の言葉はコードに「名前＝…」が無くても、名簿の定義がある（定義なしにしない）
     if (v.state === "none" && ent) lines[0] = `■ ${n}: 同じ言葉の出どころの名簿にある（コードの定義の形は無い・scripts/lib/term-sources.ts）`;
-    lines.push(...(await pureLines(sb, n)));
+    lines.push(...(await pureLines(sb, n, files)));
     if (sb && withDb) { try { lines.push(...(await dbLines(sb, n))); } catch (e) { lines.push(`  ◆ DB は読めない: ${String(e instanceof Error ? e.message : e).slice(0, 100)}`); } }
     res.push({ name: n, found: v.state !== "none" || !!ent, lines });
   }
