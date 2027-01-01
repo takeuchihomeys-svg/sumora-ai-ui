@@ -42,6 +42,7 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   all_tests_main_green: "main_failing",
   off_backlog_shrinking: "not_on",
   owner_pointers_flow: "owner_stalled", // 受けたままの指摘
+  owner_question_kb_mark: "owner_stalled", // 2027-01-01 統括役（#2005 (5'')）: 聞く前に決めを引いていない確認事項
   abandoned_work_items: "owner_stalled",
   work_log_unclosed: "owner_stalled",
   owner_request_managed: "owner_stalled",
@@ -110,6 +111,11 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   queue_head_order: "not_shipped",
   // 2027-01-01 作業員W2（#2199）: DeepSeek の残高が線の下＝入金（持ち主＝竹内さん）の手で止まっている（費用の見張りがその日に確認事項へ1行）
   deepseek_balance: "owner_stalled",
+  // 2027-01-01 10時台 統括役（流れの点検 10:33 の「型なし 2」）: 理由の文に型の言葉が無く型なしに落ちていた2本を id で決める。
+  //   shadow_lost_but_on＝on のまま本番の影で負け（本番の provider の行・全部 on で測り直しの道が無い物だけ赤）＝負けの番の中身を本番の DB で掘る（#2183）
+  //   exam_thinking_3_gold_current＝試験の正解が今の決めと合うかの見える範囲（問題の割合）が線に届かない＝足りない問題の正解の訳を読み直す（#2061）
+  shadow_lost_but_on: "below_line",
+  exam_thinking_3_gold_current: "below_line",
   //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
   //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };
