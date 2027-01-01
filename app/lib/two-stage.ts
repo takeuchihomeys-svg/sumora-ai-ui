@@ -94,6 +94,9 @@ export type TwoStageInput = {
   moveInAbout?: boolean;
   /** 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: brain-core の confirmTopic・contractTerms（資料の入居の分かれ道。② の番は直接にしない） */
   moveInDocs?: readonly MoveInDocSource[] | null;
+  /** 2027-01-02 作業員W2（#2253 の5歩目・on にする前の関所 ①）: 2段の分かれ道が当たった番の試験の印の入れ物（brain-core の markSink を渡す・無ければ書かない）。
+   *  印はスイッチを除いた条件で立てる＝off/on の比べで当たった番だけを比べる（two_stage_stamp_ack・two_stage_ack_no_check・equip_answer_first）。答えは1字も変えない */
+  marks?: Record<string, number> | null;
 };
 /**
  * 2026-11-05 弱い所 349: 審査の問い（S3）でブレインが返信と決めた番を、check_question が決まった計算で確認の約束の2段に書き換えない（ブレイン基準・4-4 と同じ型）。
@@ -343,6 +346,8 @@ export function planPromiseSequence(v: TwoStageVerdict, i: TwoStageInput): Promi
   if (topics.has("viewing") && !/内覧/.test(v.direction)) later.push({ kind: "viewing", what: "ご内覧の日程" });
   if (topics.has("photo") && !/写真/.test(v.direction)) later.push({ kind: "photo", what: "室内のお写真" });
   // 2026-12-09 竹内さんの決め（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 送った・確かめた部屋の設備の問いは後回しにせず先に答える（上の equipAnswerFirst）
+  // 2027-01-02 作業員W2（#2253 の5歩目・#1336）: 送った・確かめた部屋の設備の問いの番の印（on を除いた条件・記録だけ）
+  if (i.marks && equipAnswerFirst({ on: true, brought, roomsInPlay: !!i.roomsInPlay, hasEquipment: topics.has("equipment"), kind: v.kind })) i.marks.equip_answer_first = 1;
   const first: PromiseSequencePlan["first"] = equipAnswerFirst({ on: equipDeferBringInOnlyOn(), brought, roomsInPlay: !!i.roomsInPlay, hasEquipment: topics.has("equipment"), kind: v.kind })
     ? { kind: "equip_answer", what: "聞かれた設備への答えと管理会社への確認・交渉の約束" } : null;
   if (first) { if (topics.has("contract") && v.kind !== "check") later.push({ kind: "confirm", what: "聞かれた条件" }); }
@@ -539,7 +544,10 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
     //   約束の言い直し（2段）にしない＝物件ができたら AIX で送る（上の 317 行の promise:pickup と同じ扱い）。
     //   線（本番 90日・ピックアップの約束の直後のお客様の番）: スタンプ → 次の一手が AIX 5/5（竹内さん 3/3）・文字のお礼 → 竹内さん AIX 30/35（KB aca164df・2d0f33cf）。
     //   既定 off（入れる TWO_STAGE_STAMP_ACK=on・スタンプの読みと同じスイッチ）
-    if ((i.ackRightAfterPromise || (i.ackOnly === true && i.openPickupPromise)) && twoStageStampAckOn()) return null;
+    // 2027-01-02 作業員W2（#2253 の5歩目・#97）: この分かれ道に来た番の印（スイッチを除いた条件・記録だけ）
+    const stampAckTurn = !!(i.ackRightAfterPromise || (i.ackOnly === true && i.openPickupPromise));
+    if (stampAckTurn && i.marks) i.marks.two_stage_stamp_ack = 1;
+    if (stampAckTurn && twoStageStampAckOn()) return null;
     return {
       kind: "pickup",
       direction: "新しいご条件（言い直し・追加があればその条件を具体的に）でお部屋をピックアップしてお送りすると約束する返信にする（物件名・家賃は書かない・送るのは後で AIX）。言い方は実際の送信の形「〇〇さんご希望のご条件に合ったお部屋ピックアップしお送りさせて頂きます！！」",
@@ -610,7 +618,10 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
     //   軸（猫＝聞いた事）だけで askedOther が真になり、お礼・了承だけの番を「2番目の部屋の猫飼育の可否も確認します」の約束の返信にしていた。
     //   お礼・了承だけで問いの無い番は約束の返信にしない（ブレインの AIX のまま＝黙って AIX で果たす・TWO_STAGE_ACK_FULFIL と同じ向き）。
     //   竹内さんの答えは推奨「約束しない」で仮（答え待ち）。TWO_STAGE_ACK_NO_CHECK=on の時だけ（既定 off）
-    if (twoStageAckNoCheckEnabled() && i.ackOnly === true && !/[?？]|ですか|ますか|でしょうか/.test(ct)) return null;
+    // 2027-01-02 作業員W2（#2253 の5歩目・#229）: この分かれ道に来た番の印（スイッチを除いた条件・記録だけ）
+    const ackNoCheckTurn = i.ackOnly === true && !/[?？]|ですか|ますか|でしょうか/.test(ct);
+    if (ackNoCheckTurn && i.marks) i.marks.two_stage_ack_no_check = 1;
+    if (twoStageAckNoCheckEnabled() && ackNoCheckTurn) return null;
     // 2026-10-15 軸: ブレインが「何について」を決めていればそれで分ける（空き・募集状況＝募集状況の約束／費用＝見積と一緒／それ以外＝聞かれた事に答える）
     //   語の網（空い・募集…）は about が無い時の予備
     // 2026-11-13 作業員7b（統括役の頼み・V2 で残った2段の外れ T4: q009・q367）: ブレインが自分の turn_contract の約束を「探す」（about=search_condition）と書いたのに、

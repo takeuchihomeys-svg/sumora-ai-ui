@@ -24,12 +24,12 @@ import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load";
 import { isOwnerStandard, validLabelOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
 import { offSwitchesInDir } from "./lib/switch-mark-coverage";
-import { loadAllAllowlists, coveredSwitches } from "./audit-switch-marks";
+import { loadAllAllowlists, coveredSwitches, MARK_EXEMPT } from "./audit-switch-marks";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
 import { effectSourceCounts, EFFECT_TARGET_SOURCES, EFFECT_TARGET_SOURCE_JA } from "./lib/effect-targets";
 import { dutyTableCounts, DUTY_TABLE_KIND_JA } from "./lib/duty-table-of";
-import { onReadyOf, onReadyBreakdown, onReadyLines, readyExceptOf, goldShiftOf, markGuardOf, effectVerdictOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
+import { onReadyOf, onReadyBreakdown, onReadyLines, readyExceptOf, isExamToolExempt, goldShiftOf, markGuardOf, effectVerdictOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -117,6 +117,7 @@ export async function runOnReady(sb: SupabaseClient, o: RunOnReadyOpts = {}) {
       staged: !!sw && staged.has(sw), ownerPending: !!sw && pending.has(sw),
       mark, shadowLost: sw ? shadow.get(sw) ?? null : null,
       st2: st2.get(v.row.id) ?? null,
+      examTool: !!sw && isExamToolExempt(MARK_EXEMPT[sw]),
     };
   });
   const rs = facts.map(onReadyOf);

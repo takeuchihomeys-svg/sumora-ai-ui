@@ -231,7 +231,8 @@ export function withRelativeDatesRule(staticText: string, env?: Record<string, s
   return relativeDatesEnabled(env) ? staticText + RELATIVE_DATES_RULE : staticText;
 }
 
-/** ブレインの材料の1か所から呼ぶ形（brain-core のフック）。off なら空文字 */
+/** ブレインの材料の1か所から呼ぶ形（brain-core のフック）。off なら空文字。
+ *  2027-01-02 作業員W2（#2253 の5歩目・#211）: 材料に1行を足した番だけ印 relative_dates_note（字数）を marks に（試験の off/on で効きを分ける・記録だけ） */
 export function relativeDatesBrainNoteFor(i: {
   ledgerEntries: ReadonlyArray<LedgerEntry>;
   sentProps: ReadonlyArray<RdSentProp>;
@@ -239,13 +240,16 @@ export function relativeDatesBrainNoteFor(i: {
   rawViewings?: ReadonlyArray<{ viewing_date: string; viewing_time?: string | null; status?: string | null; property_name?: string | null }> | null;
   openPromises: ReadonlyArray<RdOpenPromise>;
   lastCustomerAt: string | null;
+  marks?: Record<string, number> | null;
 }, nowMs: number = Date.now(), env?: Record<string, string | undefined>): string {
   if (!relativeDatesEnabled(env)) return "";
   try {
-    return buildRelativeDatesNote({
+    const s = buildRelativeDatesNote({
       ledgerEntries: i.ledgerEntries, sentProps: i.sentProps, viewings: normalizeViewings(i.csViewings, i.rawViewings),
       openPromises: i.openPromises, lastCustomerAt: i.lastCustomerAt,
     }, nowMs, env);
+    if (s && i.marks) i.marks.relative_dates_note = s.length;
+    return s;
   } catch { return ""; }
 }
 

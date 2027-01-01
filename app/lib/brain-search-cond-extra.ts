@@ -25,6 +25,13 @@ export function condNgFloorParts(pc: PcLike, on: boolean = brainSearchCondExtraO
   return out;
 }
 
+/** 2027-01-02 作業員W2（#2253 の5歩目・#1360・on にする前の関所 ①）: この番の条件に NG か階の下限（2階以上）の値がある＝on で材料の値が変わる番の試験の印。
+ *  on を除いた条件で立てる（off でも on でも同じ番）・記録だけ（材料の字は変えない）。値の無い番（on は「未設定」を足すだけ）は印にしない */
+export function searchCondExtraMark(pc: unknown): Record<string, number> {
+  const p = (pc ?? null) as { ng_points?: string | null; floor_min?: number | null } | null;
+  return p && (floorText(p.floor_min) || (typeof p.ng_points === "string" && p.ng_points.trim())) ? { search_cond_extra: 1 } : {};
+}
+
 /** 「検索条件」の欄の末尾に足す行（改行で始まる・off は空） */
 export function searchCondExtraLines(pc: PcLike, on: boolean = brainSearchCondExtraOn()): string {
   if (!on || !pc) return "";

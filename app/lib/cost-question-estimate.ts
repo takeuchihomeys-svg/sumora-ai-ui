@@ -79,8 +79,9 @@ const OTHER_COMPANY_ESTIMATE_RE = /御見積書[\s\S]{0,60}(?:この度は|ご�
  *   最大限割引させて頂いた初期費用の御見積書とあわせてご連絡」＝物件が届いてから（feedback_estimate_needs_property）。ブレインは 1〜2/3 で AIX【見積書送る】。
  * こちらが送った物件の中から指さない費用の質問（adc4d260「送った中から1件を見積書つきで勧める」）とは別＝「他に」「別に」＋「気になっている／見たい物件がある」の形だけ。
  * この番に URL・画像・引用があれば当てない（持ち込み・指す物がある）。COST_Q_OTHER_UNSENT=on の時だけ（既定 off）
+ * 試験の網（scripts/lib/exam-switch-turns.ts）も同じ形で本番の番を探す＝写しを作らない（2027-01-02 #2253）
  */
-const OTHER_UNSENT_PROPERTY_RE = /(?:他|ほか|別)(?:に|にも|の|でも)[^。\n]{0,8}(?:気にな(?:って|る)|見たい|良さそう|いいな|検討して)[^。\n]{0,6}(?:物件|お?部屋|ところ|とこ)/;
+export const OTHER_UNSENT_PROPERTY_RE = /(?:他|ほか|別)(?:に|にも|の|でも)[^。\n]{0,8}(?:気にな(?:って|る)|見たい|良さそう|いいな|検討して)[^。\n]{0,6}(?:物件|お?部屋|ところ|とこ)/;
 export function costQOtherUnsentEnabled(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return stagedOnGlobal("COST_Q_OTHER_UNSENT", env);
 }
@@ -137,6 +138,15 @@ export function resolveCostQuestionEstimate(i: CostQuestionEstimateInput): CostQ
   // 最後の物件の後に見積書を送り済み（再見積・見積の依頼でなければ）→ 送り直さない（総額の確かめは S6 の決まりが受け持つ）
   if (i.estimateSentSinceLastPropertySend && !reEstimate && !estimateRequest) return no("見積書は送り済み");
   return yes(estimateRequest ? "見積の依頼" : reEstimate ? "再見積の依頼" : "物件の初期費用の質問");
+}
+
+/**
+ * 2027-01-02 作業員W2（#2253 の5歩目・#53）: COST_Q_OTHER_UNSENT の分かれ道（⑧）に入った番の印（試験の off/on で効きを分ける・記録だけ・動きは変えない）。
+ * 費用の問いの番（brain-core と同じ CUSTOMER_ESTIMATE_INTENT_RE を項目の札を剥がした今回の連投に当てる）で、理由が ⑧ の時だけ { cost_q_other_unsent: 1 }。off は ⑧ に入らない＝空。
+ * 合図の網は呼び出し側から受け取る（line-reply-prompts をこの軽い部品に読み込まない）
+ */
+export function costQOtherUnsentMark(i: CostQuestionEstimateInput, intentRe: RegExp, formLabelRe: RegExp): Record<string, number> {
+  return intentRe.test(String(i.turnText ?? "").replace(formLabelRe, " ")) && resolveCostQuestionEstimate(i).reason === "まだ送って頂いていない他の物件" ? { cost_q_other_unsent: 1 } : {};
 }
 
 /** 理由のうち「見積書ではない」とはっきり言える物（LLM が 見積書送る を選んでも外す）。それ以外の no は LLM の判断を残す */

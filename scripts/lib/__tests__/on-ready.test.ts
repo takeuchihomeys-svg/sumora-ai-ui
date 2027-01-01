@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA, effectVerdictOf,
   ON_CHECKS, ON_CHECK_JA, ON_GATE_MAP, ON_OUT_JA, type OnReadyFacts,
-  readyExceptOf, onReadySheetLines, onReadyDailyRow, ON_READY_METRIC,
+  readyExceptOf, onReadySheetLines, onReadyDailyRow, ON_READY_METRIC, isExamToolExempt,
 } from "../on-ready";
 
 let ok = 0;
@@ -118,6 +118,14 @@ t("候補の外: スイッチ名なし・もう on・段上げの途中・止め
   assert.equal(onOutOf(good({ offKind: "rolling", st2: { action: "drop", certainty: "仮説", basis: "x", target: 2 } })), "rolling");
   assert.equal(onOutOf(good({ offKind: "shadow" })), null);
   assert.equal(onOutOf(good({ offKind: "record_only" })), null);
+  // 2027-01-02（問B＝ア）: 試験の道具は候補の外・止める理由が先・第2の竹内の見立てより先
+  assert.equal(onOutOf(good({ examTool: true })), "exam_tool");
+  assert.equal(onOutOf(good({ examTool: true, offKind: "stop" })), "stop");
+  assert.equal(onOutOf(good({ examTool: true, st2: { action: "drop", certainty: "仮説", basis: "x", target: 2 } })), "exam_tool");
+  assert.equal(onOutOf(good({ examTool: false })), null);
+  assert.ok(isExamToolExempt("試験の道具だけ（scripts/x.ts・app に読む所なし）"));
+  assert.ok(!isExamToolExempt("台帳・点検だけ（app に読む所なし）"));
+  assert.ok(!isExamToolExempt(undefined));
 });
 
 t("候補の外の行は 6つ通っても ready にしない", () => {
@@ -215,7 +223,7 @@ t("印が無い訳: 許し → env の点検 → 段で読む → app に無い 
 });
 
 t("外の訳の名簿と onOutOf の返す字がそろう", () => {
-  for (const k of ["no_switch", "already_on", "rolling", "stop", "st2_drop", "st2_bundle"]) assert.ok(k in ON_OUT_JA, k);
+  for (const k of ["no_switch", "already_on", "rolling", "stop", "exam_tool", "st2_drop", "st2_bundle"]) assert.ok(k in ON_OUT_JA, k);
 });
 
 // 2027-01-02 作業員W2（#2253 の2歩目）: 朝の控えに無いスイッチの効きは、晩の組を寄せた行で補う（届いていない が「判定が無い」に見えていた）
@@ -257,13 +265,15 @@ t("⑥ を除く数・朝の1枚の行・quality_daily の1行", () => {
   assert.equal(readyExceptOf(rs, "st2"), 2, "⑥ を除けば 2（② が欠けた行と候補の外は数えない）");
   const row = onReadyDailyRow(b, { day: "2027-01-02", readyExceptSt2: 2, st2Source: null, timing: true });
   assert.equal(row.metric, ON_READY_METRIC); assert.equal(row.metric, "core:on_ready");
-  assert.equal(row.scope, "all"); assert.equal(row.value, b.ready, "value＝6つ全部通った数"); assert.equal(row.n, b.candidates, "n＝候補の数");
-  assert.equal(row.detail.readyExceptSt2, 2); assert.equal(row.detail.st2Source, null);
+  assert.equal(row.scope, "all"); assert.equal(row.value, null, "⑥ の元が無い朝は value を空（0 と読み違えない・問A）"); assert.equal(row.n, b.candidates, "n＝候補の数");
+  assert.equal(row.detail.readyExceptSt2, 2); assert.equal(row.detail.st2Source, null); assert.ok(row.detail.valueNull);
+  const row2 = onReadyDailyRow(b, { day: "2027-01-02", readyExceptSt2: 2, st2Source: "exam-cache/on-ready-st2.json", timing: true });
+  assert.equal(row2.value, b.ready, "⑥ の元がある朝は value＝6つ全部通った数"); assert.equal(row2.detail.valueNull, null);
   assert.ok(!/[A-Z]:[\\/]|Users/.test(JSON.stringify(row)), "DB の行にパスを入れない");
   const ls = onReadySheetLines(b, { readyExceptSt2: 2, st2Source: null, timing: false });
   assert.match(ls[0], /^### 芯: on にする前の関所/, "見出しは芯（朝の1枚の並べ直しで統括の受け持ちへ）");
   assert.ok(ls.some((l) => /6つとも通った 1/.test(l)));
-  assert.ok(ls.some((l) => /⑥ を除く5つが通った 2（⑥ 第2の竹内の見立ての元が無い/.test(l) && /正解の時点は読んでいない/.test(l)));
+  assert.ok(ls.some((l) => /⑥ を除く5つが通った 2（⑥ 第2の竹内の見立ての元が無い/.test(l) && /数えていない/.test(l) && /正解の時点は読んでいない/.test(l)));
   assert.ok(onReadySheetLines(b, { readyExceptSt2: 2, st2Source: "exam-cache/on-ready-st2.json", timing: true }).some((l) => /⑥ の元: exam-cache/.test(l)));
 });
 // 朝の1枚と台本が同じ数える道（runOnReady）を通る・書くのは --write の時だけ（構造の点検）

@@ -7,7 +7,7 @@ import { createClient } from "@supabase/supabase-js";
 import { supabase } from "@/app/lib/supabase-server";
 import { sanitizeJsonForDb } from "@/app/lib/db-json-sanitize";
 import { maskPII, maskHonorificNames, maskPIIForAlt } from "@/app/lib/pii-mask";
-import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue, condNgFloorParts, searchCondExtraLines, condOriginalSuffix } from "@/app/lib/condition-change-scope";
+import { resolveScopeForBundle, normalizeBrainScope, petCondPart, petSearchValue, condNgFloorParts, searchCondExtraLines, searchCondExtraMark, condOriginalSuffix } from "@/app/lib/condition-change-scope";
 // 2026-12-09 作業員E ④（竹内さんの決定 12/09 f77f229c・BRAIN_COND_SCOPE_FIRST 既定 off）: 条件の言い直しの範囲はブレインが決める・文の語は材料の1行
 import { prefMapMoveInCallLine, prefMapAreaUnreadCallLine } from "@/app/lib/pref-map-move-in-brain"; // 2026-12-09 作業員E ⑧⑨（PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD 既定 off）
 import { condScopeBrainFirstOn, condScopeMaterialLine, condScopeCallField, condScopeItemsOf, condScopeDisagreeEvidence, type CondScopeItem } from "@/app/lib/cond-scope-brain";
@@ -123,7 +123,7 @@ import { resolveTwoStageOrDirect, firstContactReadyPickupTwoStage, screeningNoRe
 import { appealTimingEnabled, resolveAppealFromConversation, buildAppealBrainText, withAppealDirection, appealPositiveGuardMark } from "@/app/lib/appeal-timing";
 import { holdSoftNextMaterial, rule8HoldNote, rule8HoldDirectionSuffix } from "@/app/lib/hold-soft-next";
 import { lastPropertyMoveAllUnavailable } from "@/app/lib/unavailable-ack";
-import { resolveCostQuestionEstimate, costQuestionInputFrom, CLEAR_NOT_ESTIMATE_REASONS } from "@/app/lib/cost-question-estimate";
+import { resolveCostQuestionEstimate, costQuestionInputFrom, CLEAR_NOT_ESTIMATE_REASONS, costQOtherUnsentMark } from "@/app/lib/cost-question-estimate";
 import { phoneButtonJustSent, callJustFinished } from "@/app/lib/phone-button-sent";
 import { meetingPromisePending } from "@/app/lib/meeting-promise";
 import { waitingOnCustomerInfo } from "@/app/lib/waiting-customer-info";
@@ -4007,7 +4007,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-10-13 竹内さん「確認の約束への了承の返事（受けだけか待ちの形の1文か）はブレインに任せる」: 答えでなく竹内さんの使い分けの材料を渡し、
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
-  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...appealPositiveGuardMark(appealTiming) }; // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
+  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, ...costQOtherUnsentMark(costQuestionInputFrom(typedMessages, aixLogs), CUSTOMER_ESTIMATE_INTENT_RE, FORM_LABEL_RE), ...searchCondExtraMark(pc), ...appealPositiveGuardMark(appealTiming) }; // 2027-01-02 作業員W2（#2253 の5歩目・GENERAL_MOVEIN_ANSWER・COST_Q_OTHER_UNSENT 既定 off＝空）: 部品が返していた印 general_movein_material を上の材料の式（.line だけ）で捨てていた／他の物件の費用の分かれ道には印が無かった＝試験の off/on で効きを分けられない（on-ready ①「印なし」）。同じ式で拾う（記録だけ・中身は変えない・分かれ道は部品の中） // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
   /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
   const markSink: Record<string, number> = materialMarks;
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印
@@ -4751,7 +4751,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       }).join(" / ")}`
     : "";
   // 2026-10-23 日付の距離（relative-dates.ts・BRAIN_RELATIVE_DATES=on の時だけ・off は空）: 毎回変わる材料の最後の方（場面の証拠の後ろ）に足す
-  sceneEvidenceText += relativeDatesBrainNoteFor({ ledgerEntries: brainLedger.entries, sentProps, csViewings: customerState?.viewings ?? null, rawViewings: viewings, openPromises: promiseTrack.open, lastCustomerAt: lastCustomerMsg?.created_at ?? null });
+  sceneEvidenceText += relativeDatesBrainNoteFor({ ledgerEntries: brainLedger.entries, sentProps, csViewings: customerState?.viewings ?? null, rawViewings: viewings, openPromises: promiseTrack.open, lastCustomerAt: lastCustomerMsg?.created_at ?? null, marks: markSink }); // 2027-01-02 作業員W2（#2253・#211）: 足した番の印 relative_dates_note（記録だけ）
   // 内覧済み顧客の特別扱い（修正5）: 完了内覧がある顧客は対面済み
   // 2026-09-26 段3 竹内「内覧終了して別の物件に切り替えるなら切り替える・その物件も候補にしてほかも探す」:
   //   旧「①他社への並行問い合わせが実質終了 … application_push を優先」は実態と逆だった（設計知見「1つの物件へのとらわれは…」）。
@@ -6681,6 +6681,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps), // 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off）: two-stage が募集状況の確認に倒れた番を返信の印に（general-movein-question.ts）
         // 2026-12-09 作業員F（TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY・既定 off）: 前に送った部屋・確かめた部屋がある（設備の問いを後回しにしない番の印）
         roomsInPlay: sentProps.some((p) => !p.shared_only) || aixLogs.some((l) => l.aix_type === "property_check_result"),
+        marks: markSink, // 2027-01-02 作業員W2（#2253 の5歩目）: 2段の分かれ道が当たった番の試験の印（two-stage が書く・入れ物を渡すだけ）
         // 2026-11-13 作業員7b（ASK_PARTS_SPLIT・既定 off）: ブレインの依頼の部分が全部 今言えるか（持ち込みの網を下げる）
         askPartsAllNow: askPartsSplitOn() ? partsAllNow((normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as Array<{ parts?: AskPart[] }>) : null,
         // 2026-11-05 作業員1（8959・q212）: 開いているピックアップの約束（台帳の最後の行は物件の送付と読む事がある＝ackRightAfterPromise が false になる）
