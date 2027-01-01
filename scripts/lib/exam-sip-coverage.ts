@@ -14,9 +14,9 @@
 export const SIP_TABLE = "sent_image_properties";
 
 export type SipCopyState = "no_key" | "empty" | "rows";
-export type SipProdState = "read" | "read_later" | "sent_unread" | "none";
+export type SipProdState = "read" | "read_later" | "sent_unread" | "answer_window" | "none";
 export const SIP_COPY_JA: Record<SipCopyState, string> = { no_key: "欄なし（作った時に EXAM_LEDGER_SIP が off）", empty: "欄はあるが行なし", rows: "行あり" };
-export const SIP_PROD_JA: Record<SipProdState, string> = { read: "読みあり", read_later: "行はあるが読みは後から", sent_unread: "行はあるが読みなし", none: "行なし" };
+export const SIP_PROD_JA: Record<SipProdState, string> = { read: "読みあり", read_later: "行はあるが読みは後から", sent_unread: "行はあるが読みなし", answer_window: "番の後・正解の前に送った行だけ（答えの一部＝写さない）", none: "行なし" };
 
 /** 本番の送った資料の行（会話ごと・読みの有無と時刻だけ。中身は読まない） */
 export type SipRowLite = { created_at: string; facts_read_at?: string | null; has_facts: boolean };
@@ -48,10 +48,15 @@ export function goldAtOf(p: Pick<SipProblemLite, "at" | "staffDelayMin">, overri
   return a + d * 60_000;
 }
 
-/** 本番のその時点（正解の時刻の手前）の送った資料の読み。同じ時刻は手前に数える */
-export function prodStateOf(rows: ReadonlyArray<SipRowLite>, goldAt: number): SipProdState {
+/**
+ * 本番のその時点（正解の時刻の手前）の送った資料の読み。同じ時刻は手前に数える。
+ *   turnAt（番の時刻）を渡すと、送った行は番の時刻まで（番の後・正解の前に送った行は答えの一部＝写さない・answer_window。exam-sip-fill と同じ線）
+ */
+export function prodStateOf(rows: ReadonlyArray<SipRowLite>, goldAt: number, turnAt?: number): SipProdState {
   if (!Number.isFinite(goldAt)) return "none";
-  const sent = rows.filter((r) => t(r.created_at) <= goldAt);
+  const cut = turnAt !== undefined && Number.isFinite(turnAt) && turnAt < goldAt ? turnAt : goldAt;
+  const sent = rows.filter((r) => t(r.created_at) <= cut);
+  if (!sent.some((r) => r.has_facts && t(r.facts_read_at) <= goldAt) && rows.some((r) => t(r.created_at) > cut && t(r.created_at) <= goldAt && r.has_facts && t(r.facts_read_at) <= goldAt)) return "answer_window";
   if (!sent.length) return "none";
   if (sent.some((r) => r.has_facts && t(r.facts_read_at) <= goldAt)) return "read";
   if (sent.some((r) => r.has_facts)) return "read_later";
@@ -116,7 +121,7 @@ export type SipSetTally = {
   gapByScene: Partial<Record<SipSceneKey, number>>; gapIds: string[];
 };
 const zeroCopy = (): Record<SipCopyState, number> => ({ no_key: 0, empty: 0, rows: 0 });
-const zeroProd = (): Record<SipProdState, number> => ({ read: 0, read_later: 0, sent_unread: 0, none: 0 });
+const zeroProd = (): Record<SipProdState, number> => ({ read: 0, read_later: 0, sent_unread: 0, answer_window: 0, none: 0 });
 
 /** 組ごとに数える（組の並びは入れた順） */
 export function tallySip(rows: ReadonlyArray<SipRow>): SipSetTally[] {

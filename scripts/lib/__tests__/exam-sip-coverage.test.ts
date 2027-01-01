@@ -36,6 +36,11 @@ t("本番のその時点: 読みあり／後から読んだだけ／読みなし
   assert.equal(prodStateOf([{ created_at: at(10), facts_read_at: null, has_facts: false }], g), "sent_unread");
   assert.equal(prodStateOf([{ created_at: at(10), facts_read_at: null, has_facts: false }, { created_at: at(20), facts_read_at: at(25), has_facts: true }], g), "read", "どれか1つ読みがあれば読みあり");
   assert.equal(prodStateOf([{ created_at: at(10), facts_read_at: at(11), has_facts: true }], NaN), "none");
+  const turn = Date.parse(at(30));
+  assert.equal(prodStateOf([{ created_at: at(40), facts_read_at: at(45), has_facts: true }], g, turn), "answer_window", "番の後・正解の前に送った資料は答えの一部");
+  assert.equal(prodStateOf([{ created_at: at(40), facts_read_at: at(45), has_facts: true }], g), "read", "番の時刻を渡さなければ今まで通り");
+  assert.equal(prodStateOf([{ created_at: at(10), facts_read_at: at(45), has_facts: true }, { created_at: at(40), facts_read_at: at(45), has_facts: true }], g, turn), "read", "番の前の読みがあれば読みあり");
+  assert.equal(isSipGap("no_key", "answer_window"), false);
 });
 
 t("抜け: 写しに行が無く本番で読みあり だけ", () => {

@@ -87,7 +87,7 @@ async function main() {
   }
   const rows: SipRow[] = entries.map((e) => ({
     set: e.set, id: e.p.id, copy: copyStateOf(e.p),
-    prod: noDb ? "none" : prodStateOf(rowsByConv.get(String(e.p.conv ?? "")) ?? [], e.goldAt),
+    prod: noDb ? "none" : prodStateOf(rowsByConv.get(String(e.p.conv ?? "")) ?? [], e.goldAt, Date.parse(String(e.p.at ?? ""))),
     scene: sceneOf(e.p), builder: builderOf(e.p), month: builtMonthOf(e.p),
   }));
   const t = tallySip(rows);
