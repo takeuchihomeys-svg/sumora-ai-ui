@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dutyTableOf, dutyTableCounts, DUTY_TABLE_KIND_JA, DUTY_TABLE_OK_KINDS, type DutyTableOpts, type DutyTableKind } from "../duty-table-of";
 import { switchDutyOf } from "../switch-duty-gate";
+import { SWITCH_TARGET_MARK } from "../exam-snapshot-need";
+import { OWN_ROWS } from "../../../app/lib/conductor-ownership";
+import { CONDUCTOR_DUTY } from "../conductor-duty";
+import { MARK_EXEMPT } from "../../audit-switch-marks";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -81,6 +85,34 @@ t("連携: on-ready が②の欠けの字に訳を入れ、種類ごとの数を
   const src = readFileSync("scripts/on-ready.ts", "utf8");
   assert.match(src, /dutyWhy:/);
   assert.match(src, /dutyTableCounts\(/);
+});
+
+// 2027-01-02 作業員W2（#2253 の3歩目の続き・統括役の決め 01/02）: 本物の表で、段上げの関所と②が同じ答えを出す
+const real: DutyTableOpts = { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT };
+const EXAM_TOOLS = ["EXAM_GUARD_SKIP_NEVER_PASSED", "EXAM_STAGE_FROM_PROBLEM", "EXAM_NIGHT_BASE_FIRST", "EXAM_NIGHT_PLAN", "EXAM_NIGHT_BASE_FOLLOW", "CONDUCTOR_LESSONS_FROM_EXAM", "EXAM_ADD_SKIP_BRAIN_NULL", "EXAM_COMPARE_LINE_EFF", "EXAM_AUTO_BASELINE", "EXAM_PROBLEM_RAG"];
+t("本物の表: app に名が無い試験の道具 10 は関所の外（理由つき）＝関所も②も通す", () => {
+  for (const sw of EXAM_TOOLS) {
+    assert.ok((MARK_EXEMPT[sw] ?? "").includes("試験の道具だけ"), sw);
+    assert.equal(switchDutyOf(sw, real).ok, true, sw);
+    const d = dutyTableOf(sw, real);
+    assert.equal(d.ok, true, sw); assert.equal(d.kind, "exempt", sw); assert.equal(d.gate, true, sw);
+  }
+});
+t("本物の表: 部品の表に足した3本は関所も②も通り、決めた土台の下にある", () => {
+  const want: Record<string, string> = { APPLY_ROUTE_INTEREST_LEAF: "route.path", BRAIN_AIX_FOLLOWS_PROMISE_ONLY: "n.promise", MINDSET_GAP_NEAR_ONLY: "n.feeling" };
+  for (const [sw, duty] of Object.entries(want)) {
+    const g = switchDutyOf(sw, real);
+    assert.equal(g.ok, true, sw); assert.equal(g.duty, duty, sw);
+    const d = dutyTableOf(sw, real);
+    assert.equal(d.kind, "part", sw); assert.equal(d.duty, duty, sw);
+  }
+});
+t("本物の表: 関所と②は全部の印のあるスイッチで同じ答え（受け持ち表の部品の名だけの物を除く）", () => {
+  for (const sw of [...Object.keys(SWITCH_TARGET_MARK), ...Object.keys(MARK_EXEMPT)]) {
+    const d = dutyTableOf(sw, real);
+    if (d.kind === "duty_parts") continue;
+    assert.equal(d.ok, switchDutyOf(sw, real).ok, sw);
+  }
 });
 
 console.log(`duty-table-of: ${ok} ok`);

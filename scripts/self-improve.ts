@@ -9,7 +9,7 @@
 //   5 学ぶ: 方針は毎回 owner_pointers から作る＝竹内さんの新しい指摘が入れば次の朝に自動で変わる
 // 実行: npx tsx --env-file=.env.local scripts/self-improve.ts [--day=2026-11-20] [--write] [--out=<md>]
 import { createClient } from "@supabase/supabase-js";
-import { writeFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { POINTER_KIND_JA, type PointerKind } from "../app/lib/owner-pointers";
@@ -1729,6 +1729,24 @@ async function main() {
       const { error } = await sb.from("quality_daily").upsert({ day: offBl.r.day, metric: "core:off_backlog", scope: "all", value: offBl.r.head.remaining, n: offBl.r.verdicts.length, source: "scripts/self-improve.ts（off の棚卸し・scripts/off-backlog.ts）", detail: offBl.r.counts }, { onConflict: "day,metric,scope" });
       if (error) console.error(`quality_daily core:off_backlog は書けず: ${error.message}`);
     }
+  }
+  // 2027-01-02 作業員W2（#2253 の4歩目・統括役の決め 問3＝ア）: on にする前の関所（作ったまま off の6つの点検）の数を朝の1枚に・quality_daily core:on_ready（--write の時だけ）
+  //   数える道は scripts/on-ready.ts の runOnReady（台本と同じ）・off の棚卸し（offBl.r）を使い回す。① の正解の時点は既定で読む（お客様の番ごとに30通までの軽い読み・止める SELF_IMPROVE_ON_READY_TIMING=off）
+  //   ⑥ の元は <exam-cache>/on-ready-st2.json（別の置き場は SELF_IMPROVE_ON_READY_ST2）・無ければ ⑥ は全部「分からない」＝value は 0（⑥ を除く数は detail）。止める SELF_IMPROVE_ON_READY=off
+  if (offBl && (process.env.SELF_IMPROVE_ON_READY ?? "").trim().toLowerCase() !== "off") {
+    try {
+      const [{ runOnReady }, { onReadySheetLines, onReadyDailyRow }, { examCacheRoot }] = await Promise.all([import("./on-ready"), import("./lib/on-ready"), import("./lib/llm-cassette")]);
+      const st2Env = (process.env.SELF_IMPROVE_ON_READY_ST2 ?? "").trim();
+      const st2File = st2Env || join(examCacheRoot(), "on-ready-st2.json");
+      const timing = (process.env.SELF_IMPROVE_ON_READY_TIMING ?? "").trim().toLowerCase() !== "off";
+      const r = await runOnReady(sb, { off: offBl.r, st2File: existsSync(st2File) ? st2File : null, timing });
+      const info = { readyExceptSt2: r.readyExceptSt2, st2Source: r.st2Rows ? (st2Env ? "SELF_IMPROVE_ON_READY_ST2" : "exam-cache/on-ready-st2.json") : null, timing: r.timing };
+      lines.push(...onReadySheetLines(r.b, info), "");
+      if (flag("write")) {
+        const { error } = await sb.from("quality_daily").upsert(onReadyDailyRow(r.b, { ...info, day: r.day }), { onConflict: "day,metric,scope" });
+        if (error) console.error(`quality_daily core:on_ready は書けず: ${error.message}`);
+      }
+    } catch (e) { sectionFail("on にする前の関所", e); }
   }
 
   // 2026-12-24 作業員W2（#1625）: 落ちた節（「- 名前: 失敗（…）」等の行）を拾ってその回の記録に残す・1枚にもまとめて1行

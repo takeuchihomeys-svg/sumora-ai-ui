@@ -103,8 +103,12 @@ export const PART_KEYS_1230: Readonly<Record<string, readonly string[]>> = {
   // 同日 作業員W1（#2003 L2 の2段目・BRAIN_ROUTE_FIT）: ブレインが道ごとに判断する道の名前（app/lib/conductor-ownership の brain_route_fit）も道筋（route.path）の土台の下へ
   "route.path": ["search_now_keep_aix", "brain_route_fit"],
 };
+/** 2027-01-02 作業員W2（#2253 の3歩目の続き・統括役の決め 01/02）: 材料の印はあるのに部品の表に行が無かった作ったまま off の3本（app/lib/conductor-ownership の interest_leaf・follows_promise_only・mindset_gap_leaf）を土台の下へ（ほかの表は触らない） */
+export const PART_KEYS_0102: Readonly<Record<string, readonly string[]>> = {
+  "route.path": ["interest_leaf"], "n.promise": ["follows_promise_only"], "n.feeling": ["mindset_gap_leaf"],
+};
 export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
-  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? []), ...(PART_KEYS_1230[r.id] ?? [])];
+  const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? []), ...(PART_KEYS_1230[r.id] ?? []), ...(PART_KEYS_0102[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });
 

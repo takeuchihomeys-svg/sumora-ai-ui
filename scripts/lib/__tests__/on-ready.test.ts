@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   onReadyOf, onReadyBreakdown, onReadyLines, onOutOf, examCheckOf, baseCheckOf, linkCheckOf, doneCheckOf, qualityCheckOf, st2CheckOf, goldShiftOf, whyKindOf, st2ParentFor, ST2_COLLECT_BUNDLE_RE, markGuardOf, MARK_GUARD_JA, effectVerdictOf,
   ON_CHECKS, ON_CHECK_JA, ON_GATE_MAP, ON_OUT_JA, type OnReadyFacts,
+  readyExceptOf, onReadySheetLines, onReadyDailyRow, ON_READY_METRIC,
 } from "../on-ready";
 
 let ok = 0;
@@ -205,7 +206,12 @@ t("印が無い訳: 許し → env の点検 → 段で読む → app に無い 
   assert.equal(markGuardOf("D_SW", o), "staged_outside");
   assert.equal(markGuardOf("E_SW", o), "other");
   assert.equal(markGuardOf("F_SW", o), "not_in_app");
-  for (const k of ["allowlist", "staged_outside", "env_checked", "not_in_app", "other"] as const) assert.ok(MARK_GUARD_JA[k], k);
+  for (const k of ["allowlist", "covered_other", "staged_outside", "env_checked", "not_in_app", "other"] as const) assert.ok(MARK_GUARD_JA[k], k);
+  // 2027-01-02: 印の点検で印あり（書き手の表など）の物は「段で読む・印も許しも無い」と読まない・app に無ければ app に無い
+  const o2 = { ...o, covered: new Set(["D_SW", "G_SW"]) };
+  assert.equal(markGuardOf("D_SW", o2), "covered_other");
+  assert.equal(markGuardOf("G_SW", o2), "not_in_app");
+  assert.equal(markGuardOf("A_SW", o2), "allowlist", "許しが先");
 });
 
 t("外の訳の名簿と onOutOf の返す字がそろう", () => {
@@ -241,6 +247,39 @@ t("効きの判定の補いは①で 分からない・③で 欠け になる�
   const v = effectVerdictOf({ fromFile: null, agg: { verdict: "届いていない", touched: 0 }, mark: "m" });
   assert.equal(examCheckOf({ effectIds: ["q100"], ownerGoldIds: ["q100"], goldShiftIds: [], goldTimedN: 1, effect: v }).state, "unknown");
   assert.equal(linkCheckOf({ reachHold: null, reachedN: null, effect: v }).state, "lack");
+});
+
+// 2027-01-02 作業員W2（#2253 の4歩目・問3＝ア）: 朝の1枚の節と quality_daily core:on_ready の1行
+t("⑥ を除く数・朝の1枚の行・quality_daily の1行", () => {
+  const rs = [onReadyOf(good()), onReadyOf(good({ id: 2, st2: null })), onReadyOf(good({ id: 3, st2: null, inDutyTable: false })), onReadyOf(good({ id: 4, switchName: null }))];
+  const b = onReadyBreakdown(rs);
+  assert.equal(b.ready, 1, "6つとも通るのは1つ");
+  assert.equal(readyExceptOf(rs, "st2"), 2, "⑥ を除けば 2（② が欠けた行と候補の外は数えない）");
+  const row = onReadyDailyRow(b, { day: "2027-01-02", readyExceptSt2: 2, st2Source: null, timing: true });
+  assert.equal(row.metric, ON_READY_METRIC); assert.equal(row.metric, "core:on_ready");
+  assert.equal(row.scope, "all"); assert.equal(row.value, b.ready, "value＝6つ全部通った数"); assert.equal(row.n, b.candidates, "n＝候補の数");
+  assert.equal(row.detail.readyExceptSt2, 2); assert.equal(row.detail.st2Source, null);
+  assert.ok(!/[A-Z]:[\\/]|Users/.test(JSON.stringify(row)), "DB の行にパスを入れない");
+  const ls = onReadySheetLines(b, { readyExceptSt2: 2, st2Source: null, timing: false });
+  assert.match(ls[0], /^### 芯: on にする前の関所/, "見出しは芯（朝の1枚の並べ直しで統括の受け持ちへ）");
+  assert.ok(ls.some((l) => /6つとも通った 1/.test(l)));
+  assert.ok(ls.some((l) => /⑥ を除く5つが通った 2（⑥ 第2の竹内の見立ての元が無い/.test(l) && /正解の時点は読んでいない/.test(l)));
+  assert.ok(onReadySheetLines(b, { readyExceptSt2: 2, st2Source: "exam-cache/on-ready-st2.json", timing: true }).some((l) => /⑥ の元: exam-cache/.test(l)));
+});
+// 朝の1枚と台本が同じ数える道（runOnReady）を通る・書くのは --write の時だけ（構造の点検）
+t("self-improve の節と on-ready の台本", () => {
+  const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
+  const orp = readFileSync(join(__dirname, "..", "..", "on-ready.ts"), "utf8");
+  assert.match(orp, /export async function runOnReady\(/);
+  assert.match(orp, /async function main\(\)[\s\S]*await runOnReady\(sb,/, "台本の main も runOnReady を通る");
+  const at = si.indexOf('import("./on-ready")');
+  assert.ok(at > 0, "self-improve が on-ready を読む");
+  const sec = si.slice(si.lastIndexOf("SELF_IMPROVE_ON_READY", at) - 200, at + 1400);
+  assert.match(sec, /runOnReady\(sb, \{ off: offBl\.r/, "off の棚卸しを使い回す");
+  assert.match(sec, /if \(flag\("write"\)\) \{\s*const \{ error \} = await sb\.from\("quality_daily"\)\.upsert\(onReadyDailyRow\(/, "quality_daily は --write の時だけ");
+  assert.match(sec, /onConflict: "day,metric,scope"/);
+  assert.match(sec, /sectionFail\("on にする前の関所"/, "落ちたら節の失敗の1行");
+  assert.ok(si.indexOf('import("./on-ready")') > si.indexOf('metric: "core:off_backlog"'), "off の棚卸しの節の後");
 });
 
 console.log(`on-ready ok ${ok}`);

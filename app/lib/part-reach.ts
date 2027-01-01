@@ -166,6 +166,10 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   backplan_to_writer: { via: "writer" }, aims_after_aix: { via: "record" },
   // 仕組みの印（細かい状態を前提つき＝見積を送った・物件を送ったで読み分ける・1行を渡さない）
   substate_context: { mech: MECH_MAT },
+  // 2027-01-02 作業員W2（#2253 の4歩目・統括役の決めで部品の表に足した2本）: どちらもブレインを呼んだ後に付く印
+  //   follows_promise_only＝AIX の依頼が約束だけの番を返信に揃える出口（aix-follows-contract.alignAixToContract・first_contact_self_send と同じ型＝届くは数えない・勧め（返信）は数える）
+  //   mindset_gap_leaf＝ブレインの気持ちの読みを整える時に決めきれない所の葉を作る（customer-mindset.normalizeMindset・記録だけ）
+  follows_promise_only: { kind: "move", rec: () => "", via: "exit" }, mindset_gap_leaf: { via: "record" },
 };
 
 /** 部品の表に無い分（近い番の意見・#1765 の材料。名前にスイッチ名を入れない＝brain-reach の名前の読みは OWN_ROWS だけ） */

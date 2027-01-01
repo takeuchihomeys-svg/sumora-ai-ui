@@ -17,19 +17,19 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runOffBacklog } from "./off-backlog";
+import { runOffBacklog, type OffBacklog } from "./off-backlog";
 import { materialLackLine } from "./lib/off-backlog";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load";
 import { isOwnerStandard, validLabelOf, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
 import { offSwitchesInDir } from "./lib/switch-mark-coverage";
-import { loadAllowlist } from "./audit-switch-marks";
+import { loadAllAllowlists, coveredSwitches } from "./audit-switch-marks";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
 import { effectSourceCounts, EFFECT_TARGET_SOURCES, EFFECT_TARGET_SOURCE_JA } from "./lib/effect-targets";
 import { dutyTableCounts, DUTY_TABLE_KIND_JA } from "./lib/duty-table-of";
-import { onReadyOf, onReadyBreakdown, onReadyLines, goldShiftOf, markGuardOf, effectVerdictOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
+import { onReadyOf, onReadyBreakdown, onReadyLines, readyExceptOf, goldShiftOf, markGuardOf, effectVerdictOf, ON_GATE_MAP, ON_CHECK_MARK, MARK_GUARD_JA, type MarkGuard, type OnReadyFacts, type St2View, type SwitchEffectV } from "./lib/on-ready";
 
 const argv = process.argv.slice(2);
 const arg = (k: string, d = "") => argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -63,15 +63,17 @@ async function goldShifts(sb: SupabaseClient, ps: readonly Problem[]): Promise<M
   return out;
 }
 
-async function main() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
-  const sb = createClient(url, key, { auth: { persistSession: false } });
-  const now = Date.now();
+/**
+ * 6つの点検を数える（読むだけ・LLM 0・DB に書かない）。台本の main と朝の1枚（self-improve の節・#2253 の4歩目）が同じ道を通る。
+ *   off＝off の棚卸しを使い回す時（self-improve の offBl.r）・st2File＝⑥ の元（無ければ ⑥ は全部「分からない」）・timing＝① の正解の時点を読む
+ */
+export type RunOnReadyOpts = { now?: number; off?: OffBacklog; examDir?: string; st2File?: string | null; timing?: boolean };
+export async function runOnReady(sb: SupabaseClient, o: RunOnReadyOpts = {}) {
+  const now = o.now ?? Date.now();
   const cache = examCacheRoot();
-  const examDir = arg("exam-dir", "scripts/brain-exam");
+  const examDir = o.examDir ?? "scripts/brain-exam";
 
-  const off = await runOffBacklog(sb, { now });
+  const off = o.off ?? await runOffBacklog(sb, { now });
   const life = new Map(((readJson<{ rows: LifeRowLite[] }>(join(cache, "switch-life.json"))?.rows) ?? []).map((r) => [r.sw, r]));
   const eff = new Map(((readJson<{ rows: Array<{ sw: string; verdict: SwitchEffectV }> }>(join(cache, "switch-effect-verdict.json"))?.rows) ?? []).map((r) => [r.sw, r.verdict]));
   // 2027-01-02 作業員W2（#2253 の2歩目）: 控えに無いスイッチの効きは晩の組を寄せた行で補う（届いていない が落ちていた・lib/on-ready.effectVerdictOf）
@@ -79,7 +81,7 @@ async function main() {
   const labels = readJson<ExamWriterLabelsFile>(join(examDir, "writer-labels.json"));
   const problems = readJson<Problem[]>(join(examDir, "problems.json"));
   const probById = new Map((problems ?? []).map((p) => [p.id, p]));
-  const st2File = arg("st2") ? readJson<{ rows: Array<St2View & { id: number }> }>(arg("st2")) : null;
+  const st2File = o.st2File ? readJson<{ rows: Array<St2View & { id: number }> }>(o.st2File) : null;
   const st2 = new Map((st2File?.rows ?? []).map((r) => [r.id, { action: r.action, certainty: r.certainty, basis: r.basis, target: r.target ?? null } as St2View]));
   const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
   const pending = new Set(((pq ?? []) as Array<{ switch_name: string }>).map((x) => String(x.switch_name).trim()));
@@ -94,7 +96,7 @@ async function main() {
     return ids.filter((id) => { const p = probById.get(id); return !!p && isOwnerStandard(validLabelOf(labels, p)); });
   };
   const goldIds = [...new Set(off.verdicts.flatMap((v) => ownerGoldOf(v.eff) ?? []))];
-  const shifts = flag("timing") ? await goldShifts(sb, goldIds.map((id) => probById.get(id)!).filter(Boolean)) : null;
+  const shifts = o.timing ? await goldShifts(sb, goldIds.map((id) => probById.get(id)!).filter(Boolean)) : null;
 
   const facts: OnReadyFacts[] = off.verdicts.map((v) => {
     const sw = (v.row.switch_name ?? "").trim() || null;
@@ -119,7 +121,17 @@ async function main() {
   });
   const rs = facts.map(onReadyOf);
   const b = onReadyBreakdown(rs);
+  return { off, facts, rs, b, day: off.day, readyExceptSt2: readyExceptOf(rs, "st2"), st2Rows: st2.size, timing: !!o.timing, life, eff, labels, problems, st2, pending, shadow, hold, shifts, goldIds };
+}
+
+async function main() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
+  const sb = createClient(url, key, { auth: { persistSession: false } });
+  const now = Date.now();
+  const { off, facts, rs, b, readyExceptSt2, life, eff, labels, problems, st2, pending, shadow, hold, shifts, goldIds } = await runOnReady(sb, { now, examDir: arg("exam-dir", "scripts/brain-exam"), st2File: arg("st2") || null, timing: flag("timing") });
   console.log(onReadyLines(b).join("\n"));
+  console.log(`  ⑥ を除く5つが通った ${readyExceptSt2}${st2.size ? "" : "（--st2 が無い＝⑥ は全部「分からない」）"}`);
   // 効く問題の当て先の出どころ（候補だけ・行ごとの一番目・off-backlog の effSrc）
   const effSrc = (i: number) => (facts[i].switchName ? off.effSrc.get(facts[i].switchName!) : undefined);
   const firstSrc = (i: number) => { const e = effSrc(i); return e?.ids.length ? e.from[e.ids[0]] : null; };
@@ -132,11 +144,12 @@ async function main() {
   const code = appCode();
   const stagedRead = new Set([...code.matchAll(/\b[a-zA-Z]*[Ss]taged\w*\(\s*"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]));
   const envChecked = new Set(offSwitchesInDir(join("app", "lib")));
-  const allow = loadAllowlist();
+  const allow = loadAllAllowlists(); // 2027-01-02 作業員W2（問1＝ア）: 許しは2枚（11/27 の env で読む形・01/02 の段で読む既定 off）
   const markless = rs.filter((r, i) => r.candidate && !facts[i].mark && r.switchName);
   const inApp = new Set(markless.map((r) => r.switchName!).filter((n) => new RegExp(`(?<![A-Z0-9_])${n}(?![A-Z0-9_])`).test(code)));
+  const covered = coveredSwitches();
   const guards = new Map<MarkGuard, number>();
-  for (const r of markless) { const g = markGuardOf(r.switchName!, { allow, envChecked, stagedRead, inApp }); guards.set(g, (guards.get(g) ?? 0) + 1); }
+  for (const r of markless) { const g = markGuardOf(r.switchName!, { allow, envChecked, stagedRead, inApp, covered }); guards.set(g, (guards.get(g) ?? 0) + 1); }
   console.log(`  候補の印なし ${markless.length} の訳: ${[...guards].sort((a, c) => c[1] - a[1]).map(([g, n]) => `${MARK_GUARD_JA[g]} ${n}`).join("・")}`);
   console.log(`  材料: switch-life ${life.size}・効きの判定 ${eff.size}・正解の札 ${labels ? Object.keys(labels.labels ?? {}).length : "読めない"}・問題 ${problems?.length ?? "読めない"}・第2の竹内の見立て ${st2.size}・確認待ちのスイッチ ${pending.size}・影で負け ${shadow.size}・段が効かない ${hold.size}・正解の時点 ${shifts ? `読んだ ${[...shifts.values()].filter((x) => x != null).length}/${goldIds.length}（ずれ ${[...shifts.values()].filter((x) => (x ?? 0) > 0).length}）` : "読んでいない（--timing）"}`);
   console.log(`  今の門が見ている点検: ${ON_GATE_MAP.map((g) => `${g.id}=${[...g.sees.map((c) => ON_CHECK_MARK[c]), ...g.partial.map((c) => `(${ON_CHECK_MARK[c]})`)].join("") || "なし"}`).join("・")}`);
