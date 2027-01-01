@@ -69,6 +69,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   APPLY_ROUTE_INTEREST_LEAF: "interest_leaf", // 2026-12-11 作業員C（作業員L2代目 65abf7ecc の関心の葉・葉で次の一手を選び直した番だけ・interest-leaf.routeEvidenceMarks）
   BRAIN_AIX_REGISTRY_FACTS: "aix_registry_facts", // 2026-12-27 作業員W1（#1771・表の事実の行がブレインの AIX の一覧に届いた番・aix-registry-facts.registryFactsMarkInto）
   AIX_CATALOG_DECIDED: "aix_catalog_decided", // 2026-12-27 作業員W1（#1943・竹内さんの今の決めの文と分かれ道が AIX の一覧に届いた番・aix-catalog-decided.catalogDecidedMarkInto）
+  AIX_MOVEIN_DOC_ROUTE: "movein_doc_route", // 2026-12-31 作業員W1（#2168・入居日の資料の分かれ道が付いた番 1〜7／入居日の場面で資料を読めていない番 9・aix-movein-about.moveInAboutMarks）
   AIX_CATALOG_ABOUT_SIBLINGS: "aix_catalog_about_siblings", // 2026-12-31 作業員W1（#2125 案5・設備について（sent_equipment）の行か境目の線が AIX の一覧に届いた番・aix-catalog-about-siblings.aboutSiblingsMarkInto）
   AIX_FLOW_OLD_MAP_DROP: "core_aix_history", // 2026-12-30 作業員W1（#1727 案④ (0)）: 外す部品なので「足した番」の印は無い。流れの注そのものの印（core_aix_history＝注の字数・中心の材料の印）を目当てにする＝注がある番（直近の AIX がある）だけを比べる。外れたかは off と on の字数の差で見る（直近の AIX の種類が古い表に無い番は差 0）
   BRAIN_AIX_PICKER_MAP: "aix_picker_map", // 2026-12-11 作業員G（子のピッカーの1行が AIX の一覧に届いた番・aix-picker-map-mark.pickerMapMarkInto）
@@ -110,6 +111,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_FAST_SLOW: "fast_slow", // 2026-11-30 作業員A（built_off の印・#254・速く（1）・じっくり（2）に分けた番）
   BRAIN_SCREENSHOT_SPEAKER: "screenshot_speaker", // 2026-11-30 作業員A（built_off の印・#468・スクショの話し手の札を付けた行の数）
   CHECK_RESULT_STATE: "check_result_state", // 2026-11-30 作業員A（built_off の印・#615・確認の結果の状態の行を足した番）
+  SUBSTATE_MATCH_ADD: "substate_also_at", // 2026-12-31 作業員W2（#2175 ③-3 (a)・足す行で判断書の合うにした番も brain-core の同じ印 substate_also_at・記録だけ）
   ROUTE_SUBSTATE_ALSO_AT: "substate_also_at", // 2026-11-30 作業員A（built_off の印・#619・駅の中の状態を隣の駅として合わせた番）
   VIEWING_LAPSED_BRANCH: "route_lapsed_viewing", // 2026-11-30 作業員A（built_off の印・#621・内覧が流れた分かれ道を開いた番）
   ACK_FORM_COUNT_WITH_AIX: "ack_form_count_aix", // 2026-11-30 作業員A（built_off の印・#625・了承の番の数の1行が材料に入った番）

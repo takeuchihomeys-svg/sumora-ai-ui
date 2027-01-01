@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  aiCodesOf, aixCodeOf, assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, OWNER_FLIP_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
+  aiCodesOf, aixCodeOf, assignExisting, rollWindowOf, ROLL_MIN_DAYS, ROLL_SETTLE_DAYS, FIXED_TAG, fixedMarkOf, fixedNoteProblem, MUSTNOT_PROMISE_TAG, OWNER_ACCEPT_TAG, OWNER_FLIP_TAG, ownerAcceptOf, ownerKbsOf, ownerOutcomeOf, OUT_OF_SCOPE_SCENE_RE, burstRouteOf, existingIdNear, watchIdOfSpec, fulfilCodeOf, greetingOnlyFirstSend, guardSpecOf, missSkipReason, missSpecOf, pickGuards, problemPiiLeft, replyCodesOf, SKIP, spread, staffAixTypesOf, staffCodesOf,
   type RealmissRow, type TurnClassLite,
 } from "../realmiss-table";
 import { judgePath, brainPathCode } from "../brain-exam-score";
@@ -381,5 +381,36 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
       && (q.asks ?? []).every((a) => a.route === "aix") && !(q.mustNot ?? []).some((m) => m.startsWith("AIX")) && q.tags.includes("決め:ebf25577") && q.tags.includes("決め:9c749549") && rows.some((x) => x.watch === Number(wid) && x.id === qid && x.ownerKb === "ebf25577,9c749549"));
   }
   t("q622 は read に上書きが無い（e26b511a の答え待ち）", !Object.entries(types.read).some(([wid, v]) => rows.find((x) => x.watch === Number(wid))?.id === "q622" && (v.accept || v.kb)));
+}
+// ─── 2027-01-01 統括役（#1428 ②・#2160）: 表の窓を毎朝ずらす（--roll）。12/20〜12/31 の外れ 63番が試験に0問だった（窓が手で決める1回の作り） ───
+{
+  const ws = { "1202-1219": { until: "2026-12-19" }, "1220-1229": { until: "2026-12-29" } };
+  const r0101 = rollWindowOf(ws, "2027-01-01");
+  t("今日 01/01: 前の窓の翌日 12/30〜判定がそろった日 12/29 は 0日＝足さない（理由に「足りない」）", r0101.since === null && "why" in r0101 && /足りない/.test(r0101.why));
+  const r0103 = rollWindowOf(ws, "2027-01-03");
+  t("今日 01/03: 12/30〜12/31 は 2日＝3日に足りない", r0103.since === null);
+  const r0104 = rollWindowOf(ws, "2027-01-04");
+  t("今日 01/04: 窓 12/30〜01/01（3日・年をまたぐ）", r0104.since === "2026-12-30" && "until" in r0104 && r0104.until === "2027-01-01");
+  const shuffled = rollWindowOf({ "1220-1229": { until: "2026-12-29" }, "0101-0103": { until: "2027-01-03" }, "1202-1219": { until: "2026-12-19" } }, "2027-01-09");
+  t("窓の並びに頼らず一番新しい until の翌日から（01/04〜01/06）", shuffled.since === "2027-01-04" && "until" in shuffled && shuffled.until === "2027-01-06");
+  t("表が空・窓の無い表は足さない（最初は --since・--until）", rollWindowOf({}, "2027-01-09").since === null && rollWindowOf(null, "2027-01-09").since === null && /窓が無い/.test(String((rollWindowOf(undefined, "2027-01-09") as { why?: string }).why)));
+  const bad = rollWindowOf({ a: { until: "2026-13-40" }, b: { until: null }, c: null, d: { until: "2026-12-19" } }, "2026-12-25");
+  t("読めない until（月13・無い）は数えない＝ 12/19 の翌日から", bad.since === "2026-12-20" && "until" in bad && bad.until === "2026-12-22");
+  t("今日が読めない時は足さない", rollWindowOf(ws, "01/04").since === null && rollWindowOf(ws, "").since === null);
+  t("判定を待つ日と最小の日は引数で変えられる（待ち0・最小1＝前の日まで）", (() => { const r = rollWindowOf(ws, "2026-12-31", { settleDays: 0, minDays: 1 }); return r.since === "2026-12-30" && "until" in r && r.until === "2026-12-30"; })());
+  t("既定は 待ち 2日・最小 3日", ROLL_SETTLE_DAYS === 2 && ROLL_MIN_DAYS === 3);
+  t("今日が前の窓より前（時計の誤り）でも足さない", rollWindowOf(ws, "2026-12-20").since === null);
+  // 本物の表: 一番新しい until は日付の形・その翌日から窓が始まる（表が増えても崩れない形で確かめる）
+  const real = JSON.parse(readFileSync("scripts/brain-exam/realmiss-table.json", "utf8")) as { windows: Record<string, { until?: string }> };
+  const lastUntil = Object.values(real.windows).map((w) => String(w.until ?? "")).sort().pop() ?? "";
+  const far = new Date(Date.parse(`${lastUntil}T00:00:00Z`) + 10 * 86_400_000).toISOString().slice(0, 10);
+  const rr = rollWindowOf(real.windows, far);
+  t("本物の表: 10日後の朝は前の窓の翌日から窓ができる", /^\d{4}-\d{2}-\d{2}$/.test(lastUntil) && rr.since === new Date(Date.parse(`${lastUntil}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10));
+  // 台本のつなぎ（--roll が決まりの関数を使い・--since と一緒に断り・守りの数を外れと同じに・足す窓が無ければ終わる）
+  const src = readFileSync("scripts/realmiss-table-build.ts", "utf8");
+  t("台本: --roll は rollWindowOf で窓を決める", /flag\("roll"\) \? rollWindowOf\(/.test(src));
+  t("台本: --roll と --since・--until は一緒に使わない", /flag\("roll"\) && \(arg\("since"\) \|\| arg\("until"\)\)\) throw/.test(src));
+  t("台本: 足す窓が無ければ何もせずに終わる（return）", /if \(rolled && rolled\.since === null\) \{[^\n]*return; \}/.test(src));
+  t("台本: --roll の守りの数は外れの候補と同じ（--guards が無い時）", /const guardsN = guardsArg \|\| \(rw \? Math\.max\(missOut\.length, 5\) : 100\);/.test(src));
 }
 console.log(`realmiss-table ok ${n}`);

@@ -13,6 +13,11 @@ import type { KbScene } from "../app/lib/design-knowledge-rag";
 export type KbEvalQ = { q: string; gold: string[]; scene?: KbScene; ho?: boolean };
 
 export const KB_EVAL: KbEvalQ[] = [
+  // 2026-12-31 統括役（竹内さん 12/31 22時台の選択式の答え・P1）
+  // 820275ca 空室で入居の時期も即入居も無い部屋の入居日も物件について（7b576a28・3b053f2f を広げる・問い 6928c0ac）
+  { q: "資料に空室とだけあり入居の時期も即入居も書いていない部屋の入居日を聞かれたら、管理会社に確かめるか", gold: ["820275ca"] },
+  { q: "時期の書いていない空室の入居日は AIX の物件についてで送るか確認したで送るか", gold: ["820275ca"] },
+  { q: "MOVEIN_CASE_ROUTE の (4) 空室だけはどちらの道か", gold: ["820275ca"], ho: true },
   // 2026-12-31 統括役（竹内さん 12/31 15時台の選択式の答え4つ＋選択式の決め・どれも P1）
   // 7b576a28 入居日は資料で分ける（2331d3a4 を補う・547a1e79「物件についてで送る」）
   { q: "資料に入居の時期が12月下旬と書いてある空室の入居日を聞かれたら、どの AIX で送るか", gold: ["7b576a28"] },
@@ -1218,4 +1223,27 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "line-webhook-text.ts に除外を入れる直しは誰に頼むか", gold: ["d4a60edf"], from: "decision-1230" },
   { q: "申込の後の下書きの扉を LINE の受け口でも効かせるには", gold: ["d4a60edf"], from: "decision-1230" },
   { q: "Claude が触らないファイルの直しが要る時の頼み方", gold: ["d4a60edf"], ho: true, from: "decision-1230" },
+  // ef2faeff（01/01 0時台 竹内さん・試験が質を上げる形か・土台・仕組みをかなり強化）
+  { q: "試験で悪化0なのに本番の影の比べで当たりが減るスイッチはどう扱うか", gold: ["ef2faeff"], from: "decision-0101" },
+  { q: "段上げの前に本番の影の当たり（off_hit と on_hit）を見るのはなぜか", gold: ["ef2faeff"], from: "decision-0101" },
+  { q: "試験はちゃんと質が上がるように試験されているのか", gold: ["ef2faeff"], ho: true, from: "decision-0101" },
+  // 4dd44b52（01/01 0時台 竹内さん・試験は質を上げる物でもあり試験する物でもある・絶対的）
+  { q: "試験は悪くならないかを見るだけでよいのか、質を上げる物なのか", gold: ["4dd44b52"], from: "decision-0101" },
+  { q: "試験の足りない部分が見つかった時に強化・作成できる仕組みと第2の竹内との連携", gold: ["4dd44b52"], from: "decision-0101" },
+  { q: "なぜ今まで試験で質を上げる形にしなかったのか", gold: ["4dd44b52"], ho: true, from: "decision-0101" },
+  // 1986c79e（01/01 0時台 竹内さん・影は段上げの候補だけ本番と同じ OpenAI で・1日 $2）
+  { q: "影の比べを OpenAI で回すのはどのスイッチか・1日の上限はいくらか", gold: ["1986c79e"], from: "decision-0101" },
+  { q: "BRAIN_SHADOW_PROVIDER は DeepSeek のままでよいか", gold: ["1986c79e"], ho: true, from: "decision-0101" },
+  // 0ef11d69（01/01 1時台 竹内さん・試験の質を上げるのに RAG も使う・「ラグナーズ」は入力の間違いで RAG のこと＝語としては問わない）
+  { q: "試験の質を上げるのに RAG をどう使うか", gold: ["0ef11d69"], from: "decision-0101" },
+  { q: "試験の問題が少なくて効きが揺れに埋もれる時、竹内さん本人の似た番をどう増やすか", gold: ["0ef11d69"], from: "decision-0101" },
+  { q: "試験のブレインにも本番と同じ RAG の材料を渡すか", gold: ["0ef11d69"], ho: true, from: "decision-0101" },
+  // 0145d1dc（01/01 2時台 竹内さん・外れと弱い所は手で気づくのを待たず仕組みが毎朝深掘りして原因まで分け、台帳の行と持ち主に結び、強化・土台作りまでやり切る）
+  { q: "外れや弱い所を手で気づくのを待たずに毎朝どう深掘りするか", gold: ["0145d1dc"], from: "decision-0101" },
+  { q: "竹内さん本人の返信の一致の外れを理由ごとに毎朝数えて台帳の行と持ち主に結ぶには", gold: ["0145d1dc"], from: "decision-0101" },
+  { q: "見つけた弱い所の行が統括役の答え待ちで止まった時、流れの点検はどうするか", gold: ["0145d1dc"], ho: true, from: "decision-0101" },
+  // d1b73415・e3dbae0a（01/01 08時台 竹内さんの選択式・DeepSeek のアカウントは1つ＝tiktok-automation と別の PC の Cursor も同じ残高・鍵は案件ごとに分けない）
+  { q: "DeepSeek の残高が記録より多く減っている時、まず sumora の記録漏れと決めてよいか", gold: ["d1b73415", "e3dbae0a"], from: "decision-0101" },
+  { q: "tiktok-automation や別の PC の Cursor は DeepSeek の同じアカウントを使っているか", gold: ["d1b73415"], from: "decision-0101" },
+  { q: "DeepSeek の鍵を案件ごとに分けて費用を数える提案をもう一度出してよいか", gold: ["e3dbae0a"], ho: true, from: "decision-0101" },
 ];

@@ -19,11 +19,15 @@
 import { lowNStreak, OWNER_TURN_MEASURES, type NightBaseOnceNight } from "./stall-detectors";
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
 
+import { CONDUCTOR_WAIT_HOURS, type ConductorWait } from "./stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { abandonedLedger, silentThreads, metricsFlow, cronCadence, cronNearLimit, CRON_NEAR_LIMIT_PCT, countByOwner, sectionFailStreak, familyStalls, FAMILY_STALL_MIN_GAP, type LedgerRow, type ThreadLast, type CronRun, type FamilyDays, type FamilyWriter, type FamilyStall } from "./stall-detectors";
+import { QUEUE_WAIT_RED_HOURS, type QueuePairCase, type QueueLongWait } from "./stall-detectors"; // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し
+import { COST_WATCH_STALE_HOURS } from "./cost-record-watch"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の控えの古さ（費用の見張りの朝の1行と同じ線）
 import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
-import type { IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録
+import { SHADOW_GATE_MIN_LOST, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
+import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
 import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
@@ -205,6 +209,11 @@ export type FlowFacts = {
   examWorktreeMoves?: { moves: Array<{ atMs: number; what: string; label: string }>; spans: number; days: number } | null;
   /** 2026-12-27 統括役（#1951）: 直近 days 晩の夜の基準と2つ目の目（OpenAI）の「積んだ」「流す:」の回数（係の conductor.log・stall-detectors の nightBaseOnceOf）。読めなければ null */
   nightBaseOnce?: { nights: NightBaseOnceNight[]; days: number } | null;
+  /** 2027-01-01 作業員W2（#2196）: 列の頭の追い越し（係の conductor.log の直近 days 日の対＝stall-detectors の queueHeadOrderOf・列の長く待つ依頼＝queueLongWaitsOf）。読めなければ null */
+  queueHeadOrder?: { cases: QueuePairCase[]; overtakeLines: string[]; longWaits: QueueLongWait[]; days: number } | null;
+  /** 2027-01-01 作業員W2（#2199）: DeepSeek の残高の一番新しい読み（<exam-cache>/cost-watch の ds-balance-last.json〔係の関所・10分に1回まで〕と ds-balance.jsonl〔費用の見張り〕の新しい方）・
+   *  残高の線（COST_WATCH_BALANCE_LOW_USD・既定 $10）・その日の竹内さんへの確認事項の答え（cost-watch の summary.json の ask）。読めなければ null */
+  dsBalance?: { usd: number | null; at: string | null; lineUsd: number; source: string; ask: string | null } | null;
   /** 毎朝の自己改善の新しい回（--only でない成功の回・新しい順）の落ちた節の名前（cron_run_logs の result_json.sectionFails・12/24 W2 #1625）。
    *  fails が null の回は残していない古い回。読めなければ null・集めていなければ無し＝？ */
   selfImproveSections?: Array<{ at: string; fails: string[] | null }> | null;
@@ -253,6 +262,8 @@ export type FlowFacts = {
   allTests?: AllTestsFact | null;
   /** 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（scripts/shadow-exam-intake.ts が書く exam-cache/shadow-intake/runs.jsonl）。読めない時は null */
   shadowIntake?: IntakeFact | null;
+  /** 2027-01-01 統括役（#2183）: 本番の影の比べの関所（採点済みの行の数・on のまま負け・段上げで上げない本数）。null＝読めない */
+  shadowGate?: ShadowGateFact | null;
   /** 2026-12-25 作業員W2（#1707）: 晩ごとの本物の外れの表の2組の結果と係の印（scripts/lib/realmiss-auto.realmissNightFacts）。係の置き場が無ければ null・読んでいなければ undefined */
   realmissNights?: RealmissNightsFact | null;
   /** 2026-12-25 作業員W1（#1709 の記録・統括役 12/25 05:36）: main の頭と changed-tests の回の記録（exam-cache/changed-tests/runs.jsonl）。記録が無ければ null */
@@ -289,6 +300,9 @@ export type FlowFacts = {
   /** 2026-12-27 統括役（台帳 #1949・柱8・KB 8a553342）: 絶対リストの柱・柱の済みでない子・柱でない作りかけ（scripts/lib/must-do-pillars.mustDoPillarFacts・work_items の軽い読み3つ）。
    *  読めない・上限に届いた時は null・読んでいなければ undefined */
   mustDo?: MustDoFact | null;
+  /** 2027-01-01 統括役（台帳 #2190 ②・KB 0145d1dc）: 開いた行で、作業員が統括役の OK・答え・判断を待つと書いた時刻付きの行が一番新しく、12時間を越えて統括役の答えが無い物
+   *  （scripts/lib/stall-detectors.conductorWaits・台帳の全部の読み pillarLedgerFacts の1回を使い回す）。読めなければ null・読んでいなければ undefined */
+  conductorOkWait?: ConductorWait[] | null;
 };
 /** 芯の物差しの日ごとの行（days は新しい順・今日から）。latestNames／prevNames は行のある新しい日とその前の日の名前（読めなければ null） */
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
@@ -781,6 +795,42 @@ export function nightBaseOnceVerdict(f: FlowFacts["nightBaseOnce"]): { state: Fl
   return { state: "bad", why: `直近${f.days}晩で2本ずつの晩 ${bad.length}（${bad.map((n) => `${md(n.day)} 夜の基準 積んだ ${n.baseQueued}・流れた ${n.baseRan}／2つ目の目 積んだ ${n.oaQueued}・流れた ${n.oaRan}`).join("・")}）＝同じ試験に2回費用がかかる` };
 }
 
+/** 2027-01-01 作業員W2（台帳 #2196＝#2117 の子・統括役 01/01 5時台「列の頭の追い越し」）: 赤は3つ＝対の後ろが追い越された（前の組の後に別の試験が先に流れた）・
+ *  対の後ろが版を失った（間に exam-night の早送りか ⚠）・tries 0 のまま時刻の関所が開いて QUEUE_WAIT_RED_HOURS を越えた依頼。「追い越し:」の行は理由に出すだけ */
+export function queueHeadOrderVerdict(f: FlowFacts["queueHeadOrder"]): { state: FlowState; why: string } {
+  if (!f) return { state: "unknown", why: "係の conductor.log か exam-queue の列を読めなかった（このPCでない？）" };
+  // 2027-01-01 作業員W2（#2199）: DeepSeek の残高切れで待つ後ろの組の前に OpenAI だけの依頼が流れた（統括役「OpenAI だけの依頼は流す」）は、版が同じなら赤にしない
+  const dsWait = (c: QueuePairCase) => c.by.length > 0 && c.reason === "ds" && !c.versionLost;
+  const over = f.cases.filter((c) => c.by.length > 0 && !dsWait(c));
+  const dsN = f.cases.filter(dsWait).length;
+  const lost = f.cases.filter((c) => c.versionLost && !c.by.length);
+  const same = f.cases.filter((c) => !c.pending && !c.by.length && !c.versionLost).length;
+  const pend = f.cases.filter((c) => c.pending).length;
+  const ffs = (c: QueuePairCase) => c.ffBetween.map((x) => `${x.path}${x.label ? `（${x.label}）` : ""}→${x.to.slice(0, 9)}`).join("・") || (c.warned ? "⚠ の行" : "");
+  const why = (c: QueuePairCase) => (c.reason === "pc" ? "PC 全体の理由" : c.reason === "ds" ? "DeepSeek の残高切れで待つ" : c.reason === "job" ? "依頼だけの理由" : "理由の行なし");
+  const parts: string[] = [];
+  if (over.length) parts.push(`追い越された対の後ろ ${over.length}（${over.slice(-3).map((c) => `${c.second}（前の組 ${c.first}・先に流れた ${c.by.slice(0, 3).join("・")}${c.by.length > 3 ? ` ほか${c.by.length - 3}` : ""}・${why(c)}${c.versionLost ? `・版を失った ${ffs(c)}` : ""}${c.gone ? "・列から消えた" : ""}）`).join("／")}）`);
+  if (lost.length) parts.push(`版を失った対の後ろ ${lost.length}（${lost.slice(-3).map((c) => `${c.second}（前の組 ${c.first}・${ffs(c)}）`).join("／")}）`);
+  if (f.longWaits.length) parts.push(`tries 0 のまま時刻の関所が開いて ${QUEUE_WAIT_RED_HOURS}時間を越えた依頼 ${f.longWaits.length}（${f.longWaits.slice(0, 3).map((w) => `${w.label} ${w.openHours}時間`).join("・")}）`);
+  const info = `直近${f.days}日の対 ${f.cases.length}（続けて同じ版 ${same}・まだ待つ ${pend}）${f.overtakeLines.length ? `・「追い越し:」の行 ${f.overtakeLines.length}` : ""}${dsN ? `・残高切れで待つ間に OpenAI だけの依頼が先に流れた対の後ろ ${dsN}（版は同じ・赤にしない）` : ""}`;
+  if (parts.length) return { state: "bad", why: `${parts.join("・")}／${info}` };
+  return { state: "ok", why: `${info}・長く待つ依頼 0` };
+}
+
+/**
+ * 判定（純・2027-01-01 作業員W2・#2199）: DeepSeek の残高が線の下なら赤（入金が要る＝持ち主の手・費用の見張りがその日に竹内さんへの確認事項へ1行）。
+ *   読めた控えが無い・COST_WATCH_STALE_HOURS より古い＝？（晩の鎖の cost-record-watch が流れていない・係の env に鍵が無い）
+ */
+export function dsBalanceVerdict(f: FlowFacts["dsBalance"], nowMs: number): { state: FlowState; why: string } {
+  if (!f) return { state: "unknown", why: "cost-watch の残高の控え（ds-balance-last.json・ds-balance.jsonl）を読めなかった（このPCでない？）" };
+  const jst = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("T", " ");
+  if (f.usd == null || !f.at || !Number.isFinite(Date.parse(f.at))) return { state: "unknown", why: `残高の読めた控えが無い（${f.source}）` };
+  const ageH = (nowMs - Date.parse(f.at)) / H;
+  if (ageH > COST_WATCH_STALE_HOURS) return { state: "unknown", why: `残高の控えが古い（${jst(f.at)}・${Math.floor(ageH)}時間前・${f.source}）＝晩の鎖の cost-record-watch が流れたか・係の env に DEEPSEEK_API_KEY があるか` };
+  if (f.usd < f.lineUsd) return { state: "bad", why: `DeepSeek の残高 $${f.usd.toFixed(2)} ＜ 線 $${f.lineUsd}（${jst(f.at)} の読み・${f.source}）＝入金が要る。係は DeepSeek を使う依頼を 残高 ＜ max($1, 上限) で止める（OpenAI だけの依頼は流す）${f.ask ? `・竹内さんへの確認事項: ${f.ask}` : ""}` };
+  return { state: "ok", why: `DeepSeek の残高 $${f.usd.toFixed(2)} ≥ 線 $${f.lineUsd}（${jst(f.at)} の読み・${f.source}）` };
+}
+
 /** 判定（純）: 新しい2回の両方で落ちた節があれば赤。残した回が2回に足りなければ ？（12/24 から残す） */
 export function selfImproveSectionsVerdict(runs: FlowFacts["selfImproveSections"]): { state: FlowState; why: string } {
   if (!runs) return { state: "unknown", why: "自己改善の回の記録（cron_run_logs の self-improve）を読めなかった" };
@@ -975,6 +1025,22 @@ export function mapChildrenStaleVerdict(f: MapPillarFact | null | undefined): { 
  *  回の記録が無い＝晩の鎖の手が回っていない（12/10 の手の .sh だけだった型）・最後の回が古い＝鎖が止まった・最後の回の失敗（12/31 朝の --apply の ENOENT の型）・
  *  足す番が残ったまま（朝の段上げの手順5の --apply が無い）で赤。時間の線は SHADOW_INTAKE_STALE_HOURS（48時間＝晩の回の間＋朝の段上げの余り） */
 export const SHADOW_INTAKE_STALE_HOURS = 48;
+/** 2027-01-01 統括役（#2183・KB ef2faeff）: 影の関所の材料（scripts/check-improve-flow.ts collectFlowFacts が scripts/lib/stage-up-candidates-load.ts shadowGateOf で作る） */
+export type ShadowGateFact = { rows: number; onLost: ReadonlyArray<ShadowOnLost>; blocked: number };
+/**
+ * on のまま本番の影で負けているスイッチ（減 ≧ SHADOW_GATE_MIN_LOST かつ 減 > 増・全期間）が1本でもあれば赤。
+ *   全期間にする訳: 影は「この会話で段が off」の対象だけ回す＝全部 on の物は新しい行が出ない（30日で区切ると見せかけの0）
+ */
+export function shadowGateVerdict(f: ShadowGateFact | null | undefined): FlowJudgement {
+  if (f === undefined) return { state: "unknown", why: "影の関所の材料を集めていない（collectFlowFacts の shadowGate）" };
+  if (f === null) return { state: "unknown", why: "本番の影の比べの行（shadow_brain_runs の off_hit・on_hit）が読めない" };
+  if (f.rows === 0) return { state: "unknown", why: "採点済みの影の行が0（影が回っていない・関所が働かない）" };
+  const block = f.onLost.filter((x) => x.state === "block"), watch = f.onLost.filter((x) => x.state === "watch");
+  const names = (xs: ReadonlyArray<ShadowOnLost>) => xs.slice(0, 6).map((x) => `${x.name}（${x.stage}・減 ${x.tally.lost}・増 ${x.tally.gained}）`).join("・") + (xs.length > 6 ? `ほか ${xs.length - 6}` : "");
+  if (block.length) return { state: "bad", why: `on のまま本番の影で負け ${block.length}本: ${names(block)}${watch.length ? `｜負け気味 ${watch.length}本` : ""}（採点済み ${f.rows}行・線 減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増）` };
+  return { state: "ok", why: `on のまま負け 0${watch.length ? `（負け気味 ${watch.length}本: ${names(watch)}）` : ""}・採点済み ${f.rows}行・段上げで上げない ${f.blocked}本` };
+}
+
 export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: number): FlowJudgement {
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   const hm = (iso: string) => new Date(Date.parse(iso) + 9 * H).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
@@ -983,9 +1049,12 @@ export function shadowIntakeVerdict(f: IntakeFact | null | undefined, nowMs: num
   const L = f.last;
   if (ago(L.at) > SHADOW_INTAKE_STALE_HOURS) return { state: "bad", why: `影の取り込みの最後の回が ${hm(L.at)}（${ago(L.at)}時間前）＝晩の鎖の手が止まった`, stall: "owner_stalled" };
   if (L.error) return { state: "bad", why: `影の取り込みの最後の回（${L.mode === "apply" ? "足す" : "見る"}・${hm(L.at)}）が失敗: ${L.error.slice(0, 80)}`, stall: "owner_stalled" };
-  const tail = `｜最後の回 ${hm(L.at)}（${L.mode === "apply" ? "足す" : "見る"}）・違った番 ${L.groups}・足す ${L.add}・もう問題がある ${L.have}・迷う ${L.doubt}・落とす ${L.drop}${f.lastApplyAt ? `・最後に足した ${hm(f.lastApplyAt)}` : "・まだ足した回が無い"}`;
+  // 2026-12-31 統括役（#1922）: 試す決めの欄の門で止まる番（gate）と、足す回で足せなかった番（skip）も出す＝「足した 0」の足す回を足した事にしない
+  const gate = L.gate ?? 0, skip = L.mode === "apply" ? intakeSkipOf(L) : 0;
+  const tail = `｜最後の回 ${hm(L.at)}（${L.mode === "apply" ? "足す" : "見る"}）・違った番 ${L.groups}・足す ${L.add}・もう問題がある ${L.have}・迷う ${L.doubt}・落とす ${L.drop}${gate ? `・門で止まる ${gate}` : ""}${skip ? `・足せなかった ${skip}` : ""}${f.lastApplyAt ? `・最後に足した ${hm(f.lastApplyAt)}` : "・まだ足した回が無い"}`;
   if (f.pendingSince && ago(f.pendingSince) > SHADOW_INTAKE_STALE_HOURS) {
-    return { state: "bad", why: `足す番 ${f.pendingAdd} が ${hm(f.pendingSince)} から ${ago(f.pendingSince)}時間 試験の問題になっていない（朝の段上げの手順5の --apply が無い）${tail}`, stall: "owner_stalled" };
+    const why = gate ? `試す決めの欄の門で止まる番 ${gate}＝決めを本文で確かめて --decision=<番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> を付けて --apply` : skip ? `足す回で足せなかった番 ${skip}＝brain-exam-add の飛ばした理由を見る` : "朝の段上げの手順5の --apply が無い";
+    return { state: "bad", why: `足す番 ${f.pendingAdd} が ${hm(f.pendingSince)} から ${ago(f.pendingSince)}時間 試験の問題になっていない（${why}）${tail}`, stall: "owner_stalled" };
   }
   return { state: "ok", why: `${f.pendingSince ? `足す番 ${f.pendingAdd} は ${ago(f.pendingSince)}時間（${SHADOW_INTAKE_STALE_HOURS}時間まで待つ）` : "足す番は残っていない"}${tail}` };
 }
@@ -1013,10 +1082,23 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "影の比べで割れた番が2日以内に試験の問題になる（晩の鎖が見て記録・朝の段上げで足す）",
     must: `exam-cache/shadow-intake/runs.jsonl の最後の回が ${SHADOW_INTAKE_STALE_HOURS}時間以内・失敗なし・足す番が残ったまま ${SHADOW_INTAKE_STALE_HOURS}時間を越えない`,
     owner: "統括役",
-    next: "足す番が残る: exam-night で npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts --days=7 --apply（spec.json の変更は次の束でコミット）。記録が無い・古い: 晩の鎖の手（exam-night-jobs の影の取り込み）と係の記録を見る。失敗: 記録の error と brain-exam-add の飛ばした理由を見る",
+    next: "足す番が残る: exam-night で npx tsx --env-file=.env.local scripts/shadow-exam-intake.ts --days=7 --apply（spec.json の変更は次の束でコミット）。門で止まる番（試す決めの欄が無い・#1622）は、見る回の「門で止まる:」の鍵に --decision=<番の鍵>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> を付けて足す（決めは本文で確かめる・12/31 #1922）。記録が無い・古い: 晩の鎖の手（exam-night-jobs の影の取り込み）と係の記録を見る。失敗: 記録の error と brain-exam-add の飛ばした理由を見る",
     kb: ["8b3214af", "d314089a"],
     ledgerItem: 1922,
     judge: (f) => shadowIntakeVerdict(f.shadowIntake, f.nowMs),
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2183・#2182 の子・KB ef2faeff）: 竹内さん 01/01 0時台「試験はちゃんと質上がるように試験されているのか」。
+    //   影の比べ（12/08〜12/29・160番）で on の当たりが 増 1・減 29 なのに、段上げと自動の on は試験の悪化0だけで上げ、影で負けた4本が本番で on だった。
+    //   段上げ・自動の on の前の関所は app/lib/shadow-stage-gate.ts（stage-up-candidates・audit-night-results --apply）。この行は on のまま負けを見張る
+    id: "shadow_lost_but_on",
+    label: "本番の影の比べで負けたスイッチを on のままにしない（段上げ・自動の on の前に影の当たりを見る）",
+    must: `影で負け（減 ≧${SHADOW_GATE_MIN_LOST} かつ 減 > 増・全期間）のスイッチが本番の段（表 → コードの既定）で off 以外に無い`,
+    owner: "統括役",
+    next: "朝の段上げの1枚の「on のまま本番の影で負け」を読み、戻す（rollout_overrides を off に＝影が回り直す）か、本番と同じ物で測り直す（#2182 の竹内さんの選択）かを決めて台帳 #2183 に書く。竹内さんの決めの部品のスイッチは戻す前に竹内さんに聞く",
+    kb: ["ef2faeff"],
+    ledgerItem: 2183,
+    judge: (f) => shadowGateVerdict(f.shadowGate),
   },
   {
     id: "exam_results_in_db",
@@ -1341,6 +1423,23 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!ab.length) return { state: "bad", why: nrText };
       const hi = ab.filter((r) => r.priority !== null && r.priority <= 2);
       return { state: "bad", why: `投げ出しの候補 ${ab.length}行（${countByOwner(ab)}）・優先0〜2 ${hi.length}行${hi.length ? `（${head(hi.map((r) => `#${r.id} ${r.title.replace(/^【[^】]*】/, "").slice(0, 22)}`), 4)}）` : ""}${nrText ? `・${nrText}` : ""}` };
+    },
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2190 ②・竹内さん 01/01 2時台「外れてる部分や弱い部分とかをちゃんと深掘りして…絶対それするように、ちゃんと仕組みとして」・KB 0145d1dc）:
+    //   実物: #2002 は 12/30 01:13 に作業員W2 が「LLM の見込み（…統括役の OK 待ち）。待つ物: …・② の OK（統括役）」と書いて止まり、統括役が答えたのは
+    //   01/01 01:55（約49時間後）。行は testing で進みの印も新しく、投げ出しの見張り（3日）にも出なかった。01/01 の本番の台帳では #1839（12/26 22:11 から124時間）・
+    //   #1652（12/28 01:10 から97時間）が同じ形のまま。答えるのは統括役なので、持ち主は統括役
+    id: "conductor_ok_wait",
+    label: `作業員が統括役の OK・答え・判断を待つと台帳に書いた行が、${CONDUCTOR_WAIT_HOURS}時間を越えて統括役の答え無しで止まっていない`,
+    must: `作業員が台帳の行に「統括役の OK 待ち」「OK（統括役）」「統括役に聞く」「〜かは統括役が決める」等と書いたら、${CONDUCTOR_WAIT_HOURS}時間以内に統括役が答えの1行（[MM/DD HH:MM 統括役] OK／やり直し／竹内さんに聞く）を書く。作業員は答えを受けたら「統括役 MM/DD の答え: …」と引いて1行に書く`,
+    owner: "統括役",
+    next: "出た行の一番新しい待ちの行を読み、答えを台帳に1行書いて持ち主に SendMessage（持ち主が絶対リストの今やる1つの途中なら割り込まず答えだけ置く）。竹内さんの判断が要る物は waiting_owner にして確認事項に案と根拠（KB e5927f92）。もう要らない待ちは「待たずに進める／やめる」と理由を1行",
+    judge: (f) => {
+      if (!f.conductorOkWait) return { state: "unknown", why: "台帳（next_step）を読めなかった" };
+      const xs = f.conductorOkWait;
+      if (!xs.length) return { state: "ok", why: `開いた行で統括役の OK・答えを${CONDUCTOR_WAIT_HOURS}時間を越えて待っている物は無い` };
+      return { state: "bad", why: `統括役の答え待ちで${CONDUCTOR_WAIT_HOURS}時間を越えた ${xs.length}行（${head(xs.map((w) => `#${w.id}（${w.waitBy}・${w.hours}時間）`), 5)}）` };
     },
   },
   {
@@ -1944,6 +2043,35 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["9e0ef8e5"],
     ledgerItem: 1951,
     judge: (f) => nightBaseOnceVerdict(f.nightBaseOnce),
+  },
+  {
+    // 2027-01-01 作業員W2（台帳 #2196＝#2117 の子・統括役 01/01 5時台の決め「列の頭の追い越し（夜だけの印で頭が守られない・対の後ろが版を失う）」の型）:
+    //   01/01 04:28 に並びの頭の rsn2-probe-on-1231（夜だけ・notBefore）が PC 全体の理由で1回落ち、印の形のせいで後ろを止めず、測り直した値で rt-main-1231 が越えた
+    //   （流す前の早送りで probe の組は版を失った）。直し: 取りの輪は落ちた理由で後ろを止め・PC の測りは1回りに1回（exam-queue-flow.ts の pickJob）、
+    //   依頼でない早送りも対の守り（exam-worktree-sync.ts の queuePairPin）。12/28〜01/01 の実物の log で対 16（続けて同じ版 13・追い越し 1・版を失った 1・待つ 1）
+    //   同じ型の別の道（統括役 01/01 06:25）: 空きメモリの線の前で頭が待つ間に、測りが割れて線を越えた後ろが先に流れる（06:23 の rt-on-1231 の前の形・同じ数え方で赤）
+    id: "queue_head_order",
+    label: "列の頭の依頼が後ろに追い越されず、対の後ろの組が前の組と同じ版で続けて流れる",
+    must: "直近3日、係の conductor.log で対（on と off／main）の後ろの組より先に別の試験が流れていない・間に exam-night の早送りが無い。列で tries 0 のまま時刻の関所が開いて6時間を越えた依頼が無い",
+    owner: "統括役",
+    next: "追い越し: log の「追い越し:」「飛ばした前の依頼」の行で前の依頼の落ちた理由を見る（直した後は「追い越し:」は出ない＝出たら EXAM_HEAD_BLOCK_BY_REASON・EXAM_GATE_ONE_MEASURE が off か #2196 が係に届いていない＝束を main に入れ exam-night を早送りし係を起動し直す）。版を失った: どの早送り（依頼の前・毎朝の1枚・表の関所）かを見て、毎朝の1枚・表の関所なら「対の後ろ … が並びで待つ」の行が出ているか。長く待つ: その依頼の「待つ:」の理由を見て、要らなければ exam-queue/withdrawn へ移す（消さない）",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 2196,
+    judge: (f) => queueHeadOrderVerdict(f.queueHeadOrder),
+  },
+  {
+    // 2027-01-01 作業員W2（台帳 #2199・統括役 01/01 7時台「残高の線（既定 $10）の🔴は、cost-record-watch と流れの点検に出す」「🔴 が出た日に、竹内さんへの確認事項
+    //   （owner_questions）に「DeepSeek の入金」の1行を作る。1日1行まで・残高と1日の減りを付ける。見張りの赤を持ち主の手につなぐ所までを、1つの型にする」）:
+    //   12/31 00:28 の費用の見張りの🔴（減り ÷ 記録 8.93）は誰の手にもつながらず、01/01 06:21 JST に残高が尽きて rt-on-1231 が32分すべて失敗した（null 27/29）。
+    //   読みは係の関所（10分に1回まで）と費用の見張り（晩の初めと朝の回）の新しい方。線の下は赤（持ち主＝竹内さんの入金・型は scripts/lib/red-owner-ask.ts）
+    id: "deepseek_balance",
+    label: "DeepSeek の残高が線（COST_WATCH_BALANCE_LOW_USD・既定 $10）の上にある",
+    must: "<exam-cache>/cost-watch の一番新しい残高の読み（係の ds-balance-last.json・費用の見張りの ds-balance.jsonl の新しい方）が線以上で、30時間より新しい",
+    owner: "統括役",
+    next: "竹内さんへの確認事項の「DeepSeek の入金」の1行（費用の見張り cost-record-watch がその日に1行・dedupe_key ds-topup-<JST の日付>）を竹内さんに見せる。入金の後は係の残高の口の次の読み（10分まで）で DeepSeek を使う依頼が流れる（止めた依頼は列に残る＝積み直さない）。読みが古い・無い: 晩の鎖の cost-record-watch が流れたか・係の env に DEEPSEEK_API_KEY があるか",
+    kb: ["9e0ef8e5"],
+    ledgerItem: 2199,
+    judge: (f) => dsBalanceVerdict(f.dsBalance, f.nowMs),
   },
   // 2026-12-24 作業員W2（#1628）: 試験のブレインの考え方の7つの原則（正本 exam-thinking-canon.ts・原則ごとに点検の数を1つ・赤は --ledger で台帳へ）
   ...examThinkingFlowRows(),

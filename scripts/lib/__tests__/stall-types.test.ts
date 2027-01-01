@@ -220,4 +220,21 @@ t("12/31 09:55 の本番の型なし 3本に型が付く（週の整理の回が
   assert.equal(stallTally(all).find((x) => x.type === "untyped"), undefined);
 });
 
+// 2027-01-01 統括役（#2190 ②）: 統括役の OK 待ちで12時間を越えた行は、答える側の手の止まり
+t("conductor_ok_wait は持ち主の止まりの型（理由の文に頼らず id で決まる）", () => {
+  assert.equal(STALL_TYPE_BY_ID.conductor_ok_wait, "owner_stalled");
+  assert.equal(stallTypeOf({ id: "conductor_ok_wait", state: "bad", why: "統括役の答え待ちで12時間を越えた 2行（#1839（W1・124時間）・#1652（作業員W2・97時間））" }), "owner_stalled");
+});
+
+// 01/01 03:48 の本番で「型なし」に出た1本（理由の文の頭は流れの点検の記録から写した・決めの題は書かず id8 だけ）
+t("01/01 03:48 の本番の型なし 1本に型が付く（決めに台帳の行も札「決まりだけ」も無い＝記録した持ち主の手）", () => {
+  const r = { id: "decision_ledger_row", why: "台帳の行が無い竹内さんの決め 1本（作って12時間を超えた・52ac9174）", state: "bad" as const };
+  assert.equal(stallTypeOf(r), "owner_stalled");
+  // 理由の文が変わっても id で決まる（理由の文の「作って」「無い」で別の型に当てない）
+  assert.equal(stallTypeOf({ ...r, why: "決めの数え（直近3日）が読めない" }), "owner_stalled");
+  assert.equal(STALL_TYPE_BY_ID.decision_ledger_row, "owner_stalled");
+  // 決めの別の点検（宙に浮いた決め＝作る人と日が無い）は今まで通り not_built
+  assert.equal(STALL_TYPE_BY_ID.decision_floating, "not_built");
+});
+
 console.log(`stall-types ok ${ok}`);

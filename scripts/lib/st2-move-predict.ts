@@ -37,7 +37,36 @@ export type St2Problem = {
 export type Mask = (s: string) => string;
 const noMask: Mask = (s) => s;
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+/**
+ * 2027-01-01 作業員W2（台帳 #1639 ①・統括役 01/01 1時台「①は字の切れ目で切る純関数＋試験（切れ目に絵文字の組がある時）＋壊す試し」）:
+ *   12/24 の HTTP 400（unexpected end of hex escape・2問）の訳（私の読み）: 前の切り方 s.slice(0, n) は UTF-16 の数で切るので、絵文字などの組（サロゲートの組）の間で切ると
+ *   前半（0xD800〜0xDBFF）だけが残る。JSON.stringify はそれを \ud83c と書き、後ろに \u が続かないので、API の JSON の読みがそこで止まる。
+ *   直し＝切る所が組の前半の直後なら、組ごと外して（その前で）切る。組の間で切らない文と n 以下の文は前と1字も変わらない（問いの版 st2-move-v1 のまま）
+ */
+export function clipText(s: string, n: number): string {
+  if (s.length <= n) return s;
+  let end = n;
+  if (end > 0 && isHighSurrogate(s.charCodeAt(end - 1))) end--;
+  return `${s.slice(0, end)}…`;
+}
+/** 組になっていないサロゲート（前半だけ・後半だけ）を外す（元の文に壊れた字が入っていた時の歯止め）。組の字と他の字は変えない・壊れた字が無い文はそのまま返す */
+export function dropLoneSurrogates(s: string): string {
+  if (!/[\ud800-\udfff]/.test(s)) return s;
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (isHighSurrogate(c)) {
+      if (i + 1 < s.length && isLowSurrogate(s.charCodeAt(i + 1))) { out += s.slice(i, i + 2); i++; }
+      continue; // 組の無い前半は外す
+    }
+    if (isLowSurrogate(c)) continue; // 組の無い後半は外す
+    out += s[i];
+  }
+  return out;
+}
+const clip = clipText;
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, " ⏎ ").replace(/\s+/g, " ").trim();
 const jstDay = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t + 9 * 3600_000).toISOString().slice(0, 10) : ""; };
 
@@ -145,6 +174,41 @@ export function pickExamples<T extends St2Problem>(target: St2Problem, pool: Rea
   }
   return out;
 }
+// ─── 手本・RAG はその番より前の記録だけ（台帳 #1639 ② ア の条件1） ─────────────────────────
+// 2027-01-01 作業員W2（統括役 01/01 1時台「第2の竹内が取っておいた番に答える時、RAG で引くのはその番より前の記録だけにする（その番と、それより後の番は引かない＝
+//   答えの写し取りを防ぐ）。これを試験で止める（後の番が混ざったら落ちる形）」）: 手本（pickExamples）と、後で足す RAG の行（近さの表 conductor_turn_vectors）は、
+//   呼ぶ前に必ず assertPriorOnly を通す。比べる時刻は「その記録の番の時刻」と「答えが出た時刻」の2つ。手本の問題は at（その番のお客様の最後の通）で比べ、
+//   近さの表の行は turn_at（お客様のまとまりの最初の通）が答え（竹内さんの送信）より前なので、送信の時刻を knownAt に入れる（knownAt の無い近さの表の行 msg: は止める）
+/** 番の名の頭（取っておいた番 h-・近さの表 msg:）を外す＝同じ送信の番を名の形によらず見分ける */
+export function turnKeyOf(id: string | null | undefined): string {
+  const s = String(id ?? "").trim();
+  return s.startsWith("h-") ? s.slice(2) : s.startsWith("msg:") ? s.slice(4) : s;
+}
+export type PriorRec = { at: string; id?: string | null; knownAt?: string | null };
+/** その番の手本・RAG に使ってよくない訳（使ってよければ null） */
+export function notPriorReason(target: { at: string; id?: string | null }, r: PriorRec): string | null {
+  const t = Date.parse(target.at);
+  if (!Number.isFinite(t)) return "その番の時刻が読めない";
+  const x = Date.parse(r.at);
+  if (!Number.isFinite(x)) return "時刻が読めない";
+  if (target.id && r.id && turnKeyOf(r.id) === turnKeyOf(target.id)) return "その番そのもの";
+  if (x >= t) return "その番か後の番";
+  if (r.knownAt != null) {
+    const k = Date.parse(r.knownAt);
+    if (!Number.isFinite(k) || k >= t) return "答えがその番より後";
+  } else if (String(r.id ?? "").startsWith("msg:")) return "近さの表の行に答えの時刻が無い";
+  return null;
+}
+/** その番より前の記録だけを残す */
+export function priorOnly<T extends PriorRec>(target: { at: string; id?: string | null }, rows: ReadonlyArray<T>): T[] {
+  return rows.filter((r) => !notPriorReason(target, r));
+}
+/** 手本・RAG に、その番か後の番が1つでも混ざっていたら止める（呼ぶ前に必ず通す・落ちる形） */
+export function assertPriorOnly(target: { at: string; id?: string | null }, used: ReadonlyArray<PriorRec>): void {
+  const bad: string[] = [];
+  for (const r of used) { const why = notPriorReason(target, r); if (why) bad.push(`${r.id ?? "?"}=${why}`); }
+  if (bad.length) throw new Error(`手本・RAG に その番か後の番が混ざった（${target.id ?? "?"}: ${bad.slice(0, 3).join("・")}${bad.length > 3 ? ` ほか${bad.length - 3}` : ""}）`);
+}
 /** 0円の物差し2つ（同じ手本から）: 手本の同じ場面の多い一手（同数は新しい方・字の順）／一番近い手本（同じ場面の中の1つ目）の一手。同じ場面の手本が無ければ null */
 export function baselineOf(target: St2Problem, examples: ReadonlyArray<St2Problem>): { majority: string | null; nearest: string | null } {
   const scene = sceneOfSub(target.sub);
@@ -245,7 +309,8 @@ function exampleBlock(p: St2Problem, i: number, mask: Mask): string {
 /** user の中身（手本 → 決め → この番）。正解・ブレインの答え・種類と札は入れない */
 export function moveUserPrompt(target: St2Problem, examples: ReadonlyArray<St2Problem>, decisions: ReadonlyArray<St2Decision> = [], mask: Mask = noMask): string {
   const x = inputOfProblem(target, mask);
-  return [
+  // 2027-01-01 W2（#1639 ①）: 元の文に壊れた字（組になっていないサロゲート）があっても API の JSON の読みで止まらないように、最後にも外す（壊れた字の無い問いは1字も変わらない）
+  return dropLoneSurrogates([
     `【手本】（竹内さん本人の番・${examples.length}件）`,
     ...(examples.length ? examples.map((p, i) => exampleBlock(p, i, mask)) : ["（無し）"]),
     ...(decisions.length ? ["【決め】", ...decisions.slice(0, 5).map((d) => `- ${d.id8} ${clip(oneLine(d.title), 80)}`)] : []),
@@ -256,7 +321,7 @@ export function moveUserPrompt(target: St2Problem, examples: ReadonlyArray<St2Pr
     `会話（古い順・最後の${x.tail.length}通）:`,
     ...x.tail.map((l) => `  ${l}`),
     `この番のお客様の発言: ${x.customer || "（無し）"}`,
-  ].join("\n");
+  ].join("\n"));
 }
 
 // ─── 採点と場面の線 ──────────────────────────────────────────────────────────

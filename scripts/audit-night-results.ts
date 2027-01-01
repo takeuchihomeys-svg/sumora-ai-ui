@@ -27,7 +27,7 @@ import { MARK_EXEMPT } from "./audit-switch-marks";
 import { readObs, flakeVerdict } from "./lib/exam-flake";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
-import { stageUpHold } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない
+import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない／2027-01-01 統括役（#2183）: 本番の影で負けた名も
 import { guardKindIndex, requiredGuardKinds, guardGateMode, GUARD_KINDS, GUARD_KIND_JA, type GuardKindIndex, type GuardProblemLite } from "./lib/exam-guard-kinds";
 import { ownerStandardIndex, ownerStandardOn, ownerStandardLine, type OwnerStdIndex } from "./lib/exam-owner-standard";
 // 2026-12-25 作業員W2（台帳 #1704）: 全部 on の組からスイッチごとの効き（効きあり→段上げの判定の組・効きの外れ＋本番の影の止める候補→台帳）
@@ -237,7 +237,7 @@ const readRows = (p: string): ProbRow[] => {
   if (process.argv.includes("--apply")) {
     const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
     const autoOn = String(process.env.AUTO_STAGE_ON_FROM_EXAM ?? "").trim().toLowerCase() === "on";
-    const applied: string[] = [], applySkip: { have: string[]; already: string[]; hold: string[]; error: string[] } = { have: [], already: [], hold: [], error: [] };
+    const applied: string[] = [], applySkip: { have: string[]; already: string[]; hold: string[]; shadow: string[]; error: string[] } = { have: [], already: [], hold: [], shadow: [], error: [] };
     if (!autoOn) console.log("\n--apply: AUTO_STAGE_ON_FROM_EXAM が on でない＝書かない（既定 off）");
     else {
       const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
@@ -246,11 +246,15 @@ const readRows = (p: string): ProbRow[] => {
       // 2026-12-31 統括役（#2059 (a) の守り・決めは scripts/lib/night-results.ts の autoOnWriteBlock）: 今の段（本番の env → コードの既定）が最初の段と同じか上なら書かない（下げない）
       const prodEnv = readProdEnvCache(join(Q, "prod-env.json"))?.env ?? null;
       const defOf = new Map(STAGED_SWITCHES.map((s) => [s.name, s.defaultStage]));
+      // 2027-01-01 統括役（#2183・KB ef2faeff）: 試験で決めがそろっても、本番の影の比べで負けた（減 ≧2 かつ 減 > 増・直近30日）名は書かない
+      //   （12/08〜12/29 の影で on の当たりが 増 1・減 29 なのに、試験の悪化0だけで上げていた）。影が読めない時は関所なし＝今まで通り
+      const shadowBlocks = shadowGateOf([], await loadShadowHitRows(sb), Date.now()).blocks;
       for (const d of decisions.filter((x) => x.ok)) {
         if (have.has(d.switch)) { applySkip.have.push(d.switch); console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
         { const why = autoOnWriteBlock(d.switch, { first, defaultStage: defOf.get(d.switch), prodEnv }); if (why) { applySkip.already.push(d.switch); console.log(`  ${d.switch}: ${why}`); continue; } }
         // 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 最初の段（pct・yuma）が効かない名（入れ物の外だけで読む等＝settings_reach の赤・要確認）は書かない＝効き目の比べにならない
         { const why = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch); if (why) { applySkip.hold.push(d.switch); console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${why}）`); continue; } }
+        { const why = shadowBlocks.get(d.switch); if (why) { applySkip.shadow.push(d.switch); console.log(`  ${d.switch}: 試験はそろったが ${why}＝書かない（#2183）`); continue; } }
         const reason = `試験で自動（悪化0・効いた ${d.effect.join(",")}・Claude の確かめ・組 ${d.groups.join(",")}）`;
         const { error } = await sb.from("rollout_overrides").upsert({ switch_name: d.switch, stage: first, reason, set_by: "auto-stage-on", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
         if (error) { applySkip.error.push(d.switch); console.log(`  ${d.switch}: 書けない（${error.message}）`); continue; }

@@ -14,6 +14,7 @@ function ok(name: string, cond: boolean, detail = "") { if (cond) pass++; else {
 
 /** DeepSeek の宛先（直の URL・llm-alt-provider の DEEPSEEK_ENDPOINT・物件の画像の読みの PROPERTY_IMAGE_ENDPOINT）
  *  2026-12-29 作業員W2（台帳 #2037）: 残高の口「https://api.deepseek.com/user/balance」（GET・トークンを使わない＝記録する費用が無い・scripts/cost-record-watch.ts）は宛先にしない。
+ *  2027-01-01（#2199）: 口の置き場は scripts/lib/ds-balance-read.ts の1つ（費用の見張りと係の関所がそれを使う）。
  *  外すのは引用符ですぐ閉じるその道ちょうどだけ（llm-reach の LLM_CALL_SIGN と同じ形・/user/balance/… と /chat は今まで通り宛先） */
 const DEST_RE = /api\.deepseek\.com(?!\/user\/balance["'`])|\bDEEPSEEK_ENDPOINT\b|\bPROPERTY_IMAGE_ENDPOINT\b/;
 const FETCH_RE = /\bfetch\s*\(/;
@@ -76,6 +77,10 @@ ok("名簿の物は今も記録していない（記録した・消えた物は�
 for (const f of MUST_RECORD) ok(`直した所は記録する: ${f}`, kinds.get(f) === "recorded", String(kinds.get(f)));
 // 2026-12-29 作業員W2（#2037）: 残高を読む見張りは LLM を呼ばない（宛先に数えない）。残高の口の外に DeepSeek を呼ぶ所が増えたら none でなくなって止まる
 ok("#2037: 残高を読む見張り scripts/cost-record-watch.ts は宛先に数えない（none）", kinds.get("scripts/cost-record-watch.ts") === "none", String(kinds.get("scripts/cost-record-watch.ts")));
+// 2027-01-01 作業員W2（#2199）: 残高の口は lib（scripts/lib/ds-balance-read.ts）の1か所に移した（係の関所と費用の見張りの両方が使う）。
+//   lib も宛先に数えない。口の外の宛先（コメントの中の宛先の字も読む＝コメントを外さない読み）が増えたら none でなくなって止まる
+ok("#2199: 残高の口の lib scripts/lib/ds-balance-read.ts は宛先に数えない（none）", kinds.get("scripts/lib/ds-balance-read.ts") === "none", String(kinds.get("scripts/lib/ds-balance-read.ts")));
+ok("#2199: 係の本体 scripts/exam-conductor.ts は宛先に数えない（none・残高の口を書かない）", kinds.get("scripts/exam-conductor.ts") === "none", String(kinds.get("scripts/exam-conductor.ts")));
 // 共通の deepseekJson は答えが返った回だけ記録の1行を作る（形の決まりは script-usage-record の純関数）
 {
   const s = readFileSync(join(ROOT, "scripts/lib/aix-eval-common.ts"), "utf8");

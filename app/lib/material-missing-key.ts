@@ -9,6 +9,22 @@
 //     knowledge… 会社の決まり・手順の知識＝会社の事実・KB
 //   並びの順に当てる（上ほど強い）。どれにも当たらない物は other（鍵は残す・毎週の表で読む）。
 //   判断・材料には使わない（数えて、直す順を決めるためだけ）。
+//
+// ■ この鍵を読む所（2026-12-31 作業員W2・#1874・統括役 12/31 16時台「記録／文／判断に分けて、鍵の正本の頭書きに」）。辞書を直す前にここを見る:
+//   ⚠ 上の「判断・材料には使わない」は 11/13 から違う（下の 文に届く・判断に届く の2本）。materialMissingKey と RULES を変えると、この2本の字が変わる
+//   記録だけ:
+//     - brain-weaknesses.materialMissingFamily（弱い所の行の寄せ先・夜の入口 brain-unknowns-server と scripts/unknowns-ingest が表に書く）… 12/31 から materialMissingKeyRefined
+//       表 brain_weaknesses の行を読むのは見張りと試験の台本だけ（hazard-audit の (r)・check-improve-flow の束＝weakness-bridge・precog-rate・unknowns-intake-server の数・
+//       exam-brain の問題の順・exam-conductor の重なりの表示・exam-frozen-input の写し）。brain-core・generate-reply・conductor は表を読まない（12/31 の grep）
+//     - brain-decision-ledger.brainDecisionDigestExtra（digest.mk・mks。読むのは metric-map の空かどうか・scripts/audit-aix-turn-judgment。前回の分析 prevMetaText には入らない）
+//     - material-gap-ledger の materialGapsDigest・materialBooksDigest（MATERIAL_GAP_LEDGER・MATERIAL_GAP_BOOKS が shadow の時の meta だけ）
+//     - scripts/audit-material-missing-keys.ts
+//   文に届く: material-gap-ledger.materialBookOf → material-fetch.fetchSourceOf → conductor-brief の fetch 欄（名前→取り先）
+//     → compose-brief-roles の「取りに行く先」→ 書き手のプロンプト（generate-reply の rolesNote・役目 press・trust の行）
+//     （CONDUCTOR_BRIEF 既定 shadow・COMPOSE_BRIEF_ROLES 既定 on・COMPOSE_PLAN_ROWS_V2 の段で生きる）
+//   判断に届く: 同じ fetchSourceOf → brain-core の material-fetch（BRAIN_MATERIAL_FETCH=on の時だけ）→ 取れた事実を読み直し（recheck）へ・取れなかった物はスタッフだけの印
+//   → 記録だけを細かくする時は OTHER_REFINE_RULES に足す（materialMissingKey・RULES・materialBookOf・fetchSourceOf・digest.mk は1字も変えない・
+//     app/lib/__tests__/material-missing-key-refined.test.ts が止める）。文と判断の側に細かい鍵を使う時は、既定 off のスイッチで足す
 
 export type MaterialSide = "staff" | "system" | "customer" | "knowledge" | "other";
 export type MaterialKey =
@@ -80,6 +96,56 @@ export function materialMissingKey(label: string | null | undefined): MaterialKe
   const s = String(label ?? "").normalize("NFKC").replace(/\s+/g, "");
   if (!s) return "other";
   for (const [k, re] of RULES) if (re.test(s)) return k;
+  return "other";
+}
+
+/**
+ * 2026-12-31 作業員W2（#1874・統括役 12/31 16時台「other だけを細かくして、弱い所の行と数えだけが使う」）: other に落ちた名前だけを細かくする規則（記録だけ）。
+ *   12/17 15:46〜12/31 15:46 の本番の自己申告 813 のうち other が 199（165種）＝弱い所の残りの行（unknown:material-missing）の 83% が分けられない箱だった。
+ *   夜の入口と同じ申込の後の門の後（12/31 夜の1回の読み・429番）は申告 565・other 86（15.2%・80種）→ この規則の後 5（0.9%）。
+ *   ただしこの 0.9% は規則を作った名前の上の数＝線は直しの後の新しい名前（1/01〜1/07）で読む（台帳 #1874 の【線】）。
+ *   根本の3つ: 決めは届いている／届いていないのか読めていないのか分けられない／指示の例の引き寄せは外れ（例の字そのまま 8）＝先に分け方（12/27 の「分け方を先に」と同じ）。
+ *   読むのは brain-weaknesses.materialMissingFamily と数えの台本だけ（頭書きの「この鍵を読む所」）。今の鍵が other でない名前は今の鍵のまま返す＝前の当たりは変わらない。
+ *   規則は一般の語だけ（お客様・物件を指せる語＝名前・電話・住所・部屋番号は入れない・試験が数字と敬称を止める）。上ほど強い。
+ *   持ち主（MATERIAL_KEY_SIDE）は今の辞書の同じ型の語に合わせる（内覧の候補＝RULES の「内覧の候補」と同じ staff の viewing_slot・号室＝取り先の DOC_WORDS と同じ property_doc・
+ *   どの物件の話か＝RULES の「どの物件」と同じ conversation_context）。持ち主を決められない名前は other のまま（仲介業者の名前・申込の不足項目・当日の所要時間など）。
+ */
+export const OTHER_REFINE_RULES: ReadonlyArray<readonly [MaterialKey, RegExp]> = [
+  // 申込・審査の進み（審査の結果・番手の繰り上がり・書類の出し具合）＝スタッフしか知らない
+  ["screening_status", /審査(?:結果|・)|繰り上が|提出状況/],
+  // 確かめて分かる今の空き・募集の結果（階や部屋の空き・募集中の部屋）＝スタッフが確かめる
+  ["vacancy_status", /募集結果|空き確認|空き間取り|現在の空き|募集中の(?:号室|部屋)/],
+  // 管理会社の答えで決まる額
+  ["mgmt_answer", /確定(?:の)?家賃/],
+  // スタッフの予定・内覧の候補日（お客の側の日程は入れない）
+  ["viewing_slot", /^(?!.*お客).*(?:内覧候補|(?:スタッフ|内覧)の?空き日程|内覧の(?:開始)?時刻|開始の確保|宅建士の)/],
+  // 決まった内覧の記録（回る順・回る物件）
+  ["viewing_record", /内覧順|内覧物件/],
+  // 入居できる時期（資料）。「入居可能か」（人数・条件）は入れない
+  ["move_in_date", /入居可能時期/],
+  // 持ち込みの物件（掲載の住戸・掲載ページ・物件名・物件の画像）
+  ["brought_property_detail", /掲載(?:住戸|ページ|の号室)|SUUMO|スーモ|ホームズ|物件名|物件画像/],
+  // 送れる候補（条件に合う間取りの候補・予算に収まる見込みの物件・募集物件）
+  ["sendable_candidates", /L?DK候補|見込みの物件|募集物件/],
+  // 会話の文脈（何についての値下げの話か・画像に書いてある事）
+  ["conversation_context", /値下げ(?:の|質問の)?対象|記載内容/],
+  // 物件資料の項目（号室・所在地・方角・物件の情報・PDF・内覧の始まる日・候補の家賃）
+  ["property_doc", /号室|所在地|方角|物件情報|PDF|内覧開始|(?:候補|物件|部屋)の家賃/],
+  // 会社の知識（営業日・休業日・書式・運用）
+  ["company_knowledge", /営業開始|休業日|営業日|フォーマット|運用/],
+  // お客様に聞く事（探す範囲・具体的な駅や区・生年月日）。保証・補償・対応・適用の範囲は入れない
+  ["customer_conditions", /^(?!.*(?:保証|補償|対応|適用)).*範囲|具体的な(?:駅|区|エリア)|区の読み|生年月日/],
+  // お客様の意向（来た用件・発言の背景）
+  ["customer_feedback", /来意|発言の背景/],
+];
+
+/** other に落ちた名前だけを OTHER_REFINE_RULES で細かくする（弱い所の行と数えだけ・文と判断の道は materialMissingKey のまま） */
+export function materialMissingKeyRefined(label: string | null | undefined): MaterialKey {
+  const k = materialMissingKey(label);
+  if (k !== "other") return k;
+  const s = String(label ?? "").normalize("NFKC").replace(/\s+/g, "");
+  if (!s) return "other";
+  for (const [k2, re] of OTHER_REFINE_RULES) if (re.test(s)) return k2;
   return "other";
 }
 

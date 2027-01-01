@@ -221,8 +221,9 @@ const countOf = (fresh: boolean) => {
   ok("配線: 晩の上限は済んだ結果の usd から usdOpenai を引いて数える（realPartUsd）", src.includes("const realRes = done ? realPartUsd(res.usd, res.usdOpenai) : null;"));
   ok("配線: 晩の上限は済んだ結果に分けの欄がある時だけ OpenAI の目の実の払いを数える（realSplit）",
     src.includes("cmdOn, realSplit: done && resultHasOpenaiSplit(res) });") && /import \{ examRefusalOf, examOutUsdOf, resultHasOpenaiSplit, [^\n]*\} from "\.\/lib\/exam-cost-gate";/.test(src));
+  // 2027-01-01 作業員W1（台帳 #2192）: 4つ目の引数（済んで額が両方読めない依頼が係の out.log で「0 と読めた」か）を足した呼び方に合わせた（試験は exam-openai-zero-read）
   ok("配線: OpenAI の晩は済んだ結果（usd・usdOpenai）をそのまま渡す", src.includes("const res = done ? readJson<{ usd?: string | number; usdOpenai?: string | number | null }>(join(RES, `${j.label}.json`), {}) : null;")
-    && src.includes("const nj = openaiNightJobOf({ ...(j as unknown as QueueJobLite), createdAt: createdAtIso(j.createdAt as unknown) }, st, res);"));
+    && src.includes("const nj = openaiNightJobOf({ ...(j as unknown as QueueJobLite), createdAt: createdAtIso(j.createdAt as unknown) }, st, res, done && doneZeroReadAt(j.label, res, j));"));
 }
 
 console.log(`exam-cmd-usd-openai ${pass} pass / ${fail} fail`);

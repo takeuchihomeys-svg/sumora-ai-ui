@@ -455,15 +455,67 @@ const usdNum = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[^0-9.]/g, ""));
   return String(v ?? "").trim() !== "" && Number.isFinite(n) ? Math.max(0, n) : null;
 };
-/** 列のファイル1つを OpenAI の晩の上限の数えの1行に（純関数）。数えない物は null */
-export function openaiNightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", res: { usd?: string | number | null; usdOpenai?: string | number | null } | null): NightJob | null {
+/**
+ * 2027-01-01 作業員W1（台帳 #2192・統括役 01/01 03:4x「「費用の行が無い・読めない」と「0 と読めた」を分けてください。0 と読めた時だけ 0 で数え、
+ *   読めない時は今のまま上限で数えます（安全側）」）: examOutUsdOf は「どちらも 0 は null」（結果の json の欄・前の形と1字も同じ）なので、
+ *   費用の行が「0回 $0.0000」と出た依頼と、行が出なかった依頼が、結果の json では同じ null になる。OpenAI の晩（openaiNightJobOf）は null を上限で数えるため、
+ *   12/31 の晩は 0 と読めた shd1231 の4本（上限の計 $3.00）も上限で数え、晩の合計が $9.343（正しくは $6.343）になって se1964oa（上限 $2）を積めなかった。
+ *   ここでは out.log の文字だけから「費用の行が読めたか」と計を出す（純関数・正規表現は examOutUsdOf と同じ・丸めない）。
+ *   read＝「DeepSeek・Jev 等 N回 $X」の行が1つ以上あり、その行と「うち OpenAI N回 $Y」の行の額が全部数として読める（$1.2.3 等の崩れは読めない）
+ */
+export function examOutCostReadOf(out: string | null | undefined): { read: boolean; usd: number; usdOpenai: number } {
+  const text = String(out ?? "");
+  const ds = [...text.matchAll(/DeepSeek・Jev 等 \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1]));
+  const oa = [...text.matchAll(/うち OpenAI \d+回 \$([0-9.]+)/g)].map((m) => Number(m[1]));
+  const read = ds.length > 0 && ds.every(Number.isFinite) && oa.every(Number.isFinite);
+  const sum = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
+  return { read, usd: read ? sum(ds) : 0, usdOpenai: read ? sum(oa) : 0 };
+}
+/** 2027-01-01 作業員W1（#2192）: 済んだ結果の終わりの番号が全部 0 か（cmd の係は codes・brain-exam の係は code）。どちらも無い・0 でない番号がある時は false
+ *  （途中で落ちた脚は費用の行を出さずに終わる恐れ＝「0 と読めた」にしない） */
+export function doneCodesAllZero(res: { codes?: unknown; code?: unknown } | null | undefined): boolean {
+  if (!res) return false;
+  const codes = Array.isArray(res.codes) ? res.codes : null;
+  const hasCode = res.code !== undefined && res.code !== null;
+  if (!codes && !hasCode) return false;
+  if (codes && (!codes.length || !codes.every((c) => c === 0))) return false;
+  return !hasCode || res.code === 0;
+}
+type DoneRes = { usd?: unknown; usdOpenai?: unknown; codes?: unknown; code?: unknown };
+/**
+ * 2027-01-01 作業員W1（#2192）: 済んだ依頼を「0 と読めた」で数えるか（純関数・係の out.log は readOut を呼んだ時だけ読む）。全部そろった時だけ true:
+ *   ① 結果の json の額が両方読めない（usd も usdOpenai も null・空・崩れ＝今は見込み・上限で数えている物だけ）
+ *   ② 終わりの番号が全部 0（doneCodesAllZero）
+ *   ③ 流す晩が前の晩の始まり以降（晩の関所が数えるのは今の晩と後の晩だけ・済みで額が読めない依頼は列に 351本・out.log 計 29MB〈12/31〉なので古い物は読まない）
+ *   ④ out.log の費用の行が読めて計が 0（うち OpenAI も 0）
+ *   どれかが欠けたら false＝今まで通り（読めない時は上限・見込み＝安全側）
+ */
+export function doneZeroReadFor(res: DoneRes | null | undefined, nightAt: number, nowMs: number, readOut: () => string | null): boolean {
+  if (!res || usdNum(res.usdOpenai) != null || usdNum(res.usd) != null || !doneCodesAllZero(res)) return false;
+  if (!(Number.isFinite(nightAt) && nightAt >= nightStartMs(nowMs) - 86_400_000)) return false;
+  const r = examOutCostReadOf(readOut());
+  return r.read && r.usd === 0 && r.usdOpenai === 0;
+}
+/**
+ * 2027-01-01 作業員W1（#2192・統括役 01/01 03:5x「nightJobOf も同じ形で、同じ純関数で直せるなら同じ sha で」）: 晩の上限（DeepSeek と Claude の $10・nightJobOf）の1行に
+ *   「0 と読めた」を当てる（純関数）。nightJobOf は済んで額が読めない依頼を見込み・上限で数える（brain-exam は budgetUsdOf の見込み・cmd は cmdJobPlanUsd）＝同じ形。
+ *   0 と読めた時（doneZeroReadFor）だけ usd 0。actualUsd は触らない（額が読めない済みは null のまま＝見込みと実際の比〈actualRatioOf〉に入らないのは今まで通り）
+ */
+export function zeroReadNightJob(nj: NightJob | null, zeroRead: boolean): NightJob | null {
+  return nj && zeroRead && nj.state === "done" && nj.actualUsd == null ? { ...nj, usd: 0 } : nj;
+}
+/** 列のファイル1つを OpenAI の晩の上限の数えの1行に（純関数）。数えない物は null。
+ *  2027-01-01 作業員W1（#2192）: zeroRead（呼ぶ側が doneZeroReadFor で決める）が true の済みは、結果の json の額が両方読めない時だけ 0 で数える。
+ *  false・渡さない呼び方は今まで通り（読めない時は上限） */
+export function openaiNightJobOf(j: QueueJobLite, state: "done" | "running" | "queued", res: { usd?: string | number | null; usdOpenai?: string | number | null } | null, zeroRead?: boolean): NightJob | null {
   const head = { label: j.label, createdAt: j.createdAt, ...nightAtIsoOf(j) };
   if (!isOpenaiNightJob(j)) {
     const oa = state === "done" ? usdNum(res?.usdOpenai) : null; // 余りの道の分（済んだ物だけ・まだの物は余りの関所が回数で見る）
     return oa != null && oa > 0 ? { ...head, usd: oa, state, planUsd: null, actualUsd: oa } : null;
   }
   const cap = typeof j.capUsd === "number" && Number.isFinite(j.capUsd) && j.capUsd > 0 ? j.capUsd : null;
-  const act = state === "done" ? (usdNum(res?.usdOpenai) ?? usdNum(res?.usd)) : null;
+  const readAct = state === "done" ? (usdNum(res?.usdOpenai) ?? usdNum(res?.usd)) : null;
+  const act = readAct ?? (state === "done" && zeroRead === true ? 0 : null);
   const usd = act ?? cap ?? CMD_LINE_DEFAULT_USD * Math.max(1, (j.cmds ?? []).filter(Boolean).length);
   return { ...head, usd, state, planUsd: null, actualUsd: act };
 }

@@ -41,6 +41,7 @@ import { aboutLabelOf } from "../../app/lib/aix-check-about";
 import { KB_BOUNDARIES } from "../../app/lib/aix-dict-card";
 import { AIX_RECORDS, aixMapGaps, aixMapRows, type AixMapRow } from "../../app/lib/aix-map";
 import { MOVEIN_ABOUT_CHECK_PATTERN } from "../../app/lib/aix-movein-about";
+import { moveInRouteWhen } from "../../app/lib/movein-doc-route"; // 2026-12-31 作業員W1（#2168）: 入居の分かれ道の表の字
 import { PROPERTY_INFO_BUTTON } from "../../app/lib/aix-new-pickers";
 import { AIX_PICKERS } from "../../app/lib/aix-pickers";
 import { SENT_EQUIPMENT_CHECK_PATTERN } from "../../app/lib/aix-sent-equipment";
@@ -288,15 +289,16 @@ const bump = (m: Map<string, number>, k: string | null) => { const key = k ?? "-
 //      兄弟との境目（sibling）はまだ書かない＝ほかのピッカーと同じく赤 no_sibling（境目の書面は別に出す）。一覧に同じ鍵が入ったら一覧の行を使う。
 //      brainSelectable＝ブレインの出口の名簿（app/lib/brain-check-pattern）が読む値か（about_move_in は AIX_MOVEIN_ABOUT_PICKER・sent_equipment は送った物件の設備のスイッチの時に読む）
 //   ④言い直し: 画面にあるのに表で「画面に無い」と読まれていた2つのピッカーに、意味（送る情報・使う時・線）と決めの出所を持たせる
-//   意味の文は私の要約（出所はコードの注と決め 2331d3a4・b2bcbbe4・379f3ca0・7aef7138・cd550b96 の本文・竹内さんの言葉そのものではない）。決めの id は aix-registry-decisions の表だけに書く
+//   意味の文は私の要約（出所はコードの注と決め 2331d3a4（12/31 に 7b576a28 へ）・b2bcbbe4・379f3ca0・7aef7138・cd550b96 の本文・竹内さんの言葉そのものではない）。決めの id は aix-registry-decisions の表だけに書く
 const PCR = "property_check_result";
 const aboutPicker = (value: string): NonNullable<CatalogEntry["picker"]> => ({ field: MAIN_PICKER_FIELD[PCR] ?? "check_pattern", value, label: aboutLabelOf(value) ?? value });
 export const REGISTRY_ONLY_CATALOG: readonly CatalogEntry[] = [
   {
     key: `${PCR}/${MOVEIN_ABOUT_CHECK_PATTERN}`, aixType: PCR, button: PROPERTY_INFO_BUTTON, picker: aboutPicker(MOVEIN_ABOUT_CHECK_PATTERN),
     staffOnly: "資料（募集の図面・物件ページ）で見た入居できる時期（空室・即入居など）",
-    when: "特定の物件の入居日（いつから住めるか）を聞かれ、資料に空室・即入居など入居日が分かる記載がある",
-    lines: "資料が退去予定・清掃中、または即入居の記載が無い時は 確認した（条件・交渉）→管理会社に確認した（聞かれた番は確認の約束の返信が先）・空きの有無は 物件確認した（募集状況）",
+    // 2026-12-31 作業員W1（#2168・7b576a28）: 資料の分け方は入居の分かれ道の表（movein-doc-route）の字＝(4) 空室だけ の行を替えるとここも動く
+    when: `特定の物件の入居日（いつから住めるか）を聞かれ、資料が ${moveInRouteWhen("about")} の時（入居日が分かる記載）`,
+    lines: `資料が ${moveInRouteWhen("mgmt")} の時は 確認した（条件・交渉）→管理会社に確認した（聞かれた番は確認の約束の返信が先）・空きの有無は 物件確認した（募集状況）`,
     brainSelectable: true, scenes: ["question"],
   },
   {

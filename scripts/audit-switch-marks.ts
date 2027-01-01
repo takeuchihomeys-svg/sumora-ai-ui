@@ -101,6 +101,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   BRAIN_SHADOW_MULTI_TARGET: "影の比べで1つの番に回す対象の数だけ（印の出た対象を最大3つ・off は共有・本番の答え・材料は変えない・2026-12-10 作業員D）",
   BRAIN_SHADOW_MULTI_PREFLIGHT: "影の比べの対象の選び方だけ（下見で候補をまとめて on にして印の出た対象を選ぶ・本番の答え・材料は変えない・2026-12-09 作業員D）",
   BRAIN_SHADOW_PROVIDER: "影の比べを DeepSeek で回すかの入り切りだけ（本番の答え・材料は変えない・off と on の両方を影の中で DeepSeek・2026-12-06 作業員A）",
+  BRAIN_SHADOW_OPENAI_STAGE_UP: "影の比べの送り先だけ（段上げの候補の1本を本番と同じ OpenAI で off と on・provider=openai の行・本番の答え・材料は変えない・効きは朝の1行の作った／見送りの数・2027-01-01 作業員W1 #2185）",
   NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
   ROLLOUT_WATCH_SE_LINE: "夜の見張り rollout-watch の下げる線の決め方だけ（max(今の線, 2.5×SE) を2晩続けて・印の番は段の時から積む）。部品の中身やブレインの材料は変えない＝見込みの物差しを付けない（2026-12-24 W1・台帳 #1591）",

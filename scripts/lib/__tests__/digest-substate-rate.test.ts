@@ -12,7 +12,7 @@ import { ROUTE_NODES, ROUTE_BRANCHES, resolveRouteBranch, type RouteBranchId, ty
 import { SUBSTATES, SUBSTATE_ALSO_AT as MATERIAL_ALSO_AT, SUBSTATE_TABLE_ONLY } from "../../../app/lib/apply-route-substate";
 import { MAIN_ROUTE } from "../../../app/lib/apply-route-map";
 import { MAP_NO_SUB_OK, MAP_SUB_TODO } from "../map-check";
-import { substateAtMatch, SUBSTATE_ALSO_AT } from "../../../app/lib/route-record";
+import { substateAtMatch, SUBSTATE_ALSO_AT, SUBSTATE_ALSO_AT_ADD, SUBSTATE_ALLOW_DEFAULT, SUBSTATE_ALLOW_DEFAULT_V2 } from "../../../app/lib/route-record";
 import { qualityDailyRowProblems } from "../quality-daily-scope";
 
 let n = 0;
@@ -161,7 +161,7 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
 // ── v3 (d): 合わない判断のうち、駅か分かれ道がその状態の葉の入る所にある数（leafOnly・合う数には入れない）（#2081 ■3 の決め ②） ──
 {
   const lp = DIGEST_SUB_SHAPE.leafPlaces!;
-  ok("v5: 版は 5（12/30 #2081 ③ の v4 の上に #2108 案3 で家が分かれ道の状態の行を足した）", DIGEST_SUBSTATE_VERSION === "digest-substate@5");
+  ok("v6: 版は 6（12/30 #2081 ③ の v4・#2108 案3 の v5 の上に、12/31 #2175 ③-3 (a) で足す行の数と見張りの葉を足した）", DIGEST_SUBSTATE_VERSION === "digest-substate@6");
   ok("葉の入る所は正本の表から（strategy-table の状態→葉→駅と分かれ道・全部の状態に行）", !!lp && SUBSTATES.every((s) => (lp.get(s.id)?.size ?? 0) > 0) &&
     JSON.stringify([...lp.entries()].map(([k, v]) => [k, [...v].sort()])) === JSON.stringify([...substateLeafPlacesOf(STRATEGY_SUBSTATE_LEAF, STRATEGY_LEAVES).entries()].map(([k, v]) => [k, [...v].sort()])));
   const inMap = (x: string) => (MAIN_ROUTE as readonly string[]).includes(x) && !(x in MAP_NO_SUB_OK);
@@ -202,6 +202,11 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
   ok("地図の置き場は駅と分かれ道の全部", ci.mapPlaces.size === Object.keys(ROUTE_NODES).length + Object.keys(ROUTE_BRANCHES).length && Object.keys(ROUTE_NODES).every((x) => ci.mapPlaces.has(x)) && Object.keys(ROUTE_BRANCHES).every((x) => ci.mapPlaces.has(x)));
   const c = substatePlacesCheckOf(ci);
   ok("本物の表で赤なし（(a)(b)(c) 0・(b) は ③ 12/30 に 4→0）", !substatePlacesRedOf(c) && c.matchNotInLeaves.length === 0, c);
+  // v6（#2175 ③-3 (a)）: 足すの表＝route-record が読む表そのもの・書き手に届く札＝許しの名簿 v1 と v2 の和（足す行の札がここにあれば (c) で赤）・段は渡さない（台本が本番の段で足す）
+  const allowAll = [...new Set([...SUBSTATE_ALLOW_DEFAULT, ...SUBSTATE_ALLOW_DEFAULT_V2])].sort();
+  ok("v6: 自己点検の入力に足すの表（route-record の SUBSTATE_ALSO_AT_ADD）と書き手に届く札（許しの名簿 v1・v2 の和）・段は台本が足す",
+    ci.matchAddTable === SUBSTATE_ALSO_AT_ADD && !!ci.writerAllow && JSON.stringify([...ci.writerAllow].sort()) === JSON.stringify(allowAll) && ci.matchAddOn === undefined,
+    { allow: ci.writerAllow ? [...ci.writerAllow] : null });
 }
 // ── v4（12/30・#2081 ③）: 葉に無い合うの置き場の数を1行の物差し grasp:substate:places_not_in_leaves に（台帳 #2093 の門は value だけを読む） ──
 {
@@ -305,10 +310,69 @@ ok("竹内さんの判断が無い日は takeuchi の行を出さない", q2.fil
   ok("v5: 判断が無い日も朝の1行に強い分かれ道が先の数を必ず出す（0 と書く）", line0.includes("家が分かれ道の状態 0: 合わない 0（-%）・強い分かれ道が先 0（線の数の外・別に数える）"), line0);
   const hq = substateRateQualityRows(hr, "2026-12-30", 14, { alsoAtStage: "all" });
   const hm = hq.find((x) => x.metric === DIGEST_SUBSTATE_HOME_MISS_METRIC);
-  ok("v5: 物差しの行（all・値は合わないの割合・n は判断・書き手 grasp-hit-daily・単位 %）", !!hm && hm.scope === "all" && hm.value === 40 && hm.n === 10 && hm.source === "grasp-hit-daily" && hm.detail.unit === "%" && hm.detail.version === "digest-substate@5", hm);
+  ok("v5: 物差しの行（all・値は合わないの割合・n は判断・書き手 grasp-hit-daily・単位 %）", !!hm && hm.scope === "all" && hm.value === 40 && hm.n === 10 && hm.source === "grasp-hit-daily" && hm.detail.unit === "%" && hm.detail.version === DIGEST_SUBSTATE_VERSION, hm); // 12/31 #2175: 版は定数で見る（v6 で版が上がった）
   ok("v5: 行の detail に強い分かれ道が先の数と割合・合う・合わない・状態ごとを必ず残す", !!hm && hm.detail.stronger === 2 && hm.detail.stronger_pct === 20 && hm.detail.match === 4 && hm.detail.miss === 4 && (hm.detail.by_sub as Record<string, { stronger: number }>).apply_screening_worry.stronger === 2, hm?.detail);
   ok("v5: 判断が無い日は物差しの行を出さない（推測で 0 にしない）", !substateRateQualityRows(substateRateOf([{ ar: "pickup||hearing_many_conditions|v1", writer: "takeuchi" }]), "2026-12-30", 14).some((x) => x.metric === DIGEST_SUBSTATE_HOME_MISS_METRIC));
   ok("v5: 行を足しても DB の CHECK の scope に合う（同じ鍵の2行なし）", (() => { const b = qualityDailyRowProblems(hq); return b.badScope.length === 0 && b.dupKeys.length === 0; })());
+}
+
+// ── v6（#2175 ③-3 (a)）: 足す行の置き場（入れ子: 隣の駅と足す行の両方の段が on の行だけ合う側）・覆いが増えた分 add_counted・見張りの葉 off_station_at（札@駅・書き手ごと） ──
+{
+  const ar = "pickup||cost_over_budget|v2"; // 足す行（全部の記録の竹内さんの番 4）
+  const off0 = substateRateOf([{ ar, writer: "employee", alsoOn: true }]);
+  const offA = substateRateOf([{ ar, writer: "employee", addOn: true }]);
+  const on1 = substateRateOf([{ ar, writer: "employee", alsoOn: true, addOn: true }]);
+  ok("v6: 足す行の段 off（隣の駅だけ on）: 合わない・addAt 1・addCounted 0・offStation に出る", off0.total.atMatch === 0 && off0.total.addAt === 1 && off0.total.addCounted === 0 && off0.offStation.cost_over_budget === 1, off0.total);
+  ok("v6: 入れ子（隣の駅 off・足す行だけ on）は合わない", offA.total.atMatch === 0 && offA.total.addAt === 1 && offA.total.addCounted === 0, offA.total);
+  ok("v6: 両方 on: 合う 1・addCounted 1（覆いが増えた分）・offStation と見張りの葉に出ない・隣の駅の数には入れない",
+    on1.total.atMatch === 1 && on1.total.addAt === 1 && on1.total.addCounted === 1 && on1.total.alsoAt === 0 && !("cost_over_budget" in on1.offStation) && !("cost_over_budget@pickup" in on1.offStationAt), on1.total);
+  const cob = SUBSTATES.find((s) => s.id === "cost_over_budget")!;
+  const sameAsProd = (env: Record<string, string>, rr: ReturnType<typeof substateRateOf>) => substateAtMatch(cob, "pickup", null, env) === (rr.total.atMatch === 1);
+  ok("v6: 本番の判断書の合う（substateAtMatch）と同じ答え（足す off／入れ子／両方 on）", sameAsProd({ ROUTE_SUBSTATE_ALSO_AT: "on" }, off0) && sameAsProd({ SUBSTATE_MATCH_ADD: "on" }, offA) && sameAsProd({ ROUTE_SUBSTATE_ALSO_AT: "on", SUBSTATE_MATCH_ADD: "on" }, on1));
+  const home1 = substateRateOf([{ ar: `${cob.at}||cost_over_budget|v2`, writer: "employee", alsoOn: true, addOn: true }]);
+  ok("v6: 家の駅は足す行に数えない", home1.total.atMatch === 1 && home1.total.addAt === 0, home1.total);
+  const also1 = substateRateOf([{ ar: "proposing||cost_over_budget|v2", writer: "employee", alsoOn: true, addOn: true }]);
+  ok("v6: 隣の駅（合うの列）は足す行に数えない（重ねない）", also1.total.alsoAt === 1 && also1.total.addAt === 0 && also1.total.atMatch === 1, also1.total);
+  const not1 = substateRateOf([{ ar: "pickup||viewing_dates|v2", writer: "employee", alsoOn: true, addOn: true }]);
+  ok("v6: 足す行に無い 札@駅（内覧の日程@ピックアップ）は両方 on でも合わない", not1.total.atMatch === 0 && not1.total.addAt === 0, not1.total);
+  const wv = substateRateOf([
+    { ar, writer: "employee", alsoOn: true }, { ar, writer: "takeuchi", alsoOn: true }, { ar, writer: "unwatched", alsoOn: true },
+    { ar: "pickup||viewing_dates|v2", writer: "none", alsoOn: true }, { ar: "-|considering|cost_over_budget|v2", writer: "employee", alsoOn: true },
+  ]);
+  ok("v6: 見張りの葉（札@駅・書き手ごと・足す行の置き場の数・多い順・駅の無い分かれ道だけは 札@-）",
+    JSON.stringify(wv.offStationAt["cost_over_budget@pickup"]) === JSON.stringify({ n: 3, takeuchi: 1, employee: 1, none: 0, unwatched: 1, addAt: 3 }) &&
+    JSON.stringify(wv.offStationAt["viewing_dates@pickup"]) === JSON.stringify({ n: 1, takeuchi: 0, employee: 0, none: 1, unwatched: 0, addAt: 0 }) &&
+    wv.offStationAt["cost_over_budget@-"]?.n === 1 && Object.keys(wv.offStationAt)[0] === "cost_over_budget@pickup", wv.offStationAt);
+  ok("v6: 見張りの葉の和は offStation の和と同じ（札ごと）", Object.entries(wv.offStation).every(([id, k]) => Object.entries(wv.offStationAt).filter(([x]) => x.startsWith(`${id}@`)).reduce((a, [, e]) => a + e.n, 0) === k), { off: wv.offStation, at: wv.offStationAt });
+  const q6 = substateRateQualityRows(on1, "2026-12-31", 14, { alsoAtStage: "all", matchAddStage: "all" });
+  ok("v6: detail に覆いが増えた分（add_counted）・足す行の置き場（add_at）・段の字・見張りの葉・#2175 の注", q6[0].detail.add_counted === 1 && q6[0].detail.add_at === 1 && q6[0].detail.match_add_stage === "all" && typeof q6[0].detail.off_station_at === "object" && String(q6[0].detail.note).includes("#2175"), q6[0].detail);
+  const q0 = substateRateQualityRows(off0, "2026-12-31", 14, { alsoAtStage: "all" });
+  ok("v6: 段の字を渡さない時は null・off の日は add_counted 0（値は合わないまま）", q0[0].detail.match_add_stage === null && q0[0].detail.add_counted === 0 && q0[0].detail.add_at === 1 && q0[0].value === 0, q0[0].detail);
+  const st6 = (q6[0].detail.by_station as Record<string, { add_at: number; add_counted: number }>).pickup;
+  ok("v6: 駅ごとにも足す行の数", st6?.add_at === 1 && st6?.add_counted === 1, st6);
+  const l6 = substateRateLineOf(on1, 14);
+  ok("v6: 朝の1行に足す置き場と覆いが増えた分", l6.includes("足す置き場（#2175 ③-3 (a)）1（うち本番の段で合う側 1＝覆いが増えた分）"), l6);
+  const lw = substateRateLineOf(wv, 14);
+  ok("v6: 朝の1行に置き場の外の上位（札@駅・竹内さんと従業員の数）", lw.includes("置き場の外の上位 cost_over_budget@pickup 3（竹内さん 1・従業員 1）"), lw);
+  // 入れ子: 今までの組の行（alsoOn の無い行）に addOn を付けても数は同じ
+  const r6 = substateRateOf(rows.map((x) => ({ ...x, addOn: true })));
+  ok("v6: alsoOn の無い行に addOn を付けても v5 と同じ数（合う・入る・隣の駅・覆い 0）", r6.total.atMatch === r.total.atMatch && r6.total.withSub === r.total.withSub && r6.total.alsoAt === r.total.alsoAt && r6.total.addCounted === 0 && JSON.stringify(r6.offStation) === JSON.stringify(r.offStation));
+}
+
+// v8 の配線（#2175 ③-3 (a)・scripts/grasp-hit-daily.ts）: 足す行の段も本番と同じ読み方（行ごと・既定 off）・(b) に足す行を数えるのは本番の段がどこかで off でない時・detail に段の字
+{
+  const src = readFileSync("scripts/grasp-hit-daily.ts", "utf8").replace(/\r\n/g, "\n");
+  const rowsAt = src.indexOf("const rows: SubRateIn[] = decisions.map((d) => ({");
+  const rowBody = rowsAt < 0 ? "" : src.slice(rowsAt, src.indexOf("}));", rowsAt));
+  ok("v8 配線: 行ごとに addOn を本番と同じ stageOn で読む（既定 off・alsoOn と同じ行の中＝入れ子は数えの側）",
+    rowBody.includes('alsoOn: stageOn("ROUTE_SUBSTATE_ALSO_AT", d.conversation_id ?? null, prodEnv, overrides, { kind: "off" }),') &&
+    rowBody.includes('addOn: stageOn("SUBSTATE_MATCH_ADD", d.conversation_id ?? null, prodEnv, overrides, { kind: "off" }),'));
+  ok("v8 配線: 自己点検の (b) に足す行を数えるのは本番の段がどこかで off でない時だけ",
+    src.includes('const matchAddAny = stageOf("SUBSTATE_MATCH_ADD", prodEnv, overrides, { kind: "off" }).kind !== "off";') &&
+    src.includes("substatePlacesCheckOf({ ...SUBSTATE_PLACES_CHECK_IN, matchAddOn: matchAddAny })"));
+  ok("v8 配線: 朝の行の detail に段の字（match_add_stage）を渡す・段の字は段の表から（無ければ本番の組・無ければ off（既定））",
+    src.includes("substateRateQualityRows(rate, day, days, { alsoAtStage, matchAddStage, placesCheck: substatePlacesSummaryOf(placesCheck) })") &&
+    src.includes('const matchAddStage = overrides.find((o) => o.switch_name === "SUBSTATE_MATCH_ADD")?.stage ?? (prodEnv.SUBSTATE_MATCH_ADD ? `env:${prodEnv.SUBSTATE_MATCH_ADD}` : "off（既定）");'));
 }
 
 console.log(`digest-substate-rate ok ${n}`);

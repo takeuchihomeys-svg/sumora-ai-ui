@@ -45,6 +45,8 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   abandoned_work_items: "owner_stalled",
   work_log_unclosed: "owner_stalled",
   owner_request_managed: "owner_stalled",
+  // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 作業員が統括役の OK・答えを待って12時間を越えた＝答える側（統括役）の手が止まっている
+  conductor_ok_wait: "owner_stalled",
   // 12/26: 自動の段上げは束の組で判定する所（#1640 ②）がまだ無い・試験の外れを第2の竹内に戻す書き手（predicted_by が exam: の行）がまだ無い
   exam_pdca_auto_stage: "not_built",
   exam_pdca_st2_misses_back: "not_built",
@@ -99,6 +101,15 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   switch_mark_place: "not_shipped",
   //   柱4 の子が7日動かない＝子の持ち主の手が止まっている（abandoned_work_items と同じ型・#2006 ④ で束ねるか動かす）
   map_children_stale: "owner_stalled",
+  // 01/01 03:48 の流れの点検で「型なし」に出た1つ（統括役 #2195・朝の1行の「型の表に足す」から）
+  //   竹内さんの決めを設計知見に入れて12時間を超えても台帳の行（kb_ids）にも札「決まりだけ」にも無い＝決めを記録した持ち主（統括役）の手が止まっている。
+  //   作る物の無い決めは札「決まりだけ」・作る物のある決めは行の kb_ids に id を足す（作った行があるのに欄に id が無いだけの時も同じ赤になる）
+  decision_ledger_row: "owner_stalled",
+  // 01/01 作業員W2（#2196・統括役 01/01 5時台の「列の頭の追い越し」の型）: 対の後ろが追い越された・版を失った・時刻の関所が開いて6時間 tries 0＝取りの輪と早送りの守り
+  //   （exam-queue-flow の pickJob・exam-worktree-sync の queuePairPin）が係に届いていない（束が main に入っていない・exam-night を早送りしていない・係を起動し直していない・スイッチが off）
+  queue_head_order: "not_shipped",
+  // 2027-01-01 作業員W2（#2199）: DeepSeek の残高が線の下＝入金（持ち主＝竹内さん）の手で止まっている（費用の見張りがその日に確認事項へ1行）
+  deepseek_balance: "owner_stalled",
   //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
   //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };

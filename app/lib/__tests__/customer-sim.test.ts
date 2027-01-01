@@ -62,7 +62,9 @@ async function main() {
     t("★ webhook は署名の確認の後にだけ文字の発言を処理する", sigAt > 0 && firstHandle > sigAt);
     t("★ webhook はお客様役の入口・スイッチを読まない", !/customer-sim|CUSTOMER_SIM_ENABLED/.test(route));
     t("★ lib の中のお客様役の判定は通知の3か所だけ（保存・下書き・ブレインの流れは触らない）", (lib.match(/await isSimulatedCustomerTurn\(convId\)/g) ?? []).length === 3);
-    t("webhook の文字の発言の呼び出し（テキスト・スタンプ）は今まで通りの引数", /handleTextMessage\(userId, text, matchedAccount, lineMessageId, quotedMessageId, skipDraft\)/.test(route) && /handleTextMessage\(userId, "\[スタンプ\]", matchedAccount, lineMessageId, undefined, true\)/.test(route));
+    // 2027-01-01 統括役（#2197 ④）: 11/21・11/24 の受け口の再送（app/lib/line-webhook-inbox.ts の replayAtOf・作業員M／作業員A #437）で7つ目の引数が足され、11/21 から赤のままだった。
+    //   見るのは「お客様役が webhook の呼び出しを変えていない事」なので、前の6つはそのまま・7つ目は再送の時刻 replayAtOf(event, isReplay) だけ許す
+    t("webhook の文字の発言の呼び出し（テキスト・スタンプ）は今まで通りの引数", /handleTextMessage\(userId, text, matchedAccount, lineMessageId, quotedMessageId, skipDraft(?:, replayAtOf\(event, isReplay\))?\)/.test(route) && /handleTextMessage\(userId, "\[スタンプ\]", matchedAccount, lineMessageId, undefined, true(?:, replayAtOf\(event, isReplay\))?\)/.test(route));
   }
 
   console.log("── ★ 入口は鍵の前に何もしない");

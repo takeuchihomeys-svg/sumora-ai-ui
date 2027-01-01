@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { selfImproveMarkOf, localExamFacts, EXAM_RESULT_IN_FLIGHT_MIN, isStaleMarkFile, STALE_MARK_MAX_BYTES, localTscDailyFacts, cronRunsOf, examGuardFacts, fullRecordFacts, examSpareFacts, examNightCostFromRows } from "../../check-improve-flow";
 import { cronCadence } from "../stall-detectors";
 import { cronRouteLimits } from "../../check-improve-flow"; // 2026-12-31 統括役（#2165・cron_near_limit）: cron の上限の秒・別の1行
+import { localDsBalanceFacts } from "../../check-improve-flow"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の線の事実（控えを読むだけ）・別の1行
+import { dsBalanceVerdict } from "../improve-flow-bottlenecks"; // 2027-01-01 作業員W2（#2199）
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
@@ -19,7 +21,7 @@ import { workerFacts } from "../../check-improve-flow"; // 12/25 W1（#1701 (ii)
 import { coreRowFacts } from "../../check-improve-flow"; // 12/25 W2（#473）: 芯の物差しの行の読み
 import { backdataFacts } from "../../check-improve-flow"; // 12/26 W2（#1764 ②）: バックデータの毎朝の点検の行の読み
 import { coreRowsVerdict, CORE_ROWS_LOST_LINE } from "../improve-flow-bottlenecks"; // 12/25 W2（#473）
-import { shadowIntakeVerdict, SHADOW_INTAKE_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/31 統括役（#1922）: 影で割れた番→試験の問題
+import { shadowIntakeVerdict, SHADOW_INTAKE_STALE_HOURS, shadowGateVerdict } from "../improve-flow-bottlenecks"; // 12/31 統括役（#1922）: 影で割れた番→試験の問題
 import { intakeFactOf, type IntakeRun } from "../shadow-exam-intake";
 import { allTestsVerdict, allTestsFactOf, ALL_TESTS_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 ②）: 全部の試験の晩の回し
 import { changedTestsVerdict, changedTestsFactOf, type ChangedTestsFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1709 の記録）: changed-tests の回の記録
@@ -229,6 +231,14 @@ const green: FlowFacts = {
     byForm: { id: 135, "日付＋言葉": 28, "日付＋段": 0, "日付だけ": 64, "言葉だけ": 3 }, unheldByForm: { id: 0, "日付＋言葉": 0, "日付＋段": 0, "日付だけ": 0, "言葉だけ": 0 }, unheld: [], unreadForms: [] } },
   // 12/31 統括役（#1922）: 影の取り込みの晩の回（見るだけ）が1時間前・足す番は残っていない形
   shadowIntake: { runs: 1, last: { at: new Date(NOW - 3_600_000).toISOString(), mode: "see", days: 7, groups: 5, add: 0, have: 1, doubt: 1, drop: 3, wrote: null, error: null }, lastApplyAt: null, pendingSince: null, pendingAdd: 0 },
+  // 2027-01-01 統括役（#2183）: 採点済みの影の行 160・on のまま負け 0（段上げで上げない 3本）の形
+  shadowGate: { rows: 160, onLost: [], blocked: 3 },
+  // 2027-01-01 統括役（#2190 ②）: 統括役の OK 待ちで12時間を越えた行は無い形
+  conductorOkWait: [],
+  // 2027-01-01 作業員W2（#2196）: 直近3日の対 1（続けて同じ版）・「追い越し:」の行 0・長く待つ依頼 0 の形
+  queueHeadOrder: { days: 3, overtakeLines: [], longWaits: [], cases: [{ first: "rt-main-1230", second: "rt-on-1230", cwd: "C:/w/exam-night", firstRunAt: new Date(NOW - 20 * 3_600_000).toISOString(), firstDoneAt: new Date(NOW - 19 * 3_600_000).toISOString(), secondRunAt: new Date(NOW - 19 * 3_600_000 + 60_000).toISOString(), by: [], ffBetween: [], warned: false, versionLost: false, gone: false, reason: null, pending: false }] },
+  // 2027-01-01 作業員W2（#2199）: DeepSeek の残高 $20（1時間前の係の読み）≥ 線 $10 の形
+  dsBalance: { usd: 20, at: new Date(NOW - 3_600_000).toISOString(), lineUsd: 10, source: "ds-balance-last.json", ask: null },
 };
 const st = (f: FlowFacts, id: string) => judgeFlow(f).find((r) => r.id === id)!;
 
@@ -2512,9 +2522,116 @@ t("影の取り込み: 記録が無い＝赤（出せていない）・古い／
   const done = shadowIntakeVerdict(intakeFactOf([run("2026-12-29T13:30:00.000Z", { add: 2 }), run("2026-12-30T00:10:00.000Z", { mode: "apply", add: 2, wrote: 2 }), run("2026-12-30T13:30:00.000Z", { add: 0 })]), NOWI);
   assert.equal(done.state, "ok"); assert.ok(/足す番は残っていない/.test(done.why) && /最後に足した 12\/30 09:10/.test(done.why), done.why);
   assert.equal(SHADOW_INTAKE_STALE_HOURS, 48);
+  // 2026-12-31 統括役（#1922）: 試す決めの欄の門で止まる番は 足す 0 でも残る＝48時間で赤・次の一手は --decision
+  const gated = shadowIntakeVerdict(intakeFactOf([run("2026-12-28T13:30:00.000Z", { add: 0, gate: 1 }), run("2026-12-30T13:30:00.000Z", { add: 0, gate: 1 })]), NOWI);
+  assert.equal(gated.state, "bad"); assert.ok(/足す番 1/.test(gated.why) && /試す決めの欄の門で止まる番 1/.test(gated.why) && /--decision=/.test(gated.why) && /門で止まる 1/.test(gated.why), gated.why);
+  // 12/31 夕の型: 欄の無い古い足す回で 足す 1・書き戻し 0＝足した事にしない（前の見る回から数えて48時間で赤・足せなかった番 1）
+  const zero = shadowIntakeVerdict(intakeFactOf([run("2026-12-28T13:30:00.000Z", { add: 1 }), run("2026-12-31T00:10:00.000Z", { mode: "apply", add: 1, wrote: 0 })]), NOWI);
+  assert.equal(zero.state, "bad"); assert.ok(/足せなかった番 1/.test(zero.why) && /まだ足した回が無い/.test(zero.why), zero.why);
+  // 門で止まる番が48時間以内なら待つ（緑）が、数は出す
+  const gwait = shadowIntakeVerdict(intakeFactOf([run("2026-12-30T13:30:00.000Z", { add: 0, gate: 2 })]), NOWI);
+  assert.equal(gwait.state, "ok"); assert.ok(/足す番 2 は/.test(gwait.why) && /門で止まる 2/.test(gwait.why), gwait.why);
   // 行が名簿にあり、台帳の #1922 に結ぶ・台本が事実を集める
   const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_split_to_exam");
   assert.ok(row && row.ledgerItem === 1922 && row.owner === "統括役");
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/shadowIntake: shadowIntakeFacts\(\)/.test(src) && /readFileSync\(join\(dir, INTAKE_RUNS_FILE\), "utf8"\)/.test(src), "collectFlowFacts で回の記録を読む");
+});
+
+// ── 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on（shadow_lost_but_on） ──
+t("影の関所: 材料なし＝不明・on のまま負け（block）＝赤・負け気味だけ＝緑で名前を出す・自動の on も止める", () => {
+  const tally = (lost: number, gained: number, n: number) => ({ n, gained, lost, offHits: lost, onHits: gained, firstAt: null, lastAt: null });
+  assert.equal(shadowGateVerdict(undefined).state, "unknown");
+  assert.equal(shadowGateVerdict(null).state, "unknown");
+  assert.equal(shadowGateVerdict({ rows: 0, onLost: [], blocked: 0 }).state, "unknown", "影の行が0は関所が働かない＝不明（緑にしない）");
+  const bad = shadowGateVerdict({ rows: 160, blocked: 3, onLost: [
+    { name: "CONDITION_TIERS_BARE_UNITS", stage: "all", state: "block", tally: tally(2, 0, 6), why: "" },
+    { name: "PREF_MAP_BRAIN", stage: "pct:50", state: "block", tally: tally(2, 0, 13), why: "" },
+    { name: "CHECK_ORDER_GUIDE", stage: "all", state: "watch", tally: tally(1, 0, 2), why: "" },
+  ] });
+  assert.equal(bad.state, "bad"); assert.ok(/on のまま本番の影で負け 2本/.test(bad.why) && /PREF_MAP_BRAIN（pct:50・減 2・増 0）/.test(bad.why) && /負け気味 1本/.test(bad.why), bad.why);
+  const ok = shadowGateVerdict({ rows: 160, blocked: 3, onLost: [{ name: "CHECK_ORDER_GUIDE", stage: "all", state: "watch", tally: tally(1, 0, 2), why: "" }] });
+  assert.equal(ok.state, "ok"); assert.ok(/on のまま負け 0/.test(ok.why) && /負け気味 1本: CHECK_ORDER_GUIDE/.test(ok.why) && /段上げで上げない 3本/.test(ok.why), ok.why);
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "shadow_lost_but_on");
+  assert.ok(row && row.ledgerItem === 2183 && row.owner === "統括役" && (row.kb ?? []).includes("ef2faeff"));
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/shadowGate: await/.test(src) && /loadShadowHitRows\(sb\)/.test(src), "collectFlowFacts で影の行を読む");
+  const night = readFileSync(join(__dirname, "..", "..", "audit-night-results.ts"), "utf8");
+  assert.ok(/shadowBlocks\.get\(d\.switch\)/.test(night) && /applySkip\.shadow\.push/.test(night), "試験からの自動の on も影で負けた名を書かない");
+  const load = readFileSync(join(__dirname, "..", "stage-up-candidates-load.ts"), "utf8");
+  assert.ok(/stageUpCandidates\(rows, nowMs, rb, stageUpHold\(rows, process\.cwd\(\), nowMs\), gate\.blocks\)/.test(load) && /out\.shadowOnLost = gate\.onLost/.test(load), "段上げの候補に影の関所を渡す");
+});
+// 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 作業員が統括役の OK・答えを待って12時間を越えた行（01/01 の本番の台帳の #1839・#1652 の形）
+t("統括役の OK 待ち: 12時間を越えた行があれば赤（行・待った人・時間）・無ければ緑・読めなければ ？・型は持ち主の止まり", () => {
+  const I = "conductor_ok_wait";
+  const w = (id: number, waitBy: string, hours: number) => ({ id, owner: waitBy, stage: "todo", title: `行 ${id}`, waitAt: "2026-12-28T00:00:00Z", waitBy, hours, text: "統括役の OK 待ち" });
+  const r = st({ ...green, conductorOkWait: [w(1839, "W1", 124), w(1652, "作業員W2", 97)] }, I);
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("2行") && r.why.includes("#1839（W1・124時間）") && r.why.includes("#1652（作業員W2・97時間）"), r.why);
+  assert.equal(st({ ...green, conductorOkWait: [] }, I).state, "ok");
+  assert.equal(st({ ...green, conductorOkWait: null }, I).state, "unknown");
+  assert.equal(st({ ...green, conductorOkWait: undefined }, I).state, "unknown");
+  assert.equal(stallTypeOf({ id: I, state: "bad", why: r.why }), "owner_stalled");
+  const row = IMPROVE_FLOW_BOTTLENECKS.find((x) => x.id === I)!;
+  assert.equal(row.owner, "統括役");
+  assert.ok(row.must.includes("12時間") && row.label.includes("12時間"), "線の時間は正本の数（CONDUCTOR_WAIT_HOURS）から");
+});
+t("統括役の OK 待ち: 読み口が台帳の全部の読み（pillarLedgerFacts の1回）を使い回して facts に渡す（DB を2回読まない・つなぎ忘れで ？ のままにしない）", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/conductorOkWait: conductorWaits\(data, nowMs\)/.test(src), "pillarLedgerFacts の返り値");
+  assert.ok(/conductorOkWait: pillarLedger \? pillarLedger\.conductorOkWait : null/.test(src), "facts に渡す");
+  assert.ok(/select\("id,parent_id,stage,origin,title,owner,[^"]*next_step/.test(src), "台帳の全部の読みに next_step がある");
+});
+// 2027-01-01 作業員W2（#2199・統括役 01/01 7時台「残高の線（既定 $10）の🔴は、cost-record-watch と流れの点検に出す」）:
+//   点検の台本が渡す残高の事実（<exam-cache>/cost-watch の控えを読むだけ・残高の口を叩かない・DB を読まない）
+t("残高の線の事実: 係の関所の控えと費用の見張りの控えの新しい方・線は env・30時間より古い要約の答えは使わない・置き場が無ければ null", () => {
+  const root = mkdtempSync(join(tmpdir(), "ds-bal-facts-"));
+  try {
+    const NOW = Date.parse("2027-01-01T08:00:00Z");
+    assert.equal(localDsBalanceFacts(NOW, root, {}), null, "置き場（cost-watch）が無い＝null（行は ？）");
+    const dir = join(root, "cost-watch");
+    mkdirSync(dir);
+    assert.deepEqual(localDsBalanceFacts(NOW, root, {}), { usd: null, at: null, lineUsd: 10, source: "読めた控えが無い", ask: null }, "控えが無い＝額も時刻も null・線は既定 $10");
+    // 費用の見張りの控え（今朝の本物の3行の形）: 読めた最後の行。後ろの読めない行（status 0・壊れた行）は飛ばす
+    writeFileSync(join(dir, "ds-balance.jsonl"), [
+      '{"at":"2026-12-31T15:28:19.658Z","status":200,"usd":4.02}',
+      '{"at":"2026-12-31T21:43:08.265Z","status":200,"usd":0}',
+      '{"at":"2026-12-31T22:06:22.453Z","status":200,"usd":0}',
+      '{"at":"2026-12-31T22:30:00.000Z","status":0,"usd":null}',
+      "{壊れた行",
+    ].join("\n") + "\n");
+    const j = localDsBalanceFacts(NOW, root, { COST_WATCH_BALANCE_LOW_USD: "5" })!;
+    assert.equal(j.usd, 0);
+    assert.equal(j.at, "2026-12-31T22:06:22.453Z");
+    assert.equal(j.lineUsd, 5, "線は env（COST_WATCH_BALANCE_LOW_USD）");
+    assert.ok(j.source.includes("ds-balance.jsonl"), j.source);
+    // 係の関所の控え（ds-balance-last.json）の読めた答えが新しければそちら（入金の後の読み・最後に叩いた回が読めなくても読めた答えを使う）
+    writeFileSync(join(dir, "ds-balance-last.json"), JSON.stringify({ attempt: { at: "2027-01-01T07:50:00.000Z", status: 0, usd: null }, readable: { at: "2027-01-01T07:40:00.000Z", status: 200, usd: 25.5 } }));
+    const l = localDsBalanceFacts(NOW, root, {})!;
+    assert.equal(l.usd, 25.5);
+    assert.equal(l.at, "2027-01-01T07:40:00.000Z");
+    assert.ok(l.source.includes("ds-balance-last.json"), l.source);
+    assert.equal(dsBalanceVerdict(l, NOW).state, "ok", "入金の後の読み（$25.50 ≥ 線 $10）は緑");
+    // 関所の控えの方が古ければ見張りの控え（新しい方を選ぶ・置き場の順でない）
+    writeFileSync(join(dir, "ds-balance-last.json"), JSON.stringify({ attempt: { at: "2026-12-31T20:00:00.000Z", status: 200, usd: 3 }, readable: { at: "2026-12-31T20:00:00.000Z", status: 200, usd: 3 } }));
+    const o = localDsBalanceFacts(NOW, root, {})!;
+    assert.equal(o.usd, 0);
+    assert.equal(o.at, "2026-12-31T22:06:22.453Z");
+    // 要約の答え（その日の確認事項の1行）: 30時間の内だけ・壊れていても止まらない
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: "2027-01-01T06:45:00.000Z", ask: "足した（ds-topup-2027-01-01）" }));
+    assert.equal(localDsBalanceFacts(NOW, root, {})!.ask, "足した（ds-topup-2027-01-01）");
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ at: "2026-12-30T00:00:00.000Z", ask: "足した（古い）" }));
+    assert.equal(localDsBalanceFacts(NOW, root, {})!.ask, null, "30時間より古い要約の答えは使わない");
+    writeFileSync(join(dir, "summary.json"), "{壊れた");
+    assert.equal(localDsBalanceFacts(NOW, root, {})!.ask, null, "要約が壊れていても止まらない");
+    // 判定まで: 今朝の形（$0 ＜ 線 $10）は赤
+    const r = dsBalanceVerdict(localDsBalanceFacts(NOW, root, {}), NOW);
+    assert.equal(r.state, "bad");
+    assert.ok(r.why.includes("$0.00") && r.why.includes("線 $10"), r.why);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+t("残高の線の事実: 点検の台本が facts に渡す（つなぎ忘れで ？ のままにしない）・口を叩かない", () => {
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/dsBalance: localDsBalanceFacts\(nowMs\)/.test(src), "collectFlowFacts の facts に dsBalance");
+  assert.ok(!/api\.deepseek\.com|readDsBalance\(|fetchDsBalanceOnce\(/.test(src), "点検の台本は残高の口を叩かない（控えを読むだけ）");
 });

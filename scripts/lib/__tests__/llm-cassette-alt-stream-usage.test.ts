@@ -35,6 +35,9 @@ const stub = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     if (!stream) return new Response(JSON.stringify({ id: "ds-json", model: "deepseek-v4-pro", choices: [{ message: { content: "DS" }, finish_reason: "stop" }], usage: { prompt_cache_hit_tokens: HIT, prompt_cache_miss_tokens: MISS, prompt_tokens: MISS + HIT, completion_tokens: OUT } }), { status: 200, headers: { "content-type": "application/json" } });
     return new Response(sseBody("DSの返信です"), { status: 200, headers: { "content-type": "text/event-stream" } });
   }
+  // 2027-01-01 統括役（#2197 ②）: DB の読み（段の表など・/rest/v1/）は LLM の呼び出しでない＝数えずに空の表を返す
+  //   （偽の DB の宛先がある回だけ段の表の読みが走り、前は other に数えて「alt は DeepSeek に送った」が落ちていた）
+  if (/\/rest\/v1\//.test(url)) return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
   calls.other++;
   return new Response(JSON.stringify({ content: [{ type: "text", text: "Claude" }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
 }) as typeof fetch;

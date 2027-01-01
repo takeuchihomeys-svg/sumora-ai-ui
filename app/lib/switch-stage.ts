@@ -200,6 +200,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "SHADOW_STARVED_SLOT", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同②）: 1番の枠に、直近7日で一番回っていない当たりの対象を1つ足す（優先3・印の名前の無い15本が順番待ちで0回・取り替えない・1日の上限の見積もりで先に外れる）
   { name: "SHADOW_STAGE_ON_NOW", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（同④）: 影の入れ物の中で rollout.stageOnNow にも影の上書きを見せる（ACK_SOFT_NEXT のように表を直に読む直しが影で on にならない・本番は口が null＝今と同じ）
   { name: "SHADOW_MASK_APPLY_DOCS", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み・竹内さんの決め 414dc9d4）: 影の比べの申込の書類の門で会話ごと止めず、本番の DeepSeek の道と同じ伏せ方（maskAltBody＋影の網）で伏せてから回す・伏せきれない番は回さない（Claude にもしない）・印 gate:apply_docs_masked／error ds_mask_stop:
+  { name: "BRAIN_SHADOW_OPENAI_STAGE_UP", defaultStage: { kind: "off" } }, // 2027-01-01 作業員W1（台帳 #2185・竹内さんの決め 1986c79e「段上げの候補のスイッチだけ本番と同じ OpenAI で影を回す（1日 $2 まで）」）: DeepSeek の下見で印の出た候補のうち、本番の段が一部 on（yuma・pct:N）の1本だけ off と on の両方を本番と同じ振り分け（OpenAI）で作る（provider=openai の行・上限 BRAIN_SHADOW_OPENAI_DAILY_USD 既定 2・本番の振り分けが Claude に回す番は Claude を呼ばずに見送り）。ほかの候補は今まで通り DeepSeek
   { name: "SHADOW_MASK_KEEP_DATES", defaultStage: { kind: "off" } }, // 2026-12-24 作業員W1（統括役の頼み）: 影の比べの出口の伏せ（brain-shadow-pii.shadowDsMaskBody）で、名前のある番も日付の日を残す（名前の伏せ maskPIIForAlt が「12月14日」→「12月中」に丸めていた・名前の無い番は前から残す）。名前・電話・申込の値の伏せと網は変えない
   { name: "ALT_BIRTHDATE_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（統括役の頼み・個人情報を DeepSeek に渡さない決まり 414dc9d4 の線）: 別クラウド（Anthropic・OpenAI 以外）に出る本文の年つきの生年月日を fetch の包み（llm-request-sanitize）で伏せる＝入口の丸め（1996年5月中）・斜線・見出しの無い形のすり抜けと直の口 callDeepSeek を全部塞ぐ。既定 on・止めるのは表の off
   { name: "CONDUCTOR_INTAKE_DS_MASK", defaultStage: { kind: "all" } }, // 2026-12-24 作業員W1（同）: 入口の統括の5番に1番の DeepSeek の比べ（記録だけ）に、素の文でなく maskPIIForAlt で名前・電話を伏せた写しを渡す（日付は残す）。Sonnet の読みは変えない。既定 on・止めるのは表の off
@@ -371,6 +372,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "AREA_BIKE_MINUTES_FIRST", defaultStage: { kind: "all" } }, // 2026-12-11 作業員C: 「X駅まで N分で自転車」「自転車で X駅まで N分」を自転車の距離で読む（area-phrases.areaBikeMinutesFirstOn・竹内さんの決め 12/11・既定 all・止める =off）
   { name: "COMMUTE_MODE_GUARD", defaultStage: { kind: "all" } }, // 2026-12-11 作業員C: 通勤の欄に自転車・徒歩の分を入れない出口（commute-mode-guard・竹内さんの決め 12/11・既定 all・止める =off）
   { name: "AIX_EXAMPLE_BRAIN_SNAPSHOT", defaultStage: { kind: "all" } }, // 2026-12-10 作業員F（記録だけ）: 送った例の控えに送った時点のブレインの判断（tpo-debug-fallback.aixExampleBrainSnapshotEnabled・既定 all・止める =off）
+  { name: "SUBSTATE_MATCH_ADD", defaultStage: { kind: "off" } }, // 2026-12-31 作業員W2（#2175 ③-3 (a)）: 判断書の合うに足す行（竹内さん本人の番・全部の記録で2番以上）を足す（route-record.substateMatchAddOn・ROUTE_SUBSTATE_ALSO_AT の入れ子・記録だけ）
   { name: "ROUTE_SUBSTATE_ALSO_AT", defaultStage: { kind: "off" } }, // 2026-12-10 作業員L2（#1019）: 駅の中の状態を隣の駅でも合うと数える（route-record.substateAlsoAtOn・今までは env だけ＝表の all が届かなかった）
   { name: "VIEWING_LAPSED_BRANCH", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 内覧後で実施が未確認の番に地図の分かれ道「内覧が流れた」を開く（apply-route-next.lapsedViewingBranchOn・今までは env だけ）。ブレインの入力が変わる＝試験の後に段で上げる
   { name: "VIEWING_LAPSED_FROM_HISTORY", defaultStage: { kind: "off" } }, // 2026-12-09 作業員D（統括役の頼み・#621）: 分かれ道「内覧が流れた」に渡す「実施は未確認」を viewing_history でも確かめる（その日に done の行があれば内覧した＝開かない・viewing-lapsed-signal.ts）。VIEWING_LAPSED_BRANCH と一緒に上げる
@@ -559,6 +561,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "RESULT_NOW_READY_LINE", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん e97d7467「営業時間も見る」）: 今すぐ結果を出せるかの事実の1行（管理会社の営業時間・台帳の候補・資料の空き）（result-now-ready.ts・材料だけ・決め打ちにしない）
   { name: "DOC_FACT_AIX", defaultStage: { kind: "off" } }, // 2026-12-16 W2（竹内さん ebf25577「資料の事実は全部 AIX」・79d3d6ca 退役）: 資料に答えがある番を返信にしていた4か所（confirm_topic/contract_terms_in_material）を AIX【物件確認した→物件について】へ（印 +doc_fact_aix・check-source.ts・globalThis.__switchStagedOn の口）
   { name: "AIX_CATALOG_DECIDED", defaultStage: { kind: "off" } }, // 2026-12-27 作業員W1（台帳 #1943・統括役 12/27 18:57）: ブレインの AIX の一覧（catalogBlockForBrain）の古い線（「資料にあれば返信（8巡目）」など33行）を竹内さんの今の決め（12/16 ebf25577・7aef7138 ほか・行ごとに KB の id）で差し替える・判断の順番②に資料の事実の例外・分かれ道の1段（aix-catalog-decided.ts・印 aix_catalog_decided・off は一覧が1字も変わらない）
+  { name: "AIX_MOVEIN_DOC_ROUTE", defaultStage: { kind: "off" } }, // 2026-12-31 作業員W1（台帳 #2168・竹内さん 7b576a28・統括役 12/31 の書面2の OK）: 入居日の問いを資料で分ける表（movein-doc-route）を4つの読み手（場面の証拠の注・AIX の一覧・資料の道・出口）で使う。AIX_MOVEIN_ABOUT_PICKER も on の時だけ効く
   { name: "AIX_CATALOG_ABOUT_SIBLINGS", defaultStage: { kind: "off" } }, // 2026-12-31 作業員W1（台帳 #2125 案5・統括役 12/31 の OK＝設備だけ）: 出口が SENT_SCOPE_EQUIPMENT_AIX で読む sent_equipment がブレインの一覧に出ない（名札で mgmt_equipment と1つにまとめて落ちる）ずれを閉じる。on かつ出口が読む時だけ【物件について】に 設備について（sent_equipment）の行と、確認した→設備について の境目の線（aix-catalog-about-siblings.ts・印 aix_catalog_about_siblings・off は一覧が1字も変わらない・入居日は入れない）
   { name: "LEARN_BUNDLE_REBUILD_ONLY_NEW", defaultStage: { kind: "off" } }, // 2026-12-20 W2（竹内さん「拡張ツールかなりおもい」）: 学びの束は時間で古くても、前の束より後に動きの記録・監査が無ければ作り直さない（夜の30分ごとの作り直し 19回/晩・learn-rebuild-new-rows.ts）
   { name: "LEARN_SUPERVISOR_THINK_NO_FRESH", defaultStage: { kind: "off" } }, // 2026-12-20 W2: supervisor-think の cron が ?fresh=1 で 22:20 の広い束（30日）を狭い3日の束で上書きしていた（12/19 id 3173→3174）→ 今ある束を読む
@@ -751,7 +754,10 @@ export const STAGE_OFF: Stage = { kind: "off" };
 //   provider: "deepseek" の流れは、fetch の包み（llm-alt-provider）が Claude 宛ての呼び出しを全部 DeepSeek に回す（伏せてから・Claude には戻さない）。
 //     ds は包みが数える: routed＝DeepSeek に回した数・usd＝その費用（混雑時は2倍・llm-price.altUsageUsd）・stops＝個人の値で止めた理由・errors＝DeepSeek の失敗
 export type BrainShadowDsNote = { routed: number; usd: number; stops: string[]; errors: string[]; names?: string[] };
-export type BrainShadowCtx = { readOnly: boolean; preflight: boolean; marks?: string[]; provider?: "deepseek" | null; ds?: BrainShadowDsNote; names?: string[] };
+// 2027-01-01 作業員W1（台帳 #2185・BRAIN_SHADOW_OPENAI_STAGE_UP 既定 off）: provider "openai" の流れは振り分けを変えない（本番と同じ道・包みの DeepSeek の道は通らない）。
+//   oa は使用量の記録の出口（llm-usage-recorder）が数える: usd＝この対の額（名札は ":bshadow"）・calls＝記録の数・claudeSkip＝Claude に出ようとした最初の名札（送らずに止めた＝この対は見送り）
+export type BrainShadowOaNote = { usd: number; calls: number; claudeSkip: string | null };
+export type BrainShadowCtx = { readOnly: boolean; preflight: boolean; marks?: string[]; provider?: "deepseek" | "openai" | null; ds?: BrainShadowDsNote; names?: string[]; oa?: BrainShadowOaNote };
 export class BrainShadowPreflightStop extends Error { constructor(public readonly marks: string[]) { super("[brain-shadow] preflight stop"); } }
 export function brainShadowNow(): BrainShadowCtx | null { return (als.getStore() as (SwitchStageCtx & { shadow?: BrainShadowCtx }) | undefined)?.shadow ?? null; }
 /** brain-core の材料の印の所で1行: 影の下見の回しなら印を持って止める（本番・試験では何もしない） */
@@ -780,3 +786,10 @@ export function brainShadowDeepseekNow(): BrainShadowDsNote | null {
   return (s.ds ??= { routed: 0, usd: 0, stops: [], errors: [], names: s.names ?? [] });
 }
 (globalThis as { __brainShadowDeepseek?: typeof brainShadowDeepseekNow }).__brainShadowDeepseek = brainShadowDeepseekNow;
+/** 2027-01-01 作業員W1（#2185）: 影の OpenAI の対の流れか（使用量の記録の出口・fetch の包みが globalThis.__brainShadowOpenai で読む）。本番・試験・DeepSeek の影は null */
+export function brainShadowOpenaiNow(): BrainShadowOaNote | null {
+  const s = brainShadowNow();
+  if (!s || s.provider !== "openai") return null;
+  return (s.oa ??= { usd: 0, calls: 0, claudeSkip: null });
+}
+(globalThis as { __brainShadowOpenai?: typeof brainShadowOpenaiNow }).__brainShadowOpenai = brainShadowOpenaiNow;

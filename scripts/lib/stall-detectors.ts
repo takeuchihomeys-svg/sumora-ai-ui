@@ -6,6 +6,7 @@
 //   12/23 の実物: 台帳の building・testing・blocked 102行のうち96行が3日以上動かず（持ち主の作業員A・L 等はもういない）、
 //   work_log は 762作業のうち約660が閉じていない、quality_daily の行は 12/11 の1,598行から 12/14〜21 は毎日39行に落ちていた（8日誰も気づかなかった）。
 
+import { pairPartnerLabels } from "./exam-worktree-sync"; // 2027-01-01 作業員W2（#2196）: 対の名は係と同じ1つ（列の頭の追い越しの数え）
 import { normalizeActor, ownerParts } from "./owner-request-managed"; // 2026-12-25 作業員W1（#1701 (ii)）: 名の表記ゆれは竹内さんの頼みの見張りと同じ1つ
 
 const H = 3_600_000;
@@ -124,6 +125,10 @@ export const CONDITIONAL_METRIC_FAMILIES: Readonly<Record<string, { maxGapDays: 
   // 2026-12-27 統括役（#1888）: scripts/audit-domain-close-metrics.ts（晩の一覧）の estimate:property_match は、audit-property-map --prod の窓（14日）に
   //   竹内さんが物件を押した見積書の AIX が無いと書かない（12/26 の晩は押した物件の AIX が 2つ・見積 0）。合っている日が抜けていた方は audit-property-map で直した
   estimate: { maxGapDays: 14, why: "竹内さんが物件を押した見積書の AIX が14日の窓に0なら書かない（audit-property-map --prod → audit-domain-close-metrics）" },
+  // 2027-01-01 統括役（#2190 ③・#2187 の偽の赤）: scripts/audit-ext-speed-daily.ts（毎朝の自己改善）の ext:judge_srv_ms・_p90 は、その日（JST）の search_audits の steps に
+  //   拡張の送信の秒（dl:one_send_ms）が無いと書かない（extSpeedRows の judge.n > 0）。本番の数（12/20〜12/31・送信の秒のある検索の回）: 12/20 3・12/23 3・12/26 0・12/27 2・
+  //   12/28 1・12/29 検索0・12/30 0・12/31 1＝行は 12/23・12/27・12/28 だけで、12/31 の朝に「12/28 から3日止まった」と赤になった（書き手は毎朝動いていた）
+  ext: { maxGapDays: 7, why: "その日に拡張の送信の秒（search_audits の dl:one_send_ms）が0なら書かない（audit-ext-speed-daily・毎朝の自己改善）" },
 };
 
 const dayNum = (d: string) => Math.round(Date.parse(`${d}T00:00:00Z`) / D);
@@ -528,4 +533,225 @@ export function nightBaseOnceOf(lines: ReadonlyArray<string>, nowMs: number, day
   const today = new Date(nowMs + J).toISOString().slice(0, 10);
   const from = new Date(nowMs + J - (Math.max(1, days) - 1) * 86_400_000).toISOString().slice(0, 10);
   return [...by.values()].filter((x) => x.day >= from && x.day <= today).sort((a, b) => a.day.localeCompare(b.day));
+}
+
+// ── 統括役の OK 待ちの止まり（2027-01-01 統括役・台帳 #2190 ②・KB 0145d1dc「外れと弱い所は手で気づくのを待たず仕組みが…やり切る」）──
+//   01/01 の実物: #2002 は 12/30 01:13 に作業員W2 が「LLM の見込み（…統括役の OK 待ち）。待つ物: …・② の OK（統括役）」と書いて止まり、
+//   統括役が答えたのは 01/01 01:55（約49時間後・竹内さんへの答えを書く途中で統括役が自分で見つけた）。行は testing で進みの印も新しく、
+//   投げ出しの見張り（3日）にも出なかった。同じ日の開いた行 813本では、統括役を待つ言葉が 26本・39か所にあった（#1652 は 12/28 01:10 から統括役の行が無い）。
+//   読み方（決まり8 の書面の ①形＝分かれ道: 行ごとに「待ち」「答え」「どちらでもない」）:
+//   - next_step の時刻付きの行（[MM/DD HH:MM 名] …・[MM/DD H時台 名]・【MM/DD H時 名】）だけを時刻で比べる。行の並びは新しい順とは限らない（#104）。
+//   - 時刻の無い行は読まない（古い文が途中に残った物。前の時刻付きの行の続きと見ると、昔の「統括役に聞く」を新しい行の物と取り違える・#104 の3行目）。
+//   - 1つの行の中では、待つ言葉と答えの言葉のうち後で終わる方で決める（「統括役の答え（12/31）: ア。次の②は統括役の OK 待ち」＝待ち）。
+//   - 統括役・竹内さんの行は、最後に待つ言葉が来ない限り答え（統括役が自分の判断を待つと書いた行は待ち・#1995）。作業員の行は答えの言葉が最後の時だけ答え。
+//   - 一番新しい待ちの行が一番新しい答えの行より新しく、12時間を越えたら止まり（竹内さん待ちは waiting_owner で別の見張り）。
+export const CONDUCTOR_WAIT_HOURS = 12;
+/** 見る段（閉じた行・竹内さん待ちの行は見ない） */
+export const CONDUCTOR_WAIT_STAGES: ReadonlyArray<string> = ["todo", "building", "testing", "blocked", "built_off"];
+/** 作業員の行の、統括役の OK・答え・判断を待つ言葉（後ろ向きの「待ちだった・待ちで止めていた・待ちに答える」は待ちにしない。
+ *  「束は統括役が決める」のような流れの説明は待ちにしない＝「〜か（どうか）は・〜方は …統括役が決める」だけ・#2090） */
+export const CONDUCTOR_WAIT_RE = /統括役(?:の|へ(?:の)?)\s*(?:OK|ＯＫ|判断|答え|返事|確認|決め|承認)\s*待ち(?!\s*(?:で(?!す)|だった|でした|の見落とし|を解|に答え|への答え))|統括役の\s*(?:OK|ＯＫ|判断|答え|返事)\s*を\s*(?:待つ|待って|もらって|もらいたい|ください)|(?:OK|ＯＫ)\s*[（(]\s*統括役\s*[）)]|統括役に(?:聞く|聞きます|聞いて(?:から|いる|います)|確かめる|確かめます|確かめて(?:から|もらう)|確認(?:する|します|中|したい)|OK\s*を(?:もら|くださ))|統括役へ(?:送った|送りました|出した|上げた)[^\n]{0,24}?(?:OK|ＯＫ|待ち|判断|答え)|(?:か|方)\s*(?:どうか\s*)?は[^。\n]{0,16}統括役が(?:決める|選ぶ)/g;
+/** 統括役の行の、自分の判断の先送り（「直すかどうかは統括役の判断待ち」・#1995）。統括役の行は他の言葉（「番に答える時」「#2002 が OK 待ちで2日止まった」）では待ちにしない */
+export const CONDUCTOR_SELF_DEFER_RE = /(?:か|方)\s*(?:どうか\s*)?は[^。\n]{0,16}統括役(?:の\s*(?:判断|決め|OK|ＯＫ)\s*待ち(?!\s*(?:で(?!す)|だった|でした))|が(?:決める|選ぶ))/g;
+/** 統括役（か竹内さん）の答えを受けた言葉。「統括役 12/30 の決め (B)」「統括役 19:31 の頼み」のように日付・時刻で統括役の言葉を引いた行も答え（#1943） */
+export const CONDUCTOR_ANSWER_RE = /統括役(?:の|から(?:の)?)\s*(?:答え|返事|指示|決め|OK|ＯＫ|承認)\s*(?:[:：（(「]|を(?:受け|もら|得)|が(?:来|出|あっ)|あり|済み|どおり|通り|に沿)|統括役\s*\d{1,2}\/\d{1,2}|統括役\s*\d{1,2}[:：]\d{2}\s*の|(?:OK|ＯＫ)\s*(?:を|が)\s*(?:受けた|受けて|もらった|もらえた|出た|来た|得た)|(?:OK|ＯＫ)\s*を\s*出(?:す|した)|(?:OK|ＯＫ)\s*済み|答え\s*[:：]|への答え|待たずに|聞かずに|統括役の\s*(?:OK|ＯＫ|判断|答え|返事)\s*待ち\s*(?:で(?!す)|だった|でした|を解)/g;
+/** 待ちの行の後、この時間より後に書かれた待ちでない行があれば、作業員は進めた（答えを受けた・待つのをやめた）と見る（#2081: OK の後に「③ を作った」と書いていた）。
+ *  待ちと同じ書き込みの続き（同じ時刻の数行・#1639 の 01:40〜01:41）は進めた事にしない */
+export const CONDUCTOR_MOVED_AFTER_MIN = 60;
+const STAMP_RE = /^\s*[\[【](\d{1,2})\/(\d{1,2})\s+(?:(\d{1,2})[:：](\d{2})|(\d{1,2})時(台|半)?)\s*([^\]】]*)[\]】]/;
+export type StampedLine = { atMs: number; actor: string; text: string };
+/** next_step を時刻付きの行に分ける（年は今に近い方・2日より先の日付は前の年・時刻の無い行は捨てる）。「\\n」の2字で2つの行がくっついた物も分ける（#2002 の8行目） */
+export function stampedLines(nextStep: string | null | undefined, nowMs: number): StampedLine[] {
+  const year = new Date(nowMs + 9 * H).getUTCFullYear();
+  const out: StampedLine[] = [];
+  for (const raw of String(nextStep ?? "").split(/\r?\n|\\n(?=\s*[\[【]\d{1,2}\/\d{1,2}\s)/)) {
+    const m = raw.match(STAMP_RE);
+    if (!m) continue;
+    const mo = Number(m[1]), d = Number(m[2]);
+    const hh = m[3] != null ? Number(m[3]) : Number(m[5]);
+    const mi = m[3] != null ? Number(m[4]) : m[6] ? 30 : 0;
+    if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && hh >= 0 && hh <= 23 && mi >= 0 && mi <= 59)) continue;
+    let atMs = Date.UTC(year, mo - 1, d, hh, mi) - 9 * H;
+    if (atMs > nowMs + 2 * D) atMs = Date.UTC(year - 1, mo - 1, d, hh, mi) - 9 * H;
+    out.push({ atMs, actor: m[7].trim(), text: raw });
+  }
+  return out;
+}
+const lastMatch = (re: RegExp, s: string): RegExpMatchArray | null => { let x: RegExpMatchArray | null = null; for (const m of s.matchAll(re)) x = m; return x; };
+const endOf = (m: RegExpMatchArray | null) => (m ? (m.index ?? 0) + m[0].length : -1);
+const isBossActor = (actor: string) => /^(?:統括役|竹内)/.test(actor);
+/** 「…」の中を同じ字数の□に替える（統括役の行で人の言葉を引いた所を先送りと読まない・字の位置は変えない） */
+const maskQuotes = (s: string) => s.replace(/「[^」\n]*」/g, (m) => "□".repeat(m.length));
+/** 1つの時刻付きの行の最後の待つ言葉（統括役・竹内さんの行は自分の先送りの形だけ・「」の引用は読まない＝01/01 02:40 の #1839 の答えの行が
+ *  作業員の言葉「直し方は明日の昼に統括役が決める」を引いて待ちに見えた） */
+export function conductorWaitMatch(l: Pick<StampedLine, "actor" | "text">): RegExpMatchArray | null {
+  return isBossActor(l.actor) ? lastMatch(CONDUCTOR_SELF_DEFER_RE, maskQuotes(l.text)) : lastMatch(CONDUCTOR_WAIT_RE, l.text);
+}
+/** 1つの時刻付きの行が「待ち」か「答え」か（どちらでもなければ null）。1行の中では後で終わる方。統括役・竹内さんの行は先送りの形が最後に来ない限り答え */
+export function conductorLineKind(l: Pick<StampedLine, "actor" | "text">): "wait" | "answer" | null {
+  const w = endOf(conductorWaitMatch(l)), a = endOf(lastMatch(CONDUCTOR_ANSWER_RE, l.text));
+  if (w > a) return "wait";
+  if (a >= 0 || isBossActor(l.actor)) return "answer";
+  return null;
+}
+export type ConductorWait = { id: number; owner: string | null; stage: string; title: string; waitAt: string; waitBy: string; hours: number; text: string };
+/** 統括役の答えを hours 時間を越えて待っている開いた行（待ちの古い順）。一番新しい待ちの行の後に答えの行が無く、待ちから CONDUCTOR_MOVED_AFTER_MIN 分より後に
+ *  待ちでない行も無い物。text は最後の待つ言葉と前の24字 */
+export function conductorWaits(rows: ReadonlyArray<{ id: number; stage: string; owner: string | null; title?: string | null; next_step?: string | null }>, nowMs: number, hours = CONDUCTOR_WAIT_HOURS): ConductorWait[] {
+  const out: ConductorWait[] = [];
+  for (const r of rows) {
+    if (!CONDUCTOR_WAIT_STAGES.includes(r.stage)) continue;
+    const ls = stampedLines(r.next_step, nowMs).map((l) => ({ ...l, kind: conductorLineKind(l) }));
+    const wait = ls.filter((l) => l.kind === "wait").sort((a, b) => b.atMs - a.atMs)[0];
+    if (!wait) continue;
+    if (ls.some((l) => l.kind === "answer" && l.atMs >= wait.atMs)) continue;
+    if (ls.some((l) => l.kind !== "wait" && l.atMs > wait.atMs + CONDUCTOR_MOVED_AFTER_MIN * 60_000)) continue;
+    const ageH = (nowMs - wait.atMs) / H;
+    if (ageH <= hours) continue;
+    const lm = conductorWaitMatch(wait);
+    const i = lm?.index ?? 0;
+    out.push({
+      id: Number(r.id), owner: r.owner ?? null, stage: r.stage, title: String(r.title ?? ""), waitAt: new Date(wait.atMs).toISOString(),
+      waitBy: wait.actor.match(/^[^（(・\s]+/)?.[0] ?? wait.actor, hours: Math.round(ageH),
+      text: wait.text.slice(Math.max(0, i - 24), i + (lm?.[0].length ?? 0)).replace(/\s+/g, " ").trim(),
+    });
+  }
+  return out.sort((a, b) => b.hours - a.hours || a.id - b.id);
+}
+
+// ── 列の頭の追い越し（2027-01-01 作業員W2・台帳 #2196＝#2117 の子・統括役 01/01 5時台の決め・KB 9e0ef8e5）──
+//   01/01 04:28 の実物: 並びの頭の rsn2-probe-on-1231（対の後ろ・夜だけ・notBefore）の関所が PC 全体の理由で1回落ち、取りの輪が印の形のせいで後ろを止めず、
+//   rt-main-1231 が越えて流れた（流す前の早送りで exam-night が da09e0a1a に進み、probe の組は前の組と同じ版で比べられなくなった）。
+//   別の道（穴ア）: 毎朝の1枚・本物の外れの表の関所の前の早送りは対の守り（decidePairPin）を見ていなかった。12/28 の rt-on-1228 は守りの前の早送りで版を失った。
+//   別の道（統括役 01/01 06:25）: 空きメモリの線の前で頭が待つ間に、1回りの測りが割れて線を越えた後ろの依頼が先に流れる（06:23 の rt-on-1231 の前・822／821／771MB）。
+//     数え方は同じ（後ろの組より先に流れた試験＝追い越し・取りの輪の「追い越し:」の行で理由が PC 全体）。
+//   読み方（決まり8 の書面の ①形＝対ごとの分かれ道: 続けて同じ版／追い越された／版を失った／まだ待つ）:
+//   - 対＝名の塊の on と off／main を入れ替えた2つ（exam-worktree-sync の pairPartnerLabels と同じ）。先に「流す:」が出た方が前の組。
+//   - 追い越し＝前の組の「済み」と後ろの組を「足した」時の遅い方から、後ろの組の「流す:」（まだなら今）までに始まった試験の「流す:」（tsc は数えない）。
+//   - 版を失った＝前の組の「流す:」から後ろの組の「流す:」までの、その作業ツリーの早送り（依頼の前・毎朝の1枚・表の関所）か「⚠ 対の前の組」の行。
+//   - 列から消えた（gone）＝後ろの組が流れず、前の組の済みの後に120秒の係の「順番待ちは空」が出た（60秒の係＝tsc と読むだけの空の行は数えない）。
+//   - 長く待つ＝tries 0 のまま、時刻の関所（保留・notBefore・夜だけ・昼・混雑）が開いていた時間が QUEUE_WAIT_RED_HOURS を越えた依頼（埋め草の priority 6 以上は外す）。
+//   - 2027-01-01 #2199: 取りの輪の「残高切れで待つ前の依頼」＝理由 ds（DeepSeek の残高切れで DeepSeek を使う後ろの組が待つ間に、OpenAI だけの依頼が流れた＝統括役
+//     「OpenAI だけの依頼は流す」の形）。版が同じなら赤にしない（判定 queueHeadOrderVerdict）。版を失ったら赤のまま。
+export const QUEUE_WAIT_RED_HOURS = 6;
+/** exam-night の早送りの1回（path＝依頼の前〔runJob〕・毎朝の1枚・表の関所〔本物の外れの表を積む前〕・label/cwd＝依頼の前ならその後の「流す:」の名と場所） */
+export type QueueFf = { atMs: number; path: "依頼の前" | "毎朝の1枚" | "表の関所"; label: string; cwd: string; to: string };
+export type QueuePairCase = {
+  first: string; second: string; cwd: string; firstRunAt: string; firstDoneAt: string | null; secondRunAt: string | null;
+  /** 後ろの組より先に流れた試験の名（前の組の済み・後ろの組を足した時の遅い方から） */
+  by: string[];
+  ffBetween: QueueFf[]; warned: boolean; versionLost: boolean; gone: boolean;
+  /** 越えた訳（取りの輪の「追い越し:」＝pc・「残高切れで待つ前の依頼」＝ds〔#2199〕・「飛ばした前の依頼」＝job・行が無い＝unknown・越えられていない＝null） */
+  reason: "pc" | "ds" | "job" | "unknown" | null;
+  /** まだ決まらない（前の組が流れている・後ろの組が待つ間に何も流れていない） */
+  pending: boolean;
+};
+const hasOnChunk = (label: string) => label.split("-").includes("on");
+/** 係の conductor.log の行から、直近 days 日に前の組が流れた対を分ける（純・DB を読まない・CRLF の行も同じに読む） */
+export function queueHeadOrderOf(lines: ReadonlyArray<string>, nowMs: number, days = 3): { cases: QueuePairCase[]; overtakeLines: string[] } {
+  type Run = { atMs: number; cwd: string; tsc: boolean; label: string };
+  const added = new Map<string, number>();
+  const firstRun = new Map<string, Run>();
+  const doneAt = new Map<string, number>();
+  const runs: Run[] = [];
+  const ffs: QueueFf[] = [];
+  const warns: Array<{ atMs: number; first: string }> = [];
+  const notes: Array<{ atMs: number; kind: "pc" | "ds" | "job"; text: string }> = [];
+  const overtakes: Array<{ atMs: number; text: string }> = [];
+  const emptyMain: number[] = [];
+  let waitingFf: QueueFf[] = [];
+  let prev = "";
+  for (const raw of lines) {
+    const l = raw.replace(/\r$/, "");
+    const ts = Date.parse(l.slice(0, 24));
+    if (!Number.isFinite(ts)) continue;
+    const before = prev;
+    prev = l;
+    const st = l.match(/^\S+ 流す: ([^（\s]+)（(.*)）\s*$/);
+    if (st) {
+      const inner = st[2];
+      const cwd = [...inner.split("・")].reverse().find((x) => /^[A-Za-z]:[\\/]/.test(x.trim()))?.trim() ?? "";
+      const r: Run = { atMs: ts, cwd, tsc: /・tsc(?:-gh|-remote)?・/.test(`・${inner}・`), label: st[1] };
+      runs.push(r);
+      if (!firstRun.has(r.label)) firstRun.set(r.label, r);
+      if (!r.tsc) { for (const f of waitingFf) { f.label = r.label; f.cwd = cwd; } waitingFf = []; } // 依頼の前の早送りは、その後の試験の「流す:」の依頼の物
+      continue;
+    }
+    const en = l.match(/^\S+\s+済み: (\S+) →/) ?? l.match(/^\S+\s+⏹ ([^\s:：]+): /);
+    if (en) { const r = firstRun.get(en[1]); if (r && !doneAt.has(en[1]) && ts >= r.atMs) doneAt.set(en[1], ts); continue; }
+    const ad = l.match(/^\S+ 足した: ([^（\s]+)（/);
+    if (ad) { if (!added.has(ad[1])) added.set(ad[1], ts); continue; }
+    const ff = l.match(/作業ツリーを origin\/main に合わせた（\d+個進めて ([0-9a-f]+)/);
+    if (ff) {
+      const path: QueueFf["path"] = /毎朝の1枚の前:/.test(l) ? "毎朝の1枚" : /本物の外れの表（#1707）: .*の晩の関所を流す/.test(before) ? "表の関所" : "依頼の前";
+      const f: QueueFf = { atMs: ts, path, label: "", cwd: path === "依頼の前" ? "" : "exam-night", to: ff[1] };
+      ffs.push(f);
+      if (path === "依頼の前") waitingFf.push(f);
+      continue;
+    }
+    const wn = l.match(/⚠ 対の前の組 (\S+) は版/);
+    if (wn) { warns.push({ atMs: ts, first: wn[1] }); continue; }
+    if (/^\S+\s+追い越し: /.test(l)) { notes.push({ atMs: ts, kind: "pc", text: l }); overtakes.push({ atMs: ts, text: l }); continue; }
+    if (/^\S+\s+飛ばした前の依頼（依頼だけの理由/.test(l)) { notes.push({ atMs: ts, kind: "job", text: l }); continue; }
+    if (/^\S+\s+残高切れで待つ前の依頼（/.test(l)) { notes.push({ atMs: ts, kind: "ds", text: l }); continue; } // 2027-01-01 W2（#2199）
+    if (/順番待ちは空 → 待ち続ける（120秒ごとに見る）/.test(l)) emptyMain.push(ts); // 60秒の係（tsc と読むだけ）の空の行は数えない
+  }
+  const seen = new Set<string>([...added.keys(), ...firstRun.keys()]);
+  const from = nowMs - Math.max(1, days) * D;
+  const cases: QueuePairCase[] = [];
+  for (const on of [...seen].filter(hasOnChunk)) {
+    for (const partner of pairPartnerLabels(on)) {
+      if (!seen.has(partner)) continue;
+      const rp = firstRun.get(partner), ro = firstRun.get(on);
+      let r1: Run, first: string, second: string;
+      if (rp && (!ro || rp.atMs <= ro.atMs)) { r1 = rp; first = partner; second = on; }
+      else if (ro) { r1 = ro; first = on; second = partner; }
+      else continue;
+      if (r1.atMs < from || r1.atMs > nowMs) continue;
+      const d1 = doneAt.get(first) ?? null;
+      const r2 = firstRun.get(second) ?? null;
+      const a2 = added.get(second) ?? null;
+      const end = r2 ? r2.atMs : nowMs;
+      const start = Math.max(d1 ?? Infinity, a2 ?? -Infinity);
+      const by = runs.filter((x) => !x.tsc && x.label !== first && x.label !== second && x.atMs >= start && x.atMs < end).map((x) => x.label);
+      const base = worktreeBase(r1.cwd);
+      const ffBetween = ffs.filter((f) => f.atMs > r1.atMs && f.atMs < end && (!f.cwd || worktreeBase(f.cwd) === base));
+      const warned = warns.some((w) => w.first === first && w.atMs > r1.atMs && w.atMs <= end);
+      const versionLost = ffBetween.length > 0 || warned;
+      let gone = false;
+      if (!r2 && d1 != null) { const after = Math.max(d1, a2 ?? -Infinity); gone = emptyMain.some((x) => x > after); }
+      const hit = notes.filter((x) => x.atMs >= start && x.atMs <= end && x.text.includes(`${second}: `));
+      const reason: QueuePairCase["reason"] = !by.length ? null : hit.some((x) => x.kind === "pc") ? "pc" : hit.some((x) => x.kind === "ds") ? "ds" : hit.some((x) => x.kind === "job") ? "job" : "unknown";
+      cases.push({
+        first, second, cwd: r1.cwd, firstRunAt: new Date(r1.atMs).toISOString(), firstDoneAt: d1 == null ? null : new Date(d1).toISOString(), secondRunAt: r2 ? new Date(r2.atMs).toISOString() : null,
+        by, ffBetween, warned, versionLost, gone, reason, pending: !r2 && !by.length && !versionLost && !gone,
+      });
+    }
+  }
+  cases.sort((a, b) => a.firstRunAt.localeCompare(b.firstRunAt) || a.second.localeCompare(b.second));
+  return { cases, overtakeLines: overtakes.filter((x) => x.atMs >= from).map((x) => x.text) };
+}
+
+/** 列の依頼（exam-queue の *.json の形のうち長く待つの数えに使う所だけ） */
+export type QueueWaitJob = { label: string; createdAt: string; tries?: number; priority?: number; runner?: string; readOnly?: boolean; hold?: unknown; notBefore?: string; nightOnly?: boolean; dayOk?: boolean; urgent?: boolean; env?: Record<string, string> };
+export type QueueLongWait = { label: string; openHours: number; since: string };
+/** 列で tries 0 のまま、時刻の関所が開いていた時間（積んだ時と notBefore の遅い方から・stepMs の区切りごとに isOpenAt で見る）が hours を越えた依頼（純）。
+ *  isOpenAt は係の時刻の関所（exam-conductor-core の timeGatesOpenAt）を渡す。保留・tsc・読むだけ・埋め草（priority 6 以上＝夜の基準 9・2つ目の目 8）は数えない */
+export function queueLongWaitsOf(jobs: ReadonlyArray<QueueWaitJob>, nowMs: number, isOpenAt: (j: QueueWaitJob, d: Date) => boolean, hours = QUEUE_WAIT_RED_HOURS, stepMs = 10 * 60_000): QueueLongWait[] {
+  const out: QueueLongWait[] = [];
+  const step = Math.max(60_000, stepMs);
+  for (const j of jobs) {
+    if (!j || !j.label || !j.createdAt) continue;
+    if ((j.tries ?? 0) > 0 || j.hold) continue;
+    if (j.runner === "tsc" || j.runner === "tsc-remote" || (j.runner === "cmd" && j.readOnly)) continue;
+    if ((j.priority ?? 5) > 5) continue; // 列が空いた時の埋め草（流れたかは night_base_once が見る）
+    const c = Date.parse(j.createdAt);
+    if (!Number.isFinite(c)) continue;
+    const nb = j.notBefore ? Date.parse(j.notBefore) : NaN;
+    const since = Number.isFinite(nb) ? Math.max(c, nb) : c;
+    let open = 0;
+    for (let x = since; x < nowMs; ) { const e = Math.min(nowMs, Math.floor(x / step) * step + step); if (isOpenAt(j, new Date(x))) open += e - x; x = e; }
+    if (open >= hours * H) out.push({ label: j.label, openHours: Math.round((open / H) * 10) / 10, since: new Date(since).toISOString() });
+  }
+  return out.sort((a, b) => b.openHours - a.openHours || a.label.localeCompare(b.label));
 }

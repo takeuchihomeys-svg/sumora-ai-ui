@@ -3,7 +3,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stageUpCandidates, stageUpMorningLines, ROLLBACK_LOOKBACK_DAYS, type OverrideRow, type RollbackRecord, type StageUpResult } from "../../app/lib/stage-up-candidates";
 import { noCtxOfTable, noCtxVerdicts, readNoCtxSeen } from "./settings-reach";
-import { loadTimeOnlyRefusal } from "../../app/lib/switch-stage";
+import { loadTimeOnlyRefusal, STAGED_SWITCHES } from "../../app/lib/switch-stage";
+import { stageText } from "../../app/lib/rollout";
+import { shadowGateBlocks, shadowOnLost, type ShadowHitRow, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183）
+import { fetchAllRowsResult } from "./fetch-all-rows";
 import { sharedClockStageRefusal } from "../../app/lib/linkage-map";
 import { clientGlobalOnlyStageRefusal } from "../../app/lib/client-stages";
 
@@ -26,6 +29,29 @@ export function stageUpHold(rows: ReadonlyArray<OverrideRow>, root: string = pro
   return out;
 }
 
+/**
+ * 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影の比べの採点済みの行（off_hit と on_hit の両方あり・全期間）。頁で全部読む（.limit は 1000行で静かに切れる）。
+ *   読めない時は null（呼ぶ側は関所を外して今まで通り・止めすぎない）
+ */
+export async function loadShadowHitRows(sb: SupabaseClient): Promise<ShadowHitRow[] | null> {
+  const r = await fetchAllRowsResult<ShadowHitRow>((from, to) => sb.from("shadow_brain_runs").select("switch_name,off_hit,on_hit,created_at").not("off_hit", "is", null).not("on_hit", "is", null).order("created_at").range(from, to), { max: 20000, label: "shadow_brain_runs（採点済み）" });
+  return r.error ? null : (r.data ?? []);
+}
+
+/** 本番の段（rollout_overrides の行 → 無ければコードの既定）。env の上書きは見ない（表とコードだけ・#2183 の一覧の読み） */
+export function prodStageMap(rows: ReadonlyArray<OverrideRow>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const s of STAGED_SWITCHES) out.set(s.name, stageText(s.defaultStage));
+  for (const r of rows) if (r.switch_name) out.set(r.switch_name, String(r.stage ?? ""));
+  return out;
+}
+
+/** 影の関所の材料（段上げで上げない名前・on のまま負け）。影が読めない時は関所なし */
+export function shadowGateOf(rows: ReadonlyArray<OverrideRow>, hits: ReadonlyArray<ShadowHitRow> | null, nowMs: number): { blocks: Map<string, string>; onLost: ShadowOnLost[] } {
+  if (!hits) return { blocks: new Map(), onLost: [] };
+  return { blocks: shadowGateBlocks(hits, nowMs), onLost: shadowOnLost(hits, prodStageMap(rows)) };
+}
+
 export async function runStageUpCandidates(sb: SupabaseClient, nowMs: number = Date.now()): Promise<StageUpResult> {
   const since = new Date(nowMs - ROLLBACK_LOOKBACK_DAYS * 864e5).toISOString();
   const [{ data: ro, error: e1 }, { data: an, error: e2 }] = await Promise.all([
@@ -38,7 +64,10 @@ export async function runStageUpCandidates(sb: SupabaseClient, nowMs: number = D
     .filter((a) => a.detail?.switch)
     .map((a) => ({ switch_name: String(a.detail!.switch), at: a.first_seen_at, from: a.detail?.from ?? null, to: a.detail?.to ?? null }));
   const rows = (ro ?? []) as OverrideRow[];
-  return stageUpCandidates(rows, nowMs, rb, stageUpHold(rows, process.cwd(), nowMs));
+  const gate = shadowGateOf(rows, await loadShadowHitRows(sb), nowMs); // 2027-01-01 統括役（#2183）
+  const out = stageUpCandidates(rows, nowMs, rb, stageUpHold(rows, process.cwd(), nowMs), gate.blocks);
+  out.shadowOnLost = gate.onLost;
+  return out;
 }
 
 if (process.argv[1] && /stage-up-candidates-load\.ts$/.test(process.argv[1].replace(/\\/g, "/"))) {

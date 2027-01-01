@@ -4,8 +4,12 @@
 import {
   agoLabel, sceneOfSub, inputOfProblem, moveUserPrompt, moveSystemPrompt, pickExamples, baselineOf, normalizeMoveCode, parseMoveAnswer,
   scoreMove, summarizeEval, st2SceneLine, silverRowOf, allowedMoveCodes, checkPatterns, stateOf, prevStaffOf, ST2_OTHER_SCENE_MAX,
+  clipText, dropLoneSurrogates, ST2_TEXT_MAX, ST2_CUSTOMER_MAX,
+  turnKeyOf, notPriorReason, priorOnly, assertPriorOnly,
   type St2Problem, type St2EvalRow,
 } from "../st2-move-predict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -108,6 +112,85 @@ const s1 = moveSystemPrompt(), s2 = moveSystemPrompt();
 t("system は毎回同じ字", s1 === s2 && s1.length > 500);
 t("system に符号が全部と答えの形がある・お客様の文は無い", allowedMoveCodes().every((c) => s1.includes(`- ${c}:`)) && s1.includes("{\"code\":\"<符号>\"") && !s1.includes("サンプルハイツ"));
 t("銀の行: 使う場面だけ use", (() => { const r = silverRowOf(target, "abc123def456", { code: "2段:check", second: null, sure: 70, kb: [], why: "" }, new Set(["question"])); const r2 = silverRowOf(P("q903", B, "2026-12-10T05:00:00Z", "cost:見積", ["返信"]), "h", { code: "返信", second: null, sure: 50, kb: [], why: "" }, new Set(["question"])); return r.use && r.scene === "question" && r.hash === "abc123def456" && !r2.use; })());
+
+console.log("\n字の切れ目で切る（#1639 ①・12/24 の HTTP 400 unexpected end of hex escape の直し・2027-01-01 W2）");
+/** 組になっていないサロゲートが1つでもあれば true（試験の側の見方・中身の関数とは別に書く） */
+const lone = (s: string): boolean => {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) { const d = s.charCodeAt(i + 1); if (d >= 0xdc00 && d <= 0xdfff) { i++; continue; } return true; }
+    if (c >= 0xdc00 && c <= 0xdfff) return true;
+  }
+  return false;
+};
+const oldClip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const EMO = "🌟"; // UTF-16 で2つ（組）
+const straddle = "あ".repeat(9) + EMO + "いいい"; // 10字目と11字目が組
+t("試験の文そのものが組の間で切れる形（前の切り方だと前半だけ残る）", straddle.charCodeAt(9) >= 0xd800 && straddle.charCodeAt(9) <= 0xdbff && lone(oldClip(straddle, 10)));
+t("組の間で切る時は組の前で切る（前半を残さない・…を付ける）", clipText(straddle, 10) === "あ".repeat(9) + "…" && !lone(clipText(straddle, 10)), JSON.stringify(clipText(straddle, 10)));
+t("組の直後で切る時は前と同じ（組は残す）", clipText(straddle, 11) === oldClip(straddle, 11) && clipText(straddle, 11).endsWith(EMO + "…") && !lone(clipText(straddle, 11)), JSON.stringify(clipText(straddle, 11)));
+t("n 以下の文はそのまま（同じ長さも・短いのも）", clipText(straddle, straddle.length) === straddle && clipText("abc", 5) === "abc" && clipText("", 3) === "");
+t("組の無い文はどの n でも前の切り方と1字も変わらない", (() => { const s = "サンプルハイツ北堀江 101号室はまだ空いていますか？ ⏎ よろしくお願いします"; for (let n = 1; n <= s.length + 1; n++) if (clipText(s, n) !== oldClip(s, n)) return false; return true; })());
+t("組が続く文: どの n でも前半が残らない・前の切り方と違うのは組の間で切る時だけ", (() => {
+  const s = EMO.repeat(6) + "了解です" + EMO;
+  for (let n = 1; n <= s.length + 1; n++) {
+    const a = clipText(s, n), b = oldClip(s, n);
+    if (lone(a)) return false;
+    const mid = n < s.length && s.charCodeAt(n - 1) >= 0xd800 && s.charCodeAt(n - 1) <= 0xdbff;
+    if (!mid && a !== b) return false;
+    if (mid && a !== `${s.slice(0, n - 1)}…`) return false;
+  }
+  return true;
+})());
+t("JSON にした時に組でない \\ud8xx が出ない（前の切り方では出る＝API の読みが止まった形）", !/\\ud[89ab][0-9a-f]{2}/i.test(JSON.stringify(clipText(straddle, 10))) && /\\ud83c(?!\\udf1f)/i.test(JSON.stringify(oldClip(straddle, 10))));
+t("壊れた字だけ外す（前半だけ・後半だけ・最後の前半）・組と他の字は残す", dropLoneSurrogates("a\ud83cb\udf1fc" + EMO + "d\ud83c") === "abc" + EMO + "d", JSON.stringify(dropLoneSurrogates("a\ud83cb\udf1fc" + EMO + "d\ud83c")));
+t("壊れた字が無い文は同じ文（組の字が入っていても）", (() => { const s = "了解です" + EMO + "よろしく" + EMO; return dropLoneSurrogates(s) === s && dropLoneSurrogates("abc") === "abc" && dropLoneSurrogates("") === ""; })());
+const emoProb = P("q905", C, "2026-12-12T05:00:00Z", "question:その他", ["返信"], {
+  customer: "あ".repeat(ST2_CUSTOMER_MAX - 1) + EMO + "の続き",
+  context: [
+    { s: "staff", t: "い".repeat(ST2_TEXT_MAX - 1) + EMO + "続き", aix: false, ago: 30 },
+    { s: "customer", t: "う".repeat(ST2_TEXT_MAX - 1) + EMO, aix: false, ago: 0 },
+  ],
+});
+const exEmo = P("q904", D, "2026-12-01T05:00:00Z", "question:その他", ["返信"], {
+  customer: "え".repeat(199) + EMO + "続き",
+  context: [{ s: "staff", t: "お".repeat(119) + EMO + "続き", aix: false, ago: 60 }, { s: "customer", t: "x", aix: false, ago: 0 }],
+});
+const xEmo = inputOfProblem(emoProb);
+t("材料の段（inputOfProblem）でも組の間で切らない（お客様の発言 600・会話の1通 220）", !lone(xEmo.customer) && xEmo.customer === "あ".repeat(ST2_CUSTOMER_MAX - 1) + "…" && xEmo.tail.length === 2 && xEmo.tail.every((l) => !lone(l)) && xEmo.tail[0].endsWith("い".repeat(ST2_TEXT_MAX - 1) + "…") && xEmo.tail[1].endsWith("う".repeat(ST2_TEXT_MAX - 1) + "…"), xEmo.tail.map((l) => l.slice(-4)).join(" | "));
+const upEmo = moveUserPrompt(emoProb, [exEmo]);
+t("この番・会話・手本（前のこちら 120・お客様 200）の切れ目に組があっても、問いに前半だけの字が残らない", !lone(upEmo) && upEmo.includes("え".repeat(199) + "…") && upEmo.includes("お".repeat(119) + "…"));
+t("元の文に壊れた字が入っていても問いには残らない", (() => { const u = moveUserPrompt(P("q906", C, "2026-12-12T05:00:00Z", "question:その他", ["返信"], { customer: "壊れた\ud83c字\udf1fです" }), []); return !lone(u) && u.includes("壊れた字です"); })());
+
+console.log("\n手本・RAG はその番より前の記録だけ（#1639 ② ア の条件1・後の番が混ざったら落ちる）");
+const tgt = { at: "2026-12-10T05:00:00.000Z", id: "h-m100" };
+t("番の名の頭を外す（h-・msg:・そのまま）", turnKeyOf("h-m100") === "m100" && turnKeyOf("msg:m100") === "m100" && turnKeyOf("q123") === "q123" && turnKeyOf(null) === "");
+t("前の番（手本の問題）は使ってよい", notPriorReason(tgt, { at: "2026-12-09T05:00:00Z", id: "q1" }) === null);
+t("同じ時刻は使わない（その番か後の番）", notPriorReason(tgt, { at: "2026-12-10T05:00:00.000Z", id: "q2" }) === "その番か後の番");
+t("1ミリ秒でも後は使わない", notPriorReason(tgt, { at: "2026-12-10T05:00:00.001Z", id: "q3" }) === "その番か後の番");
+t("その番そのもの（名の形が msg: と h- で違っても）", notPriorReason(tgt, { at: "2026-12-09T00:00:00Z", id: "msg:m100", knownAt: "2026-12-09T00:10:00Z" }) === "その番そのもの");
+t("近さの表の行は答えの時刻が要る（無ければ止める）", notPriorReason(tgt, { at: "2026-12-09T05:00:00Z", id: "msg:m7" }) === "近さの表の行に答えの時刻が無い");
+t("番は前でも答えが後（ちょうど同じ時刻も）なら使わない", notPriorReason(tgt, { at: "2026-12-10T04:00:00Z", id: "msg:m8", knownAt: "2026-12-10T05:30:00Z" }) === "答えがその番より後" && notPriorReason(tgt, { at: "2026-12-10T04:00:00Z", id: "msg:m8", knownAt: tgt.at }) === "答えがその番より後" && notPriorReason(tgt, { at: "2026-12-10T04:00:00Z", id: "msg:m8", knownAt: "読めない" }) === "答えがその番より後");
+t("番も答えも前なら使ってよい", notPriorReason(tgt, { at: "2026-12-10T04:00:00Z", id: "msg:m9", knownAt: "2026-12-10T04:30:00Z" }) === null);
+t("時刻が読めない記録・その番の時刻が読めない時は使わない", notPriorReason(tgt, { at: "x", id: "q4" }) === "時刻が読めない" && notPriorReason({ at: "?", id: "h-z" }, { at: "2026-12-01T00:00:00Z" }) === "その番の時刻が読めない");
+t("priorOnly は前の記録だけ残す（順は保つ）", JSON.stringify(priorOnly(tgt, [{ at: "2026-12-09T00:00:00Z", id: "a" }, { at: "2026-12-11T00:00:00Z", id: "b" }, { at: "2026-12-08T00:00:00Z", id: "c" }]).map((r) => r.id)) === '["a","c"]');
+const throwsMsg = (f: () => void): string | null => { try { f(); return null; } catch (e) { return e instanceof Error ? e.message : String(e); } };
+t("assertPriorOnly: 前の記録だけなら止めない（空も）", throwsMsg(() => assertPriorOnly(tgt, [{ at: "2026-12-09T00:00:00Z", id: "a" }])) === null && throwsMsg(() => assertPriorOnly(tgt, [])) === null);
+const m1 = throwsMsg(() => assertPriorOnly(tgt, [{ at: "2026-12-09T00:00:00Z", id: "a" }, { at: "2026-12-11T00:00:00Z", id: "q9" }]));
+t("assertPriorOnly: 後の番が1つ混ざると止める（訳と id が出る）", !!m1 && m1.includes("q9=その番か後の番") && m1.includes("h-m100"), String(m1));
+t("assertPriorOnly: その番そのものが混ざると止める", !!throwsMsg(() => assertPriorOnly(tgt, [{ at: "2026-12-09T00:00:00Z", id: "msg:m100", knownAt: "2026-12-09T00:01:00Z" }])));
+t("assertPriorOnly: 4つ以上は「ほか」でまとめる", (throwsMsg(() => assertPriorOnly(tgt, ["1", "2", "3", "4", "5"].map((i) => ({ at: "2026-12-11T00:00:00Z", id: `q${i}` })))) ?? "").includes("ほか2"));
+t("pickExamples の手本は全部この関所を通る（前の日付・別の会話）", (() => {
+  const pool = [P("q1", B, "2026-12-01T05:00:00Z", "question:その他", ["返信"]), P("q2", C, "2026-12-11T05:00:00Z", "question:その他", ["返信"]), P("q3", A, "2026-12-02T05:00:00Z", "question:その他", ["返信"])];
+  const target = P("q0", A, "2026-12-10T05:00:00Z", "question:その他", ["返信"]);
+  const exs = pickExamples(target, pool);
+  return exs.length === 1 && exs[0].id === "q1" && throwsMsg(() => assertPriorOnly(target, exs)) === null;
+})());
+const runnerSrc = readFileSync(join(__dirname, "..", "..", "st2-move-predict.ts"), "utf8");
+const iAssert = runnerSrc.indexOf("for (const j of jobs) assertPriorOnly(j.p, j.ex");
+t("台本: 全部の番（jobs）の手本を関所に通す", iAssert > 0);
+t("台本: 関所は呼ぶ所（共通の口 st2Send）と --dry より前", iAssert > 0 && iAssert < runnerSrc.indexOf("st2Send(") && iAssert < runnerSrc.indexOf("if (dry)"));
+t("台本: 関所は jobs を作った直後（run に切る前）", iAssert > runnerSrc.indexOf("].filter((j) => j.ex.length > 0);") && iAssert < runnerSrc.indexOf("const run = maxCalls"));
 
 console.log(`\n${pass} pass / ${fail} fail`);
 if (fail) process.exit(1);

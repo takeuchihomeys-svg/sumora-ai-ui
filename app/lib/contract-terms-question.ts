@@ -7,7 +7,8 @@
 //   設備（equipment-question.ts）・手続き（procedure-question.ts）と同じ形: 質問の種類を純関数で判定 → 対象の物件 → 資料の該当の所だけ。
 //   資料に無い事は今まで通り AIX【物件確認した／確認した】。
 //   証拠（scripts/audit-r8-contract-terms.ts）: スタッフの手打ち 60日で礼金212通・退去120・保証会社46・フリーレント30・駐車場21・緊急連絡先15。
-import { readMoveInMaterial } from "./procedure-question";
+import { readMoveInMaterial, moveInDocRouteOf } from "./procedure-question";
+import { moveInDocRouteLine, moveInDocRouteHeadAdd, type MoveInCase } from "./movein-doc-route"; // 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: 入居の分かれ道の表（off は1字も変えない）
 import { guarantorFromMaterial } from "./guarantor-material";
 import { GUARANTOR_TYPE_SHORT, guarantorTypeForText } from "./guarantor-companies";
 import type { StaffFreeRentFact } from "./staff-free-rent";
@@ -200,6 +201,8 @@ export type ContractRoute = {
   why: string;
   /** 2026-10-14 読み取りで単位が決まらない（候補）。言い切るか確認の約束かはブレインが決める */
   unitUnclear?: string[];
+  /** 2026-12-31 作業員W1（#2168・竹内さん 7b576a28）: 入居の分かれ道（movein-doc-route の表の 1〜7）。AIX_MOVEIN_DOC_ROUTE が効く時の入居の行だけ（off は付かない） */
+  moveInCase?: MoveInCase;
 };
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
@@ -246,7 +249,7 @@ const monthsLabel = (n: number) => (n === 0 ? "なし（0円）" : `${n}ヶ月`)
  */
 /** 保証会社の種類・通りやすさを聞いた文か（名前だけの質問と分ける） */
 export const GUARANTOR_TYPE_ASK_RE = /保証会社[^。\n]{0,12}(?:緩|ゆる|甘|厳し|きつ|通りやす|通りにく|何系|種類|独立系|信販系|信用系)|(?:緩|ゆる|甘|厳し|きつ|何系|独立系|信販系|信用系)[^。\n]{0,10}保証会社/;
-export function routeContractTerm(topic: ContractTermTopic, m: ContractMaterial, opts: { questionText?: string | null; /** 2026-11-05 退去予定の逆算の「今」（テストで時計を渡す・無ければ今） */ nowMs?: number } = {}): ContractRoute {
+export function routeContractTerm(topic: ContractTermTopic, m: ContractMaterial, opts: { questionText?: string | null; /** 2026-11-05 退去予定の逆算の「今」（テストで時計を渡す・無ければ今） */ nowMs?: number; /** 2026-12-31 作業員W1（#2168）: 呼ぶ側が movein-doc-route.moveInDocRouteActive() を渡す（無い・false は今まで通り） */ moveInDocRoute?: boolean } = {}): ContractRoute {
   const terms = m.terms ?? null;
   const ev = terms?.evidence ?? {};
   const lines = m.lines ?? [];
@@ -306,6 +309,8 @@ export function routeContractTerm(topic: ContractTermTopic, m: ContractMaterial,
   }
   if (topic === "move_in") {
     const mv = readMoveInMaterial(lines.length ? lines : (ev.moveIn ? [`現況/入居時期: ${ev.moveIn}`] : []));
+    // 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: 表の道（procedure-question.moveInDocRouteOf と同じ読み）。off は下の今まで通り
+    if (opts.moveInDocRoute) { const d = moveInDocRouteOf(mv, opts.nowMs ?? Date.now()); return { topic, route: d.route, facts: d.lines, why: d.why, moveInCase: d.moveInCase }; }
     if (mv.kind === "immediate" || mv.kind === "date") return { topic, route: "material", facts: mv.lines, why: mv.kind === "immediate" ? "資料に即入居の記載" : "資料に入居可能日の記載" };
     // 退去予定の日付（「退去予定: 10/31」「現況: 退去予定(9/30)」）は資料のまま
     // 2026-10-13: 退去予定日は欄で読む（sheet-vacancy）。旧の正規表現は「退去予定 / 2026年11月28日」（/ の後ろは入居時期）も退去予定日と見た。戻す SHEET_VACANCY_FIELDS=off
@@ -513,8 +518,11 @@ const HOW: Record<ContractTermTopic, string> = {
 
 export function buildContractTermsNote(target: ContractTarget | null, routes: readonly ContractRoute[]): string {
   if (!target || routes.length === 0) return "";
-  const out: string[] = [`【📄 お客様が聞いた契約条件（対象: ${targetLabel(target)}）— 資料に書いてある事は本文で答えてよい／無い事は AIX【確認した】】`];
+  const out: string[] = [`【📄 お客様が聞いた契約条件（対象: ${targetLabel(target)}）— 資料に書いてある事は本文で答えてよい／無い事は AIX【確認した】】${moveInDocRouteHeadAdd(routes) ?? ""}`];
   for (const r of routes) {
+    // 2026-12-31 作業員W1（#2168・7b576a28）: 分かれ道が付いた入居の行（AIX_MOVEIN_DOC_ROUTE が効く時だけ）は表の道の1行（off は付かない＝下の今まで通り）
+    const moveInLine = r.topic === "move_in" ? moveInDocRouteLine({ moveInCase: r.moveInCase, lines: r.facts }, CONTRACT_TERM_LABEL[r.topic]) : null;
+    if (moveInLine) { out.push(moveInLine); continue; }
     out.push(r.unitUnclear?.length
       ? `- ${CONTRACT_TERM_LABEL[r.topic]}: ⚠ 資料の読み取りで単位が決まらない（読めた文字「${r.facts.join("／") || "—"}」・候補 ${r.unitUnclear.join("／")}）→ 根拠の確かな値ではない。「${r.unitUnclear[0]}」「${r.unitUnclear[1] ?? r.unitUnclear[0]}」のどちらかで言い切るのは、会話・お客様の資料の別の所で単位が分かる時だけ。分からなければ管理会社に確認してお伝えする約束（AIX【確認した（条件・交渉）】）。どちらにするかはブレインが決める`
       : r.route === "material"
@@ -525,7 +533,7 @@ export function buildContractTermsNote(target: ContractTarget | null, routes: re
   // 9巡目（10/08・8巡目の残り）: 礼金の番で最後の Claude が頼まれていない「最大限割引させて頂いた初期費用の御見積書を作成しお送り…」を足した。
   //   実送信（scripts/audit-r8-contract-terms.ts・365日 契約条件の質問 45番の手打ち）で見積書の約束を書いたのは 2通＝どちらもお客様が「含めて見積もり」を頼んだ番。
   //   出所の候補は学習ルール DIFF-POLICY-FULL-2c07f321（金額の質問→見積書の予告）。項目の質問は見積の依頼ではない → 聞かれた項目だけ答える。戻す CONTRACT_TERMS_NO_EXTRA_PROMISE=off
-  if ((typeof process === "undefined" || (process.env?.CONTRACT_TERMS_NO_EXTRA_PROMISE ?? "").toLowerCase() !== "off") && routes.some((r) => r.route === "material")) {
+  if ((typeof process === "undefined" || (process.env?.CONTRACT_TERMS_NO_EXTRA_PROMISE ?? "").toLowerCase() !== "off") && routes.some((r) => r.route === "material" && !r.moveInCase)) { // 2026-12-31 作業員W1（#2168）: 分かれ道の付いた入居の行（①＝AIX）は本文で答える行に数えない（off は付かない＝今まで通り）
     out.push("→ 聞かれた項目だけ答える。お客様が初期費用・見積を頼んでいない時は「御見積書を作成しお送り」「募集状況確認させて頂きます」等の約束を足さない（礼金・敷金・保証会社・駐車場の質問は見積の依頼ではない）。");
   }
   return out.join("\n");

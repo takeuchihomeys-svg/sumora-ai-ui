@@ -89,3 +89,18 @@ export function clipSummary(summary: string, max = CHECKPOINT_SUMMARY_MAX * 1.5)
   }
   return kept.length ? kept.join("\n") : summary.slice(0, max);
 }
+
+/**
+ * ブレインの答えの JSON を読む（読みの正本・純関数）: 最初の { 〜 最後の } をそのまま読み、読めなければ文字列の中の生の改行等を直して読む。読めなければ null。
+ * 2027-01-01 作業員W1（#2193 案1・統括役 01/01「読めるかの判定は、brain-core が本当に使っている読みと1つの物にする（写しを作らない）」）:
+ *   brain-core の tryParseBrainJson はこの名前だけ・試験の録音（scripts/lib/llm-cassette の「1番目に固定」の読めるか）と brain-read-first もこれを使う。
+ *   読み方を変える時（#2191 の末尾のカンマ等）はここ1か所を直す＝本番の判断と試験の録音の判定が同じ物で動く。
+ */
+export function parseBrainJsonText(text: string): Record<string, unknown> | null {
+  const fb = text.indexOf("{");
+  const lb = text.lastIndexOf("}");
+  if (fb === -1 || lb <= fb) return null;
+  const body = text.slice(fb, lb + 1);
+  try { return JSON.parse(body) as Record<string, unknown>; } catch { /* 下で直して読む */ }
+  try { return JSON.parse(escapeControlCharsInStrings(body)) as Record<string, unknown>; } catch { return null; }
+}

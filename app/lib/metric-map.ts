@@ -15,16 +15,23 @@ import { isAckOnlyTurn } from "./ack-topic-scope";
 export type WriterSelect = "style" | "device" | "all";
 export type MapDim = "kind" | "scene" | "miss" | "cause" | "station";
 /** 原因の4つ（CLAUDE.md 絶対的な考え方の3つ＋数え方の誤り） */
-export type MapCause = "material" | "misread" | "aix_turn_as_reply" | "counting" | "judgment";
+export type MapCause = "material" | "misread" | "aix_turn_as_reply" | "counting" | "judgment" | "staff_only" | "style";
 export const MAP_CAUSE_JA: Record<MapCause, string> = {
   material: "材料が届いていない", misread: "場面や決まりの読み違い", aix_turn_as_reply: "返信か AIX かの判断の誤り（AIX の番を返信に）", counting: "数え方の誤り",
   judgment: "判断の誤り（材料は届いていたのに果たされない・約束の分野＝作業員L）",
+  // 2027-01-01 統括役（台帳 #2190 ①）: 返信の一致の木（reply_match_28d）の原因（app/lib/reply-match-map の replyMatchCauseOf＝auto-reply-map の missCauseOf）。
+  //   staff_only は「AI が知り得ない」で片付けない箱（材料が届いていないか・AIX で送る番かを本文で分ける）・style は約束・事実・判断が同じで言い回しだけ
+  staff_only: "スタッフだけが持つ事実（材料が届いていないか・AIX で送る番かを本文で分ける）", style: "言い回しだけ（約束・事実・判断は同じ）",
 };
 export const MAP_CAUSES = Object.keys(MAP_CAUSE_JA) as MapCause[];
 // 2026-11-23 統括役（2回目）: 端末の版（作業員A の audit-aix-turn-judgment）の「先後」と、申込までの地図（作業員R の routeAgreement）の外れの型を足した
 export type MapMiss = "ok" | "reply_not_aix" | "aix_kind" | "order" | "push_missed" | "other_aix" | "pushed_off_map" | "decided" | "minority" | "timed" | "fixed_since" | "split" | "two_stage_draft" | "staff_only"
   | "stuck" | "left" | "back" | "engaged" | "branch_stay" | "viewing_wait" | "station_lag" | "close_missed" | "close_early" | "late" | "overdue"
-  | "feel_missed" | "feel_extra" | "appeal_missed" | "appeal_extra" | "appeal_other" | "under" | "over" | "field_gap" | "field_none";
+  | "feel_missed" | "feel_extra" | "appeal_missed" | "appeal_extra" | "appeal_other" | "under" | "over" | "field_gap" | "field_none"
+  // 2027-01-01 統括役（台帳 #2190 ①）: 返信の一致の木（reply_match_28d）の外れの型＝見張りの判定の reason（app/lib/line-watch-judge・app/lib/reply-match-map の REASON_MISS）。
+  //   約束の型は約束の名前まで鍵に持つ（acts_missing:pickup_promise・取り違えは acts_conflict:<抜け>→<足し>）＝穴の行を見ればどの約束を直すかが分かる
+  | "acts_missing" | "acts_extra" | "acts_conflict" | `acts_missing:${string}` | `acts_extra:${string}` | `acts_conflict:${string}`
+  | "ask_diff" | "fact_conflict" | "fact_one_side" | "wording_far" | "aix_but_text" | "text_plus_aix" | "no_reply_needed" | "watch_other";
 export const MAP_MISS_JA: Record<MapMiss, string> = {
   ok: "一致", reply_not_aix: "AIX を返信にした", aix_kind: "AIX の種類違い", order: "先後（竹内さんは2段・ブレインは今 AIX）",
   push_missed: "地図は AIX で進める・竹内さんは返信", other_aix: "地図と違う AIX", pushed_off_map: "地図は返信・竹内さんは AIX で動かした",
@@ -44,9 +51,27 @@ export const MAP_MISS_JA: Record<MapMiss, string> = {
   appeal_missed: "訴求の見逃し（竹内さんは推した・誘った・AI は無い）", appeal_extra: "訴求の言い過ぎ（AI だけ推した・誘った）", appeal_other: "推すと誘うの違い",
   under: "拾い落とし（ブレインの帳面が実物より少ない）", over: "古い・閉じたのを知らない（ブレインの帳面が実物より多い）",
   field_gap: "届いていない（資料・画像には有るのに AIX の欄が空）", field_none: "読めていない（資料にも画像の読みにも無い）",
+  acts_missing: "約束の抜け（竹内さんはした・AI はしない）", acts_extra: "約束の足し過ぎ（AI だけがした）", acts_conflict: "約束の取り違え（竹内さんと AI で違う約束）",
+  ask_diff: "聞き返しの違い", fact_conflict: "事実の食い違い（両方が言って違う）", fact_one_side: "事実の片側だけ（どちらかだけが言った）", wording_far: "言い回しが遠い（約束・事実は同じ）",
+  aix_but_text: "返信の番を AIX にした（竹内さんは返信）", text_plus_aix: "竹内さんは返信と AIX の両方", no_reply_needed: "返信の要らない番に送った", watch_other: "見張りの理由が無い・読めない外れ",
 };
 /** 外れの順位・穴に入れない外れの型（別の数として並べる） */
 export const SET_ASIDE_MISS = new Set<MapMiss>(["decided", "minority", "timed", "fixed_since", "split", "viewing_wait", "two_stage_draft", "staff_only", "station_lag"]);
+/** 2027-01-01 統括役（台帳 #2190 ①）: 見張りの約束の名前の言い方（返信の一致の木の葉の鍵 acts_*:<約束>）。無い名前は字のまま */
+export const WATCH_ACT_JA: Record<string, string> = {
+  pickup_promise: "物件を探す約束", check_promise: "確認してご連絡する約束", estimate_promise: "見積をお送りする約束", photo_promise: "撮影してお送りする約束",
+  viewing_invite: "内覧の誘い", apply_invite: "申込の誘い",
+};
+/** 外れの型の言い方（純関数）: 表の型はそのまま・約束の型は約束の名前まで（acts_missing:pickup_promise → 約束の抜け（…）：物件を探す約束）・無い型は字のまま */
+export function missJaOf(v: string): string {
+  const exact = (MAP_MISS_JA as Record<string, string>)[v];
+  if (exact) return exact;
+  const m = /^(acts_missing|acts_extra|acts_conflict):(.+)$/.exec(v);
+  if (!m) return v;
+  const acts = (s: string) => s.split("+").map((x) => WATCH_ACT_JA[x] ?? x).join("・");
+  const [a, b] = m[2].split("→");
+  return `${MAP_MISS_JA[m[1] as MapMiss]}：${b != null ? `${acts(a)} → ${acts(b)}` : acts(a)}`;
+}
 /** 決めに行く番の監査の行を木の番に（純関数）。種類＝竹内さんの決め方（または早すぎの時のブレインの一手）・場面＝申込予測の度合い（hot/warm/cold）・原因＝統括の材料の欠けがあれば材料・無ければ読み違い */
 export function closingTurnsOf(rows: ReadonlyArray<{ id: number; takeuchiClose: boolean; brainClose: boolean; closeHow: string | null; brainAct: string | null; level: string | null; gaps: string[] }>, side: "closing" | "closing_early"): MapTurn[] {
   const mine = rows.filter((r) => (side === "closing" ? r.takeuchiClose : r.brainClose));
@@ -107,7 +132,7 @@ export type MapRootDef = {
   metric: string; label: string; writerSelect: WriterSelect; windowDays: number;
   dims: MapDim[];
   /** 子の割り方を作る道具（無い根は数だけ並べる＝割り方はまだ） */
-  builder: "conductor_aix" | "aix_turn_device" | "route_next" | "route_progress" | "closing" | "closing_early" | "promise_map" | "feeling_scene" | "appeal_scene" | "situation_check" | "pickup_understand" | null;
+  builder: "conductor_aix" | "aix_turn_device" | "route_next" | "route_progress" | "closing" | "closing_early" | "promise_map" | "feeling_scene" | "appeal_scene" | "situation_check" | "pickup_understand" | "reply_match" | null;
   /** 一致（ok）の言い方（毎朝の1枚）: 既定は「竹内さんと同じ一手」 */
   okLabel?: string;
   /** 外れの言い方（okLabel と組・既定は「進まなかった」） */
@@ -165,6 +190,12 @@ export const MAP_ROOTS: MapRootDef[] = [
     source: "scripts/lib/combo-daily.ts（self-improve の伸びしろ）", owner: "作業員A", qdScope: "takeuchi" },
   { metric: "reply_match", label: "返信の一致（竹内さんの番・1日）", writerSelect: "style", windowDays: 1, dims: [], builder: null,
     source: "self-improve measureDay（line_watch_turns の verdict）", owner: "作業員N", qdScope: "takeuchi" },
+  // 2027-01-01 統括役（台帳 #2190 ①・竹内さん 01/01 2時台「外れてる部分や弱い部分をちゃんと深掘りして原因を見つけて、強化したり土台作ったりする仕組みに…絶対それするように」）:
+  //   返信の完成の数（90% の数・直近4週間）を 場面 → 外れの型（約束は約束の名前まで）→ 原因 に割る。番は self-improve の reply_match_28d と同じ（readReplyMatchTurns の窓）。
+  //   毎朝の木 → 穴（場面の段か葉で外れ3以上・場面の番5以上・作業の無い所）→ 台帳の行（地図の穴:）＝外れの塊を毎朝自動で深掘りの行にする（部品 app/lib/reply-match-map）
+  { metric: "reply_match_28d", label: "返信の一致（竹内さん本人の番・28日・90% の数）", writerSelect: "style", windowDays: 28, dims: ["scene", "miss", "cause"], builder: "reply_match",
+    okLabel: "竹内さんと同じ（同じ・同じ意味）", missLabel: "外れ",
+    source: "scripts/audit-reply-match-tree.ts（見張りの判定 line_watch_turns・self-improve の reply_match_28d と同じ番）", owner: "統括役", qdScope: "takeuchi" },
   // 2026-11-23 作業員R（台帳 #608）: 申込までの地図の候補と竹内さんの一手の一致（60日・申込以降を外した 84会話 262番で 151＝58%）。quality_daily にはまだ書かれていない（R が書く名前をここに合わせる）
   // 11/23 竹内さんの決定（KB 2d1c4c74・地図は道筋・一手はブレイン）: 申込までの地図の主の見方は「一手の後に駅が申込に近づいたか・分かれ道から本線に戻れたか」の進み。一致の数は並べて見る側へ
   //   今の数は送った一手（竹内さん本人）の後の進み（R の json の outcome・after）。ブレインの一手と竹内さんの一手が同じ番の進みは作業員A の route:station:<駅>:progress_brain_same が揃ってから
@@ -268,7 +299,7 @@ export type MapNode = {
   n: number; ok: number; misses: number; value: number | null;
 };
 const pct1 = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
-const valJa = (dim: MapDim, v: string) => (dim === "miss" ? MAP_MISS_JA[v as MapMiss] ?? v : dim === "cause" ? MAP_CAUSE_JA[v as MapCause] ?? v : v);
+const valJa = (dim: MapDim, v: string) => (dim === "miss" ? missJaOf(v) : dim === "cause" ? MAP_CAUSE_JA[v as MapCause] ?? v : v);
 
 /** 木を作る（純関数）。miss=ok の番には原因の子を作らない（一致の葉）。子の n・外れを足すと親に戻る形 */
 export function buildTree(turns: readonly MapTurn[], def: Pick<MapRootDef, "metric" | "label" | "dims">): MapNode[] {
@@ -718,14 +749,14 @@ export const STATION_JA: Record<string, string> = {
   estimate: "見積", pickup: "ピックアップ", apply_prep: "申込の準備", brought_property: "お客様の持ち込み", condition_change: "条件の変更", screening_concern: "審査の心配", move_in_later: "入居は先",
   considering: "検討中", other_agent_viewing: "他社で内覧", postponed: "延期", new_arrival_wait: "新着待ち", competing_estimate: "他社の見積", negotiation: "交渉", rank_offered: "順位を出した",
 };
-const CAUSE_SHORT: Record<string, string> = { material: "材料が届いていない", misread: "読み違い", aix_turn_as_reply: "判断の誤り", counting: "数え方" };
+const CAUSE_SHORT: Record<string, string> = { material: "材料が届いていない", misread: "読み違い", aix_turn_as_reply: "判断の誤り", counting: "数え方", staff_only: "スタッフだけの事実", style: "言い回しだけ" };
 /** 葉の鍵を短い日本語に（純関数）: 物件 › お礼・了承 › AIX の番を返信にした › 判断の誤り */
 export function leafJa(key: string): string {
   return key.split("/").slice(1).map((seg) => {
     const [d, v = ""] = seg.split("=");
     if (d === "kind") return KIND_JA[v] ?? v;
     if (d === "scene") return SCENE_JA[v] ?? v;
-    if (d === "miss") return MISS_SHORT[v] ?? MAP_MISS_JA[v as MapMiss] ?? v;
+    if (d === "miss") return MISS_SHORT[v] ?? missJaOf(v);
     if (d === "cause") return CAUSE_SHORT[v] ?? v;
     if (d === "station") return v.startsWith("分:") ? `分かれ道「${STATION_JA[v.slice(2)] ?? v.slice(2)}」` : `駅「${STATION_JA[v] ?? v}」`;
     return v;

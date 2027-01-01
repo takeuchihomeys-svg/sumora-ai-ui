@@ -14,7 +14,7 @@ import { screeningBrainEnabled } from "./aix-owner-answers-1021";
 import { aixOccupantPickerEnabled } from "./aix-occupant-picker";
 import { sentScopeEquipmentAixOn } from "./sent-scope-equipment-question";
 import { SENT_EQUIPMENT_CHECK_PATTERN } from "./aix-sent-equipment";
-import { aixMoveInAboutOn, keepMoveInAboutOverBrain, MOVEIN_ABOUT_CHECK_PATTERN } from "./aix-movein-about";
+import { aixMoveInAboutOn, keepMoveInAboutOverBrain, keepMoveInMgmtOverBrain, moveInCaseForExit, MOVEIN_ABOUT_CHECK_PATTERN, type MoveInDocSource } from "./aix-movein-about";
 import { checkSourceAxisOn, checkSourceSchemaNote, sourceAxisDecision, docFactAixOn, aboutKindFor, DOC_FACT_AIX_MARK } from "./check-source";
 export { docFactAixOn };
 import { AVAILABILITY_EXPLICIT_RE } from "./aix-scene-evidence";
@@ -77,7 +77,7 @@ export function brainCheckPatternSchemaField(env?: Env): string {
  * ブレインの値で細目を決める（決まりは網）。
  *   ruleKind: 今までの決まりの答え（resolveBrainCheckPattern）／ruleDecided: 決まりが AIX そのものを決めた番（sceneSignalCheckPattern あり）
  */
-export function resolveCheckKindWithBrain(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env; decisionSource?: string | null; customerText?: string | null }): { kind: PropertyCheckKind | null; source: "brain" | "rule" | "axis" | "axis_undecided" } {
+export function resolveCheckKindWithBrain(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env; decisionSource?: string | null; customerText?: string | null; /** 2026-12-31 作業員W1（#2168・AIX_MOVEIN_DOC_ROUTE 既定 off）: brain-core の confirmTopic・contractTerms（入居の資料の分かれ道） */ moveInDocs?: readonly MoveInDocSource[] | null }): { kind: PropertyCheckKind | null; source: "brain" | "rule" | "axis" | "axis_undecided" } {
   const r = resolveCheckKindWithBrainCore(i);
   // 2026-12-16 竹内さん（ebf25577「資料の事実は全部 AIX」・DOC_FACT_AIX 既定 off）: 資料に答えがある番を AIX にした時は 物件について の細目
   if (i.finalAix === "property_check_result" && String(i.decisionSource ?? "").includes(DOC_FACT_AIX_MARK) && docFactAixOn(i.env)) {
@@ -100,10 +100,14 @@ export function resolveCheckKindWithBrain(i: { finalAix: string | null; brainVal
   return r;
 }
 
-function resolveCheckKindWithBrainCore(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env }): { kind: PropertyCheckKind | null; source: "brain" | "rule" } {
+function resolveCheckKindWithBrainCore(i: { finalAix: string | null; brainValue: unknown; ruleKind: PropertyCheckKind | null; ruleDecided: boolean; env?: Env; moveInDocs?: readonly MoveInDocSource[] | null }): { kind: PropertyCheckKind | null; source: "brain" | "rule" } {
   if (i.finalAix !== "property_check_result" || !brainCheckPatternEnabled(i.env) || i.ruleDecided) return { kind: i.ruleKind, source: "rule" };
+  // 2026-12-31 作業員W1（#2168・竹内さん 7b576a28 ②・AIX_MOVEIN_DOC_ROUTE 既定 off）: 資料で ②（退去予定・清掃中・入居日が分からない）に決まった入居日の番は 確認した→入居日について
+  //   （off・資料の読みが無い番は null＝下の今までの線）
+  const moveInCase = moveInCaseForExit(i.moveInDocs, i.env);
+  if (keepMoveInMgmtOverBrain(i.ruleKind?.check_pattern, i.brainValue, i.env, moveInCase)) return { kind: propertyCheckKindFor("mgmt_move_in"), source: "rule" };
   // 2026-12-11 竹内さん（58ae93f3・AIX_MOVEIN_ABOUT_PICKER 既定 off）: 場面の証拠が about_move_in（退去予定でない物件の入居日）で、ブレインが入居日の確認（mgmt_move_in）・値なしの時は証拠の値
-  if (keepMoveInAboutOverBrain(i.ruleKind?.check_pattern, i.brainValue, i.env)) return { kind: i.ruleKind, source: "rule" };
+  if (keepMoveInAboutOverBrain(i.ruleKind?.check_pattern, i.brainValue, i.env, moveInCase)) return { kind: i.ruleKind, source: "rule" };
   const v = normalizeBrainCheckPattern(i.brainValue);
   if (!v) return { kind: i.ruleKind, source: "rule" };
   if (v === "availability") {

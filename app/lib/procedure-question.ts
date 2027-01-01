@@ -37,7 +37,8 @@
 import { readSheetVacancy, sheetVacancyFieldsEnabled, vacateMonthDay } from "./sheet-vacancy";
 import { unifyScreeningDays } from "./screening-days";
 import { moveInEstimateFromVacate, MOVE_IN_ESTIMATE_HOW } from "./vacate-move-in-estimate";
-import { decidedTopicMaterial, DECIDED_TOPIC_MATERIAL_WHY, decidedConfirmTopicHeadAdd, decidedConfirmTopicLine } from "./aix-catalog-decided"; // 2026-12-28 作業員W1（#1943・AIX_CATALOG_DECIDED 既定 off）: ペット・駐車場の資料の値の読みと行の文（off は1字も変えない）
+import { decidedTopicMaterial, DECIDED_TOPIC_MATERIAL_WHY, decidedConfirmTopicHeadAdd, decidedConfirmTopicLine } from "./aix-catalog-decided"; // 2026-12-28 作業員W1（#1943・AIX_CATALOG_DECIDED 既定 off）: ペット・駐車場の資料の値
+import { moveInCaseOf, moveInRouteOf, moveInDocRouteLine, moveInDocRouteHeadAdd, MOVEIN_CASE_ROUTE, type MoveInCase } from "./movein-doc-route"; // 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: 入居の分かれ道の表（off は1字も変えない）の読みと行の文（off は1字も変えない）
 export type ProcedureKind = "screening_period" | "move_in_lead" | "flow" | "docs" | "id_doc";
 export type ProcedureQuestion = {
   kinds: ProcedureKind[];
@@ -191,6 +192,8 @@ export type ConfirmRoute = {
   lines: string[];
   /** なぜその道か（ログ・監査・プロンプト用の短い語） */
   why: string;
+  /** 2026-12-31 作業員W1（#2168・竹内さん 7b576a28）: 入居の分かれ道（movein-doc-route の表の 1〜7）。AIX_MOVEIN_DOC_ROUTE が効く時の入居の行だけ（off は付かない） */
+  moveInCase?: MoveInCase;
 };
 
 /** 資料の行（image_details.lines・property_pickups.image_lines の「項目: 値」）から項目の行を拾う */
@@ -231,10 +234,26 @@ export function readMoveInMaterial(lines: readonly (string | null | undefined)[]
   return { lines: hit, kind: "unknown" };
 }
 
+/**
+ * 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・統括役 12/31 16時台の書面2の OK・AIX_MOVEIN_DOC_ROUTE 既定 off）: 資料の入居の読みを表（movein-doc-route.MOVEIN_CASE_ROUTE）の道にする。
+ *   ①（about）＝資料に入居日が分かる記載 → material（AIX【物件確認した→物件について→入居日について】で資料の時期を送る。「資料に全部ある→返信」の上書きは読み込みの側で止める）
+ *   ②（mgmt）＝退去予定・清掃中・資料から入居日が分からない → confirm（管理会社に確かめて AIX【確認した（条件・交渉）→管理会社に確認した】）。
+ *   退去予定日からの最短の目安（10/15 の決め②・4bde71a3→11/05 に 75120859 へ）は、約束の返信の材料として行に残す（統括役 12/31 の OK）。
+ *   routeConfirmTopic（確認した系）と contract-terms-question.routeContractTerm（契約条件）の入居が同じこの関数を使う（R3 の読みを1つに）
+ */
+export function moveInDocRouteOf(m: MoveInMaterial, nowMs: number = Date.now()): { route: "material" | "confirm"; lines: string[]; why: string; moveInCase: MoveInCase } {
+  const c = moveInCaseOf({ lines: m.lines, kind: m.kind });
+  const row = MOVEIN_CASE_ROUTE[c];
+  if (moveInRouteOf(c) === "about") return { route: "material", lines: [...m.lines], why: `${row.label}（7b576a28 ①）`, moveInCase: c };
+  const est = c === 5 && sheetVacancyFieldsEnabled() ? moveInEstimateFromVacate(vacateMonthDay(readSheetVacancy(m.lines.join("\n")).vacate), nowMs) : null;
+  return { route: "confirm", lines: est ? [...m.lines, est.fact] : [...m.lines], why: `${row.label}（7b576a28 ②）`, moveInCase: c };
+}
+
 /** 「確認した」系の質問の道（資料の行から）。設備は equipment-question.ts */
-export function routeConfirmTopic(topic: ConfirmTopic, lines: readonly (string | null | undefined)[], nowMs: number = Date.now()): ConfirmRoute { // 2026-11-05 退去予定の逆算の「今」（テストで時計を渡す）
+export function routeConfirmTopic(topic: ConfirmTopic, lines: readonly (string | null | undefined)[], nowMs: number = Date.now(), o?: { /** 2026-12-31 作業員W1（#2168）: 呼ぶ側が movein-doc-route.moveInDocRouteActive() を渡す（無い・false は今まで通り） */ moveInDocRoute?: boolean }): ConfirmRoute { // 2026-11-05 退去予定の逆算の「今」（テストで時計を渡す）
   if (topic === "move_in") {
     const m = readMoveInMaterial(lines);
+    if (o?.moveInDocRoute) return { topic, ...moveInDocRouteOf(m, nowMs) }; // 2026-12-31 作業員W1（#2168・7b576a28）: 表の道（off は下の今まで通り）
     if (m.kind === "immediate" || m.kind === "date") return { topic, route: "material", lines: m.lines, why: m.kind === "immediate" ? "資料に即入居の記載" : "資料に入居可能日の記載" };
     // 2026-10-15 竹内さんの決定②: 退去予定で退去予定日（日・末）が資料にある → 最短の入居時期の目安を逆算して資料の答えにする（確定は AIX・戻す VACATE_MOVE_IN_ESTIMATE=off）
     if (m.kind === "leaving" && sheetVacancyFieldsEnabled()) {
@@ -409,9 +428,9 @@ export function confirmTopicsAllInMaterial(routes: readonly ConfirmRoute[]): boo
 /** ブレイン・返信生成に渡す1ブロック（項目が無ければ空） */
 export function buildConfirmTopicNote(target: ProcedureTarget, routes: readonly ConfirmRoute[], nowMs: number = Date.now()): string { // 2026-12-28 作業員W1（#1943）: nowMs は管理会社の営業時間の線（AIX_CATALOG_DECIDED が on の時だけ使う・試験で時計を渡す）
   if (!target || routes.length === 0) return "";
-  const out: string[] = [`【🔎 お客様が聞いた入居・ペット・駐車場（対象: ${targetLabel(target)}）— 資料に記載あり→資料で答える／無し→AIX【確認した】】${decidedConfirmTopicHeadAdd(routes) ?? ""}`];
+  const out: string[] = [`【🔎 お客様が聞いた入居・ペット・駐車場（対象: ${targetLabel(target)}）— 資料に記載あり→資料で答える／無し→AIX【確認した】】${decidedConfirmTopicHeadAdd(routes) ?? ""}${moveInDocRouteHeadAdd(routes) ?? ""}`];
   for (const r of routes) {
-    out.push(decidedConfirmTopicLine(r, CONFIRM_TOPIC_LABEL[r.topic], nowMs) ?? (r.route === "material"
+    out.push(decidedConfirmTopicLine(r, CONFIRM_TOPIC_LABEL[r.topic], nowMs) ?? (r.topic === "move_in" ? moveInDocRouteLine(r, CONFIRM_TOPIC_LABEL[r.topic]) : null) ?? (r.route === "material"
       ? `- ${CONFIRM_TOPIC_LABEL[r.topic]}: 資料に記載あり（文字のまま）「${r.lines.join("／")}」→ **本文で資料のとおりに答える**（日付・可否は資料の文字のまま。足さない・早めない）${r.why.includes("逆算") ? `。${MOVE_IN_ESTIMATE_HOW}` : ""}`
       : `- ${CONFIRM_TOPIC_LABEL[r.topic]}: 資料では答えられない（${r.why}${r.lines.length ? `: ${r.lines.join("／")}` : ""}）→ 本文で可否・日付を断言しない。スタッフが管理会社に確認して AIX【確認した（条件・交渉）→${CONFIRM_TOPIC_LABEL[r.topic]}】で答える`));
   }

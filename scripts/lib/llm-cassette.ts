@@ -26,6 +26,9 @@ import { currentLane } from "./exam-lane";
 import { realNow } from "./exam-clock";
 import { pinTimeTolerantOn, sameExceptRelTime } from "./exam-pin-time-tolerant";
 import { maskForEmbedding } from "../../app/lib/pii-mask";
+import { usageRequestIdOf } from "../../app/lib/llm-batch-mark"; // 2027-01-01 作業員W2（#2202）: バッチの答えの頭→記録と同じ request_id（半額の印）
+// 2027-01-01 作業員W1（#2193 案1）: 名前を取らずに入れ物ごと読む＝main の子（brain-exam-main・今の台本を写して main の app/lib で回る）で正本の関数が無い版でも落ちない（brainJsonReaderOf）
+import * as checkpointFormat from "../../app/lib/checkpoint-format";
 
 /** 2026-10-18: LLM_TEST_DS_MODEL_BY_ACTION で替えた名札のモデル（無ければ null）。名札の無い返信生成は system の先頭で見分ける（llm-alt と同じ） */
 function actionModelOverride(env: Record<string, string | undefined>, action: string | null, body: string | null): string | null {
@@ -150,16 +153,62 @@ export function layer1AppliesInMode(env: Record<string, string | undefined>, mod
   if (mode !== "record") return true;
   return String(env.EXAM_LAYER1_SAME_ANSWER_RECORD ?? "").trim().toLowerCase() !== "off";
 }
-/** 判定の文に足す「1つ目に固定 n要求」（cost.json の total.layer1Same・0 なら空）（純関数） */
-export function layer1NoteOf(cost: { total?: { layer1Same?: number } } | null | undefined): string {
+/** 判定の文に足す「1つ目に固定 n要求」（cost.json の total.layer1Same・0 なら空）と「読めない1番目を使わなかった n要求」（total.layer1Skip・#2193・0 なら空）（純関数） */
+export function layer1NoteOf(cost: { total?: { layer1Same?: number; layer1Skip?: number } } | null | undefined): string {
   const n = Number(cost?.total?.layer1Same ?? 0);
-  return Number.isFinite(n) && n > 0 ? `・1つ目に固定 ${n}要求（戦略の層・EXAM_LAYER1_SAME_ANSWER）` : "";
+  const k = Number(cost?.total?.layer1Skip ?? 0);
+  const same = Number.isFinite(n) && n > 0 ? `・1つ目に固定 ${n}要求（戦略の層・EXAM_LAYER1_SAME_ANSWER）` : "";
+  const skip = Number.isFinite(k) && k > 0 ? `・読めない1番目を使わなかった ${k}要求（送り直しは本当に呼んだ・#2193）` : "";
+  return same + skip;
 }
 export const LAYER1_ACTION = "brain_full";
 export function layer1KeyOf(o: { host: string; path: string; action: string | null; normBody: string; salt: string }): string | null {
   if (o.action !== LAYER1_ACTION) return null;
   return cassetteKey({ host: o.host, path: o.path, action: o.action, normBody: o.normBody + o.salt + "\n#layer1-same" });
 }
+// ─── 2027-01-01 作業員W1（#2193 案1・統括役 01/01「読めない答えは使える答えではない・1回だけ呼び直す・固定の目的は読める1番目の共有で保つ」）───
+//   元: 上の1番目に固定は、答えが読めるかを見ずに1番目を残して返していた。brain-core は1番目の JSON が読めないと同じ要求でもう1回呼ぶ（json-retry）が、
+//   固定の回は同じ要求＝同じ読めない答えを受け取り null になった（se1964-on の q353・録音の全部で読めない答え 1,307 は全部 DeepSeek・全部試験の問題）。
+//   一度読めない答えが1番目になると、その要求は次の回も off も on もずっと同じ読めない答え（静かに壊れる）。
+//   分かれ道: 返す手＝l1 があり読める→固定（今まで通り）／l1 があり読めない→使わない（layer1Skip に数える）→ふつうの n 番目の道（録る形・replay は本当に呼ぶ）／l1 が無い→ふつうの道。
+//            残す手（l1Save）＝来た答えが読めない→残さない／l1 が無い・l1 が読めない→読める答えで書く（書き直す）／読める l1 は変えない。
+//   読めるかが分からない時（答えが JSON でない・text の入れ物が無い・正本の関数が無い版）は今まで通り（固定・残す）＝今より悪くしない。
+//   読みは brain-core と1つの物（app/lib/checkpoint-format の parseBrainJsonText＝brain-core の tryParseBrainJson）。ここに読みの写しは作らない。
+//   試験の比べへの影響: 直した後の最初の晩は、今まで null だった問題で null→答えが出る＝録音の直しの効き（スイッチの効きではない）。同じ晩の off と on の組は、
+//   同じ読める1番目を共有するので比べられるまま。
+export type BrainJsonReader = (text: string) => Record<string, unknown> | null;
+/** brain-core の読みの正本（checkpoint-format の parseBrainJsonText）。無い版（main の子で main の app/lib が古い時）は null（純関数） */
+export function brainJsonReaderOf(mod: Record<string, unknown> = checkpointFormat as unknown as Record<string, unknown>): BrainJsonReader | null {
+  const f = mod.parseBrainJsonText;
+  return typeof f === "function" ? (f as BrainJsonReader) : null;
+}
+/**
+ * 録った答えの本文（Anthropic の形の content／OpenAI 互換の choices）の最初の text の塊が、brain-core と同じ読みで読めるか（純関数）。
+ * true＝読める／false＝読めない（brain-core なら送り直しか null）／null＝分からない（本文が JSON でない・text の入れ物が無い・読みの正本が無い版）
+ */
+export function brainAnswerReadable(body: string | null | undefined, read: BrainJsonReader | null = brainJsonReaderOf()): boolean | null {
+  if (!read || typeof body !== "string") return null;
+  let text: string | null = null;
+  try {
+    const j = JSON.parse(body) as { content?: unknown; choices?: unknown } | null;
+    if (Array.isArray(j?.content)) {
+      // brain-core と同じ: content の中の最初の text の塊（無ければ空＝読めない）
+      const blk = (j!.content as Array<{ type?: unknown; text?: unknown } | null>).find((c) => c?.type === "text");
+      text = typeof blk?.text === "string" ? blk.text : "";
+    } else if (Array.isArray(j?.choices)) {
+      const c = (j!.choices as Array<{ message?: { content?: unknown } } | null>)[0]?.message?.content;
+      text = typeof c === "string" ? c : null;
+    }
+  } catch { return null; }
+  if (text === null) return null;
+  return read(text) !== null;
+}
+// ─── 2027-01-01 作業員W1（#2193 ②・統括役 01/01「同じ型（読めない答えを使い回す）が別の道に残っているので、型ごと閉じます」）───
+//   probe の近い録音（stub）も、ブレインの名札では読める答えだけを選ぶ（下の makeCassetteFetch の stub の filter の1行）。
+//   元: 近い録音の1番目が読めない答えだと、on の側は同じ読めない答えを2回受け取り（送り直しも同じ stub）null（30日で 3回・q013 q092）。
+//   名札は brain-core が tryParseBrainJson（＝parseBrainJsonText）で読む物だけ（brain_fresh／brain_full＝callBrain の名札・brain_fresh_claude＝取り直し）。
+//   ほかの名札（書く役など）の答えは文のまま＝この読みでは「読めない」になる＝今まで通り選ぶ。読めるかが分からない形（null）も今まで通り。
+export const BRAIN_JSON_ACTIONS: ReadonlySet<string> = new Set(["brain_fresh", "brain_full", "brain_fresh_claude"]);
 export function cassetteSalt(env: Record<string, string | undefined>, host: string, actionModel: string | null = null): string {
   if (/deepseek/.test(host)) return "";
   if (String(env.LLM_TEST_FINAL_CLAUDE ?? "").trim()) return "\n#provider=claude";
@@ -253,10 +302,17 @@ export function withAltStreamUsage(u: CassetteUsage, alt: { input_tokens?: unkno
     output_tokens: Math.max(u.output_tokens, n0(alt.output_tokens)),
   };
 }
-/** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は at の時刻で＝呼ぶ側は本当の今を渡す・試験の時計の仮の今を渡さない #2037） */
-export async function usdOfUsage(u: CassetteUsage, at: string): Promise<number> {
+/** 1回の費用（$）。Claude 以外は別クラウドの単価（混雑時の2倍は at の時刻で＝呼ぶ側は本当の今を渡す・試験の時計の仮の今を渡さない #2037）。
+ *  2027-01-01 作業員W2（台帳 #2202）: Claude は記録と同じ request_id（usageRequestIdOf＝"batch:<id>" はバッチ・#1790）で数える＝バッチは半額。
+ *  12/31 の最後の確かめの回（予約の回・夜はバッチ）の Claude は、記録（llm_usage_logs）が半額・道具の数えが普通の単価で、道具がいつも多く見えた
+ *  （fin-mindset-gap-near-only-1231: brain_full 2回 道具 $0.1104 対 記録 $0.0552＝道具÷記録 1.204 の差 $0.0552 がちょうどこの半分）。request_id が無い時は今まで通り */
+export async function usdOfUsage(u: CassetteUsage, at: string, requestId: string | null = null): Promise<number> {
   const { claudeUsageUsd, altUsageUsd } = await import("../../app/lib/llm-price");
-  return /claude/.test(u.model ?? "") ? claudeUsageUsd(u) : altUsageUsd({ ...u, created_at: at });
+  return /claude/.test(u.model ?? "") ? claudeUsageUsd({ ...u, request_id: requestId }) : altUsageUsd({ ...u, created_at: at });
+}
+/** #2202: 録音の額にバッチの半額を当てるか（止める: EXAM_CASSETTE_BATCH_PRICE=off＝前の数え・Claude はいつも普通の単価） */
+export function cassetteBatchPriceOn(env: Record<string, string | undefined>): boolean {
+  return String(env.EXAM_CASSETTE_BATCH_PRICE ?? "").trim().toLowerCase() !== "off";
 }
 
 // ─── 置き場 ────────────────────────────────────────────────────────────
@@ -366,7 +422,7 @@ export function diffHint(oldBody: string, newBody: string, span = 90): string {
 }
 
 // ─── 数え ──────────────────────────────────────────────────────────────
-export type CassetteTally = { real: number; realUsd: number; replayed: number; replayUsd: number; missed: number; unrecordable: number; /** 2026-10-21 入力の差: main と同じ要求に main の答えを返した数（replayed にも入る） */ pinned?: number; /** 2026-11-30 戦略の層を1番目の答えで使い回した数（EXAM_LAYER1_SAME_ANSWER=on・replayed にも入る） */ layer1Same?: number };
+export type CassetteTally = { real: number; realUsd: number; replayed: number; replayUsd: number; missed: number; unrecordable: number; /** 2026-10-21 入力の差: main と同じ要求に main の答えを返した数（replayed にも入る） */ pinned?: number; /** 2026-11-30 戦略の層を1番目の答えで使い回した数（EXAM_LAYER1_SAME_ANSWER=on・replayed にも入る） */ layer1Same?: number; /** 2027-01-01 #2193: 1番目が読めない答えだったので使わなかった数（ふつうの n 番目の道へ・replayed には入れない） */ layer1Skip?: number };
 const emptyTally = (): CassetteTally => ({ real: 0, realUsd: 0, replayed: 0, replayUsd: 0, missed: 0, unrecordable: 0 });
 export type CassetteStats = {
   mode: CassetteMode; dir: string;
@@ -613,10 +669,18 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       }
     }
     const l1Key = layer1KeyOf({ host: u!.host, path: u!.pathname, action, normBody, salt: cassetteSalt(env, u!.host, actionModel) + (tfp ? `\n#transport=${tfp}` : "") }); // off の回はこの上で返している
-    const l1Save = (resp: CassetteEntry["responses"][number]) => { if (!l1Key || readEntry(o.dir, l1Key)) return; try { writeEntry(o.dir, { key: l1Key, host: u!.host, path: u!.pathname, action, reqModel: null, tag: { ...tagNow() }, firstAt: resp.at, normBody, responses: [resp] }); } catch { /* 書けなければ今まで通り */ } };
+    // #2193 案1（上の brainAnswerReadable）: 残す手＝読めない答えは1番目にしない／1番目が無いか読めない時だけ書く（読めない1番目は読める答えで書き直す）／読める1番目は変えない
+    const l1Save = (resp: CassetteEntry["responses"][number]) => {
+      if (!l1Key || brainAnswerReadable(resp.body) === false) return;
+      const cur = readEntry(o.dir, l1Key);
+      if (cur && !cur.responses.some((r) => brainAnswerReadable(r.body) === false)) return;
+      try { writeEntry(o.dir, { key: l1Key, host: u!.host, path: u!.pathname, action, reqModel: null, tag: { ...tagNow() }, firstAt: resp.at, normBody, responses: [resp] }); } catch { /* 書けなければ今まで通り */ }
+    };
     if (l1Key && layer1AppliesInMode(env, o.mode)) {
       const h1 = readEntry(o.dir, l1Key)?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null))[0] ?? null;
-      if (h1) {
+      // #2193 案1: 返す手＝読めない1番目は使わない（数えて、下のふつうの n 番目の道へ＝送り直しは本当に呼ぶ・本番と同じ）
+      if (h1 && brainAnswerReadable(h1.body) === false) bump(action, (t) => { t.layer1Skip = (t.layer1Skip ?? 0) + 1; });
+      else if (h1) {
         bump(action, (t) => { t.replayed++; t.replayUsd += h1.usd; t.layer1Same = (t.layer1Same ?? 0) + 1; });
         logCall({ pk, key: l1Key, sha: shaOfBody(h1.body), action, src: "replay" });
         return new Response(h1.body, { status: h1.status, headers: { "content-type": h1.contentType, [CASSETTE_HEADER]: "replay", "x-llm-cassette-layer1": "1" } });
@@ -658,7 +722,7 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
       const lim: { truncated?: boolean; index?: boolean } = { index: cassetteNearIndexOn(env) };
       const near0 = nearestEntry(o.dir, action, tagNow(), normBody, lim);
       const near = lim.truncated ? null : near0; // 打ち切りで探した時は off と on で別の録音になりうる＝使わない（止める＝残す側）
-      const stub = near?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null) && r.status >= 200 && r.status < 300)[0] ?? null;
+      const stub = near?.responses.filter((r) => cassetteResponseFits(env, r.usage?.model ?? null) && r.status >= 200 && r.status < 300 && !(BRAIN_JSON_ACTIONS.has(action ?? "") && brainAnswerReadable(r.body) === false))[0] ?? null; // #2193 ②: ブレインの読めない答えは選ばない（上の BRAIN_JSON_ACTIONS）
       if (stub) {
         bump(action, (t) => t.missed++);
         logCall({ pk, key: near!.key, sha: shaOfBody(stub.body), action, src: "stub" });
@@ -705,7 +769,8 @@ export function makeCassetteFetch(inner: FetchLike, o: { mode: CassetteMode; dir
         try { const rj = JSON.parse(text) as { model?: unknown; id?: unknown }; ref.respModel = typeof rj.model === "string" ? rj.model : null; ref.respId = typeof rj.id === "string" ? rj.id : null; } catch { /* 1文字ずつの形 */ }
         // #2037 (B): 別クラウドの1文字ずつの形は SSE に入力が出ない＝alt の読み口で足す（clone を読み切った後＝読めた分は全部入っている）
         const usage = withAltStreamUsage(usageOfResponse(text, ct), altStreamUsageOf(res));
-        const usd = await usdOfUsage(usage, priceAt).catch(() => 0);
+        // #2202: バッチの答え（llm-claude-batch が付ける x-claude-batch の頭）は記録と同じく半額（記録の係と同じ usageRequestIdOf で読む）
+        const usd = await usdOfUsage(usage, priceAt, cassetteBatchPriceOn(env) ? usageRequestIdOf(res.headers) : null).catch(() => 0);
         if (embedLive) ref.usd = usd; // #1698 (a) ③: 下ごしらえの行の llmCalls に額を残す（flushCassette の後に写される）
         bump(action, (t) => { t.real++; t.realUsd += usd; });
         if (noRec) return;

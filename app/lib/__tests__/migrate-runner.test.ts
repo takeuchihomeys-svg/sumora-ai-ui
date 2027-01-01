@@ -134,6 +134,19 @@ function fakeExec(opts: { failIf?: (sql: string) => boolean; tick?: () => void }
     ok(!parts.some((s) => /^ALTER PUBLICATION supabase_realtime ADD TABLE line_tasks;/m.test(s.trim())), "line_tasks publication guarded");
   });
 
+  // 2027-01-01 統括役（#2190 ③・#2188 の偽の赤）: 飛ばした回も cron_run_logs に1行・飛ばしの判定は飛ばしの行を外す
+  await it("本物の migrate-schema: 飛ばした回も記録を1行残し（skipped: unchanged）、次の飛ばしの判定はその行を外して前の全部の回で決める", () => {
+    const src = readFileSync(join(__dirname, "..", "..", "api", "migrate-schema", "route.ts"), "utf8").replace(/\r\n/g, "\n");
+    const run = src.slice(src.indexOf("async function runMigration("), src.indexOf('const runId = await startCronLog("migrate-schema");'));
+    ok(run.length > 0, "runMigration の飛ばしの所");
+    const sel = run.slice(run.indexOf('.from("cron_run_logs")'), run.indexOf(".maybeSingle()"));
+    ok(/\.eq\("cron_name", "migrate-schema"\)\.eq\("ok", true\)/.test(sel) && /\.is\("result_json->>skipped", null\)/.test(sel), "飛ばしの判定の読みは飛ばしの行を外す");
+    const skip = run.slice(run.indexOf("shouldSkipUnchanged("), run.indexOf('skipped: "unchanged", fingerprint, lastFullAt: data?.started_at ?? null });\n      }'));
+    ok(/startCronLog\("migrate-schema"\)/.test(skip) && /finishCronLog\([^)]*true, \{ skipped: "unchanged"/.test(skip), "飛ばした回も記録を書いてから返す");
+    // 飛ばしの行が判定に混ざると completed の無い行を読んで全部を流す＝外す訳（純関数で止める）
+    eq(shouldSkipUnchanged({ skipped: "unchanged", fingerprint: "a", started_at: "2026-12-31T15:10:00Z" } as never, "a", Date.parse("2027-01-01T15:10:00Z"), 3), false);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 })();

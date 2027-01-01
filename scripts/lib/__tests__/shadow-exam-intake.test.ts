@@ -1,5 +1,5 @@
 // scripts/lib/__tests__/shadow-exam-intake.test.ts — 影の比べの入口と積む前の影の関所（作業員D・2026-12-07）
-import { acceptOfStaff, intakeOf, groupByTurn, matchWatch, usableRow, existingQuestionOf, parseIntakeRuns, intakeFactOf, INTAKE_RUNS_FILE, type ShadowRunRow, type WatchRow, type IntakeRun } from "../shadow-exam-intake";
+import { acceptOfStaff, intakeOf, groupByTurn, matchWatch, usableRow, existingQuestionOf, parseIntakeRuns, intakeFactOf, intakeSkipOf, intakePendingOf, turnShortKeyOf, decisionArgsOf, INTAKE_RUNS_FILE, type ShadowRunRow, type WatchRow, type IntakeRun } from "../shadow-exam-intake";
 import { shadowGate, jobSwitchesOf, shadowGateOn } from "../exam-shadow-gate";
 import type { ShadowVerdict } from "../../../app/lib/brain-shadow";
 import { readFileSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -109,10 +109,38 @@ t("関所: 別の直しの判定は見ない", !shadowGate({ switches: ["SW_A"],
   t("事実: 失敗した足す回は足した事にしない（12/31 朝の ENOENT の型）＝最後の失敗の後の回から数える", f3.lastApplyAt === null && f3.pendingSince === "2026-12-30T13:30:00.000Z" && f3.pendingAdd === 2, f3);
   const f4 = intakeFactOf([]);
   t("事実: 記録が無い時は回 0・最後なし", f4.runs === 0 && f4.last === null && f4.pendingSince === null);
+  // 2026-12-31 統括役（#1922）: 試す決めの欄の門で止まる番（gate）・足す回で足せなかった番（skip）は「まだ足す番」＝足した事にしない
+  const g1 = intakeFactOf([run("2026-12-30T13:30:00.000Z", { add: 0, gate: 1 })]);
+  t("事実: 見る回の門で止まる番は足す番に数える（足す 0 でも残る）", g1.pendingSince === "2026-12-30T13:30:00.000Z" && g1.pendingAdd === 1 && g1.pendingGate === 1, g1);
+  const g2 = intakeFactOf([run("2026-12-30T13:30:00.000Z", { add: 0, gate: 1 }), run("2026-12-31T07:52:00.000Z", { mode: "apply", add: 0, gate: 1, wrote: 0, skip: 0 })]);
+  t("事実: 門で止まる番が残る足す回は足した事にしない（最初の見る回から数える）", g2.lastApplyAt === null && g2.pendingSince === "2026-12-30T13:30:00.000Z" && g2.pendingAdd === 1, g2);
+  const g3 = intakeFactOf([run("2026-12-30T13:30:00.000Z", { add: 1 }), run("2026-12-31T07:52:00.000Z", { mode: "apply", add: 1, wrote: 0 })]);
+  t("事実: 欄の無い古い足す回で 足す 1・書き戻し 0（12/31 夕の型）は足した事にしない＝足せなかった 1", g3.lastApplyAt === null && g3.pendingAdd === 1 && intakeSkipOf(g3.last!) === 1, g3);
+  const g4 = intakeFactOf([run("2026-12-30T13:30:00.000Z", { add: 1 }), run("2026-12-31T07:52:00.000Z", { mode: "apply", add: 1, wrote: 1, gate: 0, skip: 0 })]);
+  t("事実: 門も足せなかった番も無い足す回は足した事にする", g4.lastApplyAt === "2026-12-31T07:52:00.000Z" && g4.pendingSince === null && g4.pendingAdd === 0, g4);
+  t("その回の後に残る足す番: 見る回＝足す＋門・足す回＝門＋足せなかった", intakePendingOf(run(AT, { add: 2, gate: 1 })) === 3 && intakePendingOf(run(AT, { mode: "apply", add: 2, gate: 1, skip: 1 })) === 2 && intakePendingOf(run(AT, { mode: "apply", add: 2, wrote: 2 })) === 0);
+  const rg = parseIntakeRuns([JSON.stringify(run("2026-12-30T13:30:00.000Z", { gate: 2, skip: 1 })), JSON.stringify(run("2026-12-29T13:30:00.000Z"))].join("\n"));
+  t("回の記録の読み: gate・skip は数があれば読む・無い古い行は欄なし", rg[1].gate === 2 && rg[1].skip === 1 && rg[0].gate === undefined && rg[0].skip === undefined, rg);
+  // 番の短い鍵と --decision の読み
+  t("番の短い鍵＝会話の頭8字@時刻の頭16字（見る回の「足す:」と同じ字）", turnShortKeyOf("d3f3003e-19e2-4a42-88fa-1bee6fe705e1", "2026-12-29T11:41:29.365+00:00") === "d3f3003e@2026-12-29T11:41");
+  const ADDS = [{ conv: "aaaaaaaa-1111-1111-1111-111111111111", at: "2026-12-29T11:41:29.365+00:00" }, { conv: "bbbbbbbb-2222-2222-2222-222222222222", at: "2026-12-30T01:00:00.000Z" }, { conv: "bbbbbbbb-2222-2222-2222-222222222222", at: "2026-12-30T02:00:00.000Z" }];
+  const DEC = "0123abcd|2段:check|allow|入居日は資料で分ける";
+  const da = decisionArgsOf(["x", "--apply", `--decision=aaaaaaaa@2026-12-29T11:41=${DEC}`, `--decision=aaaaaaaa=${DEC}`, `--decision=bbbbbbbb@2026-12-30T02:00=0123abcd|返信|forbid|約束にしない`], ADDS);
+  t("--decision: 鍵（会話@時刻）で名指す・会話に1つだけなら頭8字でもよい・同じ行は1つにまとめる・他の引数は読まない",
+    da.size === 2 && da.get("aaaaaaaa@2026-12-29T11:41")?.length === 1 && da.get("aaaaaaaa@2026-12-29T11:41")?.[0].kb === "0123abcd" && da.get("aaaaaaaa@2026-12-29T11:41")?.[0].move === "2段:check"
+    && da.get("bbbbbbbb@2026-12-30T02:00")?.[0].polarity === "forbid", [...da.entries()]);
+  const throwsOf = (args: string[]) => { try { decisionArgsOf(args, ADDS); return ""; } catch (e) { return String(e instanceof Error ? e.message : e); } };
+  t("--decision: 会話に足す番が2つ以上なのに頭8字だけ＝止める（黙って片方に付けない）", /2つ以上/.test(throwsOf([`--decision=bbbbbbbb=${DEC}`])));
+  t("--decision: どの足す番にも当たらない鍵＝止める", /どの足す番にも当たらない/.test(throwsOf([`--decision=cccccccc=${DEC}`])));
+  t("--decision: 形が違う（一手が試験の符号でない・鍵の後の = が無い）＝止める", /形が違う/.test(throwsOf([`--decision=aaaaaaaa=0123abcd|どれか|allow|言葉`])) && /<番の鍵>/.test(throwsOf(["--decision=aaaaaaaa"])));
   // 台本の配線: 見る回も足す回も、終わりと失敗の時に1行書く・晩の鎖は見るだけ（--apply を付けない）
   const src = readFileSync(join(__dirname, "..", "..", "shadow-exam-intake.ts"), "utf8");
   t("台本: 終わりと失敗の両方で回の記録を書く（main().then(writeRun, 失敗も writeRun)）", /main\(\)\.then\(writeRun, \(e\) => \{ RUN\.error = [^\n]*writeRun\(\);/.test(src) && /appendFileSync\(f, JSON\.stringify\(RUN\) \+ "\\n"\)/.test(src));
   t("台本: 数を記録に入れる（違った番・足す・もう問題がある・迷う・落とす・書き戻した問題）", /Object\.assign\(RUN, \{ groups: groups\.length, add: adds\.length, have: reuse\.length, doubt: doubts\.length, drop:/.test(src) && /RUN\.wrote = writes\.length;/.test(src));
+  // 2026-12-31 統括役（#1922）: 試す決めの欄の門を、数える前（見る回も足す回も）に当てる・門で止まる数と足せなかった数を記録に入れる
+  const gateAt = src.indexOf("await decisionGateRefusal(sb, a.spec)"), countAt = src.indexOf("Object.assign(RUN, { groups: groups.length"), applyAt = src.indexOf('if (!flag("apply"))');
+  t("台本: 試す決めの欄の門を、数える前・見る回で止まる前に当てる（見る回も「足す」に門で断られる番を入れない）", gateAt > 0 && gateAt < countAt && countAt < applyAt, { gateAt, countAt, applyAt });
+  t("台本: 門で止まる数（gate）と足せなかった数（skip）を記録に入れる", /drop: \[\.\.\.drops\.values\(\)\]\.reduce\(\(s, n\) => s \+ n, 0\), gate: gated\.length \}\)/.test(src) && /RUN\.skip = Math\.max\(0, missed\);/.test(src) && /decisionArgsOf\(process\.argv, adds\.map\(\(a\) => a\.spec\)\)/.test(src));
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { nightZeroCostSteps } = require("../exam-night-jobs") as typeof import("../exam-night-jobs");
   const steps = nightZeroCostSteps("x.json").filter((s) => s.args[0] === "scripts/shadow-exam-intake.ts");

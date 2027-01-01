@@ -17,6 +17,10 @@ import {
   detectContractTermTopics, routeContractTerm, buildContractTermsNote, contractTermsAllInMaterial, depositUnitUnclearEnabled, unitUnclearOfFacts,
   type ContractTermTopic, type ContractRoute, type ContractMaterial, type ContractTarget,
 } from "@/app/lib/contract-terms-question";
+// 2026-12-31 作業員W1（#2168・竹内さん 7b576a28・AIX_MOVEIN_DOC_ROUTE 既定 off）: 入居の分かれ道の表（効く時だけ道を付ける・①の番は「資料に全部ある→返信」に数えない＝off は今まで通り）
+import { moveInDocRouteActive, moveInAboutKeepsAix } from "@/app/lib/movein-doc-route";
+import { docFactAixOn } from "@/app/lib/check-source";
+const allInMaterialOf = (routes: readonly ContractRoute[]): boolean => contractTermsAllInMaterial(routes) && !moveInAboutKeepsAix(routes, docFactAixOn());
 
 const PICKUP_MAX_DAYS = 60;
 const BUILDING_TOPICS: ReadonlySet<ContractTermTopic> = new Set(["parking", "management_company"]);
@@ -174,14 +178,14 @@ export async function loadContractTermsAnswer(o: {
         const usable = r.room_no ? topics : topics.filter((x) => BUILDING_TOPICS.has(x));
         if (!usable.length) continue;
         const { material, source } = await loadContractMaterial({ conversationId: o.conversationId, name: r.property_name, roomNo: r.room_no ?? null, imageUrl: r.image_url ?? null });
-        const routes = usable.map((x) => routeContractTerm(x, material, { questionText: o.customerText }));
+        const routes = usable.map((x) => routeContractTerm(x, material, { questionText: o.customerText, moveInDocRoute: moveInDocRouteActive() }));
         const t: ContractTarget = { name: r.property_name, roomNo: r.room_no ?? null };
         parts.push({ t, routes, note: buildContractTermsNote(t, routes), source });
       }
       if (parts.length >= 2) {
         const routes = parts.flatMap((p) => p.routes);
         console.log(JSON.stringify({ tag: "contract-terms:all-sent", conv: o.conversationId.slice(0, 8), n: parts.length, total: all.total, tooMany: all.tooMany }));
-        return { topics: [...new Set(routes.map((r) => r.topic))], target: parts[0].t, routes, allInMaterial: contractTermsAllInMaterial(routes), note: [allSentHeader(parts.length, all.tooMany, all.total), ...parts.map((p) => p.note)].join("\n"), source: parts.some((p) => p.source !== "none") ? "both" : "none", allSent: parts.length };
+        return { topics: [...new Set(routes.map((r) => r.topic))], target: parts[0].t, routes, allInMaterial: allInMaterialOf(routes), note: [allSentHeader(parts.length, all.tooMany, all.total), ...parts.map((p) => p.note)].join("\n"), source: parts.some((p) => p.source !== "none") ? "both" : "none", allSent: parts.length };
       }
     }
   }
@@ -197,9 +201,9 @@ export async function loadContractTermsAnswer(o: {
     const facts = await loadStaffFreeRentFacts(o.conversationId).catch(() => []);
     material.staffFreeRent = staffFreeRentFor(facts, target.name, target.roomNo);
   }
-  const routes = usable.map((t) => routeContractTerm(t, material, { questionText: o.customerText }));
+  const routes = usable.map((t) => routeContractTerm(t, material, { questionText: o.customerText, moveInDocRoute: moveInDocRouteActive() }));
   const t: ContractTarget = { name: target.name, roomNo: target.roomNo };
-  return { topics: usable, target: t, routes, allInMaterial: contractTermsAllInMaterial(routes), note: buildContractTermsNote(t, routes), source, ...(byScreening && usable.includes("guarantor_company") ? { byScreening: true } : {}) };
+  return { topics: usable, target: t, routes, allInMaterial: allInMaterialOf(routes), note: buildContractTermsNote(t, routes), source, ...(byScreening && usable.includes("guarantor_company") ? { byScreening: true } : {}) };
 }
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */

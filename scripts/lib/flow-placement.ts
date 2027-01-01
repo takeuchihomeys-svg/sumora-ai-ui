@@ -145,6 +145,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_AIX_PICKER_MAP: "act", // #1100 AIX のボタンとピッカー
   AIX_CATALOG_DECIDED: "act", // #1943 AIX の決めをブレインの一覧に
   AIX_CATALOG_ABOUT_SIBLINGS: "act", // #2125 案5（12/31 W1）ブレインの一覧に【物件について→設備について】（sent_equipment）と確認した→設備について の境目の線
+  AIX_MOVEIN_DOC_ROUTE: "act", // #2168（12/31 W1・7b576a28）入居日の問いを資料で分ける表を4つの読み手で使う（物件について／管理会社に確認した）
   AIX_DICTIONARY_FULL: "act", // #1266 AIX の辞書（使う時）
   BRAIN_AIX_FOLLOWS_PROMISE_ONLY: "act", // #1490
   AIX_DESK_PROMISE_RECHECK: "act", // #1500
@@ -230,6 +231,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   LINE_WATCH_MONEY_SAME: "next", // #1575
   REPLY_MATCH_BURST_ROUTE: "next", // #1436
   SHADOW_SCORE_REPLY_ON: "next", // #1592
+  BRAIN_SHADOW_OPENAI_STAGE_UP: "next", // #2185 竹内さんの決め 1986c79e: 段上げの候補だけ影の比べを本番と同じ OpenAI で off と on（影の送り先だけ・本番の答え・材料は変えない・2027-01-01 作業員W1）
   EXAM_STAGE_FROM_PROBLEM: "next", // #1520
   EXAM_QUEUE_USABLE: "next", // #1588
   EXAM_ADD_SKIP_BRAIN_NULL: "next", // #1618
@@ -315,6 +317,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   VIEWED_STATE_LINE: "map_pos", // 部品 viewed_state
   VIEWING_LAPSED_BRANCH: "map_pos", // 部品 route_lapsed_viewing
   ROUTE_SUBSTATE_ALSO_AT: "map_pos", // 部品 substate_also_at
+  SUBSTATE_MATCH_ADD: "map_pos", // #2175 ③-3 (a) 部品 substate_also_at（判断書の合うに足す行・ROUTE_SUBSTATE_ALSO_AT の入れ子・記録だけ）
   SUBSTATE_CONTEXT: "map_pos", // 部品 substate_context
   SUBSTATE_MULTI_STATION: "map_pos", // 部品 substate_multi_station
   ROUTE_ARMS_LINE: "map_pos", // 部品 route_arm

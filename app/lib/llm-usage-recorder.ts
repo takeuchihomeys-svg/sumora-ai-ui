@@ -18,6 +18,7 @@
 
 import { serverSupabaseKey } from "@/app/lib/supabase-server-key";
 import { usageRequestIdOf } from "./llm-batch-mark";
+import { claudeUsageUsd, altUsageUsd } from "./llm-price"; // 2027-01-01 作業員W1（#2185）: 影の OpenAI の対の額（llm-price は llm-batch-mark だけを読む純な部品）
 import { usageEnvLabel, readTestRun, testConversationRefusal, strictClaudeBlockReason, noteTestBlocked, finalClaudeDailyCapReason, jstDayStartIso, outsideHarnessRefusal, isScriptProcess, underLlmTestHarness, testClaudeAllowedBy, usageEnvAllowLabel } from "./llm-test-mode";
 import { sendWithClaudeModelMap, effectiveActionName, type ClaudeModelEnv } from "./claude-model-map";
 import { testPiiRefusal } from "./test-pii-guard";
@@ -310,6 +311,34 @@ function probeResponse(url: URL | null): Response | null {
   return url && url.hostname === LLM_CHAIN_PROBE_HOST ? new Response(null, { status: 204, headers: { [LLM_CHAIN_PROBE_HEADER]: "recorder" } }) : null;
 }
 
+// ── 2027-01-01 作業員W1（台帳 #2185・竹内さんの決め 1986c79e・統括役 01/01 1時台）: 影の比べの OpenAI の対（BRAIN_SHADOW_OPENAI_STAGE_UP 既定 off）──
+//   入れ物（switch-stage.brainShadowOpenaiNow）は globalThis 越しに読む（この部品から switch-stage を import しない）。影でない時は null＝下の2つは行も道も1字も変えない。
+//   どちらも同期（DB の読み・待ち・書き込みを足さない）:
+//   ① Claude の出口（wrapFetchWithLlmUsageRecorder）: その流れで Claude に出る呼び出しは送らずに止める（統括役「本番の振り分けが Claude に回す番では、影は Claude を呼ばない」＝その対は見送り）。
+//      最初の名札を入れ物の claudeSkip に残す（brain-shadow-server が行の error に「見送り:」で残し、朝の1行で数える）
+//   ② 別クラウドの行（altUsageRow）: 名札に ":bshadow"（DeepSeek の影と同じ名札・予算の数えは model で読むので変わらない）＋額を入れ物の usd に足す（その対の行の usd と 1日 $2 の上限）
+export type ShadowOaUsageNote = { usd: number; calls: number; claudeSkip: string | null };
+/** 影の費用の名札（llm-alt-provider の BRAIN_SHADOW_ACTION_SUFFIX と同じ字・import の輪を作らないよう写す＝試験で同じ字か見る） */
+export const SHADOW_OA_ACTION_SUFFIX = ":bshadow";
+export function shadowOaUsageNote(): ShadowOaUsageNote | null {
+  try { return (globalThis as { __brainShadowOpenai?: () => ShadowOaUsageNote | null }).__brainShadowOpenai?.() ?? null; } catch { return null; }
+}
+/** ①: 影の OpenAI の対の流れなら、Claude に送らない理由（例外の文）。影でない時は null */
+export function shadowOaClaudeStop(action: string | null, note: ShadowOaUsageNote | null = shadowOaUsageNote()): string | null {
+  if (!note) return null;
+  note.claudeSkip ??= `本番の振り分けが Claude（${action ?? "名札なし"}）`;
+  return `[brain-shadow] OpenAI の影は Claude を呼ばない（見送り）: ${note.claudeSkip}`;
+}
+/** ②: 影の OpenAI の対の流れなら、名札に ":bshadow" を付けて額を入れ物に足す。影でない時は同じ行（同じ物）を返す */
+export function shadowOaTapRow(row: LlmUsageRow, note: ShadowOaUsageNote | null = shadowOaUsageNote()): LlmUsageRow {
+  if (!note) return row;
+  note.calls++;
+  note.usd += claudeUsageUsd(row) + altUsageUsd({ ...row, created_at: new Date().toISOString() });
+  const a = row.action ?? "unknown";
+  // 名札がもう影の物（:bshadow・本番の影の比べ #670 の <名札>:shadow）はそのまま（#670 の上限の数えを崩さない・二重に付けない）・額は足す
+  return /:b?shadow$/.test(a) ? row : { ...row, action: `${a}${SHADOW_OA_ACTION_SUFFIX}` };
+}
+
 export type RecorderDeps = {
   insert: (row: LlmUsageRow) => Promise<void>;
   keepAlive: (p: Promise<unknown>) => void;
@@ -333,6 +362,9 @@ export function wrapFetchWithLlmUsageRecorder(original: FetchLike, deps: Recorde
     const init = marks.init;
     const isMessages = isAnthropic && url.pathname === "/v1/messages" && (init?.method ?? "POST").toUpperCase() === "POST";
     if (!isMessages) return original(input, init);
+    // 2027-01-01 作業員W1（#2185）: 影の OpenAI の対の流れは Claude を呼ばない（上の ①・影でない時は null＝ここは素通り）
+    const oaStop = shadowOaClaudeStop(marks.action);
+    if (oaStop) throw new Error(oaStop);
     // 2026-10-01 竹内「1～4すべて改善する」: テストの歯止めの最後の網（Claude に出る直前）。別クラウドの包みが無い・外れた時もここで止める。
     //   本番・普段の手元は testClaudeExitBlock が null（readTestRun が null）＝今までどおり
     const blocked = testClaudeExitBlock(init, marks);
@@ -702,7 +734,8 @@ function altUsageRow(r: AltRecorder, input: AltUsageInput): LlmUsageRow {
   // 2026-09-25: 呼んだ場面ごとの action の読み替え（llm-action-scope.ts の runWithActionRename。器は globalThis に置き、ここでは node の部品を import しない）
   const scope = (globalThis as { __sumoraLlmActionScope?: { getStore(): { rename?: Record<string, string> } | undefined } }).__sumoraLlmActionScope?.getStore();
   const action = input.action && scope?.rename?.[input.action] ? scope.rename[input.action] : input.action;
-  return {
+  // 2027-01-01 作業員W1（#2185）: 影の OpenAI の対の流れだけ名札に ":bshadow"・額を入れ物に（上の ②・影でない時は同じ行）
+  return shadowOaTapRow({
     route: r.route(), model: input.model, status: input.status, error_type: input.errorType,
     stream: input.stream ?? false, stop_reason: null,
     input_uncached: num(input.usage.input_tokens), cache_read: num(input.usage.cache_read_input_tokens),
@@ -713,7 +746,7 @@ function altUsageRow(r: AltRecorder, input: AltUsageInput): LlmUsageRow {
     sys_head: input.sysHead ? input.sysHead.slice(0, 200) : null,
     duration_ms: Math.max(0, Math.round(input.durationMs)), request_id: input.requestId ?? null, env: r.env,
     action, conversation_id: input.conversationId, sys_key_full: input.sysKeyFull,
-  };
+  });
 }
 
 /** 記録の書き込み口を作る（記録を止めている時は null） */

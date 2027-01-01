@@ -6,7 +6,7 @@ import { supabase } from "@/app/lib/supabase-server";
 import { shadowTurnPostApply } from "@/app/lib/brain-shadow-scope";
 import { loadPostApplyTimelines } from "@/app/lib/line-watch-eval-server";
 import type { PostApplyTimeline } from "@/app/lib/line-watch-scope";
-import { staffActionsOf, shadowScoreOf, shadowVerdictOf, shadowMorningLine, type ShadowVerdict } from "@/app/lib/brain-shadow";
+import { staffActionsOf, shadowScoreOf, shadowVerdictOf, shadowMorningLine, shadowOpenaiMorningLine, SHADOW_OA_RED_DAYS, type ShadowVerdict } from "@/app/lib/brain-shadow";
 import { stagedOn, STAGE_OFF, loadSwitchStageCtx, runWithSwitchStage } from "@/app/lib/switch-stage";
 
 type RunRow = { id: number; created_at: string; conversation_id: string; analyzed_msg_ts: string | null; switch_name: string; marked: boolean; differs: boolean | null;
@@ -47,6 +47,12 @@ export async function scoreShadowRuns(opt: { nowMs?: number; limit?: number; rep
   const { data: tgc } = await supabase.from("shadow_targets").select("switch_name, claude_check");
   const checkOf = new Map(((tgc ?? []) as Array<{ switch_name: string; claude_check: string | null }>).map((t) => [t.switch_name, t.claude_check]));
   const lines = verdicts.map((v) => shadowMorningLine(v, checkOf.get(v.switch_name) ?? null));
+  // 2027-01-01 作業員W1（台帳 #2185・統括役 01/01 1時台「見送りの数を朝の1行に出す・作った数が 0 になれば赤」）: OpenAI の対の1行（直近2日の provider=openai の行の error だけ読む・軽い）。
+  //   スイッチが off で行も無い時は1行も足さない（朝の1枚は今と同じ）。スイッチは入れ物の外の表の段（会話なし＝all の時だけ on と読む）
+  const oaOn = runWithSwitchStage(await loadSwitchStageCtx(null), () => stagedOn("BRAIN_SHADOW_OPENAI_STAGE_UP", process.env, STAGE_OFF));
+  const { data: oaRows } = await supabase.from("shadow_brain_runs").select("created_at, error").eq("provider", "openai").gte("created_at", new Date(nowMs - SHADOW_OA_RED_DAYS * 86_400_000).toISOString()).limit(500); // 2日で多くて数十行（上限 $2・対1つ約 $0.2）＝1,000行切れの関所の外
+  const oaLine = shadowOpenaiMorningLine((oaRows ?? []) as Array<{ created_at: string; error: string | null }>, nowMs, { on: oaOn });
+  if (oaLine) lines.push(oaLine);
   console.log(JSON.stringify({ tag: "brain-shadow:score", scored, waiting, verdicts }));
   return { scored, waiting, verdicts, lines };
 }

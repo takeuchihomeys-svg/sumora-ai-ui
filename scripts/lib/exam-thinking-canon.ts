@@ -207,9 +207,10 @@ export const EXAM_PDCA_CHECKS: ReadonlyArray<ExamPdcaCheck> = [
     body: "本番で竹内さんの番を外した型と、第2の竹内の予想が外れた番から、試験の問題を作り続ける（外れ→問題→直し→本番の答え合わせの輪を閉じる）",
     check: { ja: "直近7日に足した問題のうち、本番の外れ（本物の外れの表）か、第2の竹内の予想の外れ（#1624 の考えの印）から作った数", unit: "件", dir: "up", line: 1, goal: null, now: { text: "7日に足した 139問のうち 本物の外れの表から 119問（12/23 に入れた束）・#1624 の考えの印 0（W1 の DDL の後）", value: 119, kb: ["d746ec63"] } },
     sources: [{ kind: "local", path: "scripts/brain-exam/spec.json" }],
-    parts: ["本物の外れの表（scripts/realmiss-table-run.ts・W1 と W2）", "#1624 第2の竹内と試験（W1・takeuchi_thought_problems）"],
+    parts: ["本物の外れの表（作る scripts/realmiss-table-build.ts --roll＝窓を毎朝ずらす・比べる scripts/realmiss-table-run.ts・#1428）", "#1624 第2の竹内と試験（W1・takeuchi_thought_problems）", "#1639 従業員の番の正解を第2の竹内で作り直す（W2・be7569b1＝作り直すまで判定に入らない）"],
     owner: "統括役",
-    next: "0 が続く時は、本物の外れの表（realmiss-table-run.ts --list --write）を回したか、#1624 の DDL の後に予想の外れから問題の種が出ているかを見る",
+    // 2027-01-01 統括役（#1428 ②・#2160）: 表を作る台本は窓を手で決める1回の作り（12/02〜12/19 の1窓）で、12/20〜12/31 の外れ 63番が0問のまま 12/30 から 0 だった＝作る側を先に見る
+    next: "0 が続く時は、朝の束で表の窓をずらしたか（realmiss-table-build.ts --roll --apply＝前の窓の翌日〜今日の3日前・3日に足りなければ足さない）を先に見る。次に #1624 の DDL の後に予想の外れから問題の種が出ているか。足した外れのうち判定に入る竹内さん本人の番の数も見る（従業員の番は #1639 の作り直しまで参考）",
   },
   // 2026-12-26 統括役（KB 70417c22・#1882）: 試験と第2の竹内の輪のつなぎ目（C＝採点・A＝戻す）。線は「7日に1回は動く」＝輪が回っているかの1段目
   {
