@@ -53,7 +53,8 @@ import { BACKLOG_QUEUES, backlogDaysOf } from "./lib/backlog-queues"; // 2027-01
 import { ledgerFlowBalance, untouchedTodos, type FlowBalance, type UntouchedTodo } from "./lib/ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 同じ台帳の読みで流入と流出・一度も進まない未着手
 import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts } from "./lib/close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）
 import { intakeFloating } from "./lib/pillar-intake-run";
-import { floorFacts, rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
+import { floorFacts, rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run";
+import { KB_REACH_METRIC, type KbReachDay } from "../app/lib/kb-reach-gap"; // 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数 // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
 import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
 import { rankHitsFacts, rankHitsLine, runRankHits } from "./lib/pillar-rank-hits-run"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 並べの写しと当たり
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
@@ -670,6 +671,17 @@ export async function loopAutonomyFacts(sb: SupabaseClient, nowMs: number): Prom
     if (!latest.has(r.metric)) latest.set(r.metric, { day: String(r.day).slice(0, 10), detail: r.detail && typeof r.detail === "object" ? (r.detail as Record<string, unknown>) : null });
   }
   return { junctions: LOOP_JUNCTIONS, latest };
+}
+
+/** 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数（quality_daily core:kb_reach_gap の直近10日・一番新しい日と、その6日以上前の一番新しい日）。読めなければ null */
+export async function kbReachFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["kbReach"]> | null> {
+  const since = new Date(nowMs + 9 * 3_600_000 - 10 * 86_400_000).toISOString().slice(0, 10);
+  const { data, error } = await sb.from("quality_daily").select("day,value,n,detail").eq("metric", KB_REACH_METRIC).eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 19);
+  if (error) return null;
+  const rows: KbReachDay[] = ((data ?? []) as Array<{ day: string; value: number | string | null; n: number | null; detail: unknown }>).map((r) => ({ day: String(r.day).slice(0, 10), value: r.value == null ? null : Number(r.value), n: r.n ?? null, detail: r.detail && typeof r.detail === "object" ? (r.detail as KbReachDay["detail"]) : null }));
+  const latest = rows[0] ?? null;
+  const weekAgo = latest ? rows.find((r) => Date.parse(latest.day) - Date.parse(r.day) >= 6 * 86_400_000) ?? null : null;
+  return { latest, weekAgo };
 }
 
 export async function backlogMapFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["backlogMap"]> | null> {
@@ -1436,6 +1448,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closedWaiting: pillarLedger?.closedWaiting ?? null,
     weakLink,
     pillarRank,
+    kbReach: await kbReachFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2243）: quality_daily の1つの物差しの直近10日
     importanceFloor: await floorFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2242・KB 47a264e1）: 台帳（id・題・段・親・並び・持ち主・進み）と答えの付いた問い（45日・3列）
     decisionFloating,
     switchOrphan: await switchOrphanFacts(sb).catch(() => null), // 2026-12-31 統括役（#1608 ①）: quality_daily の1行

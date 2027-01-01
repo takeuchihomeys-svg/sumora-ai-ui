@@ -115,7 +115,8 @@ const green: FlowFacts = {
   ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）
   untouchedTodo: [],
   loopAutonomy: { junctions: LOOP_JUNCTIONS.filter((j) => j.id === "rollback"), latest: new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "on" } }]]) },
-  importanceFloor: [], // 2027-01-01 統括役（#2242）: 緑＝竹内さんが答えた問いが指す開いた行なし // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
+  importanceFloor: [], // 2027-01-01 統括役（#2242）: 緑＝竹内さんが答えた問いが指す開いた行なし
+  kbReach: { latest: { day: "2026-12-23", value: 59, n: 1061, detail: { code: 982, situation: 20, none: 59, sitStage: "pct:10" } }, weekAgo: { day: "2026-12-16", value: 60, n: 1040, detail: { none: 60 } } }, // 2027-01-01 統括役（#2243）: 緑＝状況で引く道が開き道なしが増えていない // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
   backlogMap: { queues: GREEN_BACKLOG_QUEUES, latest: new Map(GREEN_BACKLOG_QUEUES.map((q) => [q.id, { day: "2026-12-23", snap: greenSnap(q.id) }])), weekAgo: new Map() }, // 2027-01-01 統括役（#2234）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形
@@ -2755,4 +2756,26 @@ t("重要度の床（#2242）: 答えた行なし＝緑・実物（#996 型が�
   assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "important_sunk")!.ledgerItem, 2242);
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/importanceFloor: await floorFacts\(sb, nowMs\)/.test(src), "facts は floorFacts");
+});
+
+t("決めがブレインに届く道（#2243）: 道が開き増えていない＝緑・実物（状況の表だけ 20行が off）＝赤・記録が無い＝赤・道なしが増えた＝赤・読めない＝？・床のすぐ後・facts は kbReachFacts", () => {
+  assert.equal(st(green, "brain_decisions_reach").state, "ok", st(green, "brain_decisions_reach").why);
+  const off = st({ ...green, kbReach: { ...green.kbReach!, latest: { ...green.kbReach!.latest!, detail: { ...green.kbReach!.latest!.detail, sitStage: "off" } } } }, "brain_decisions_reach");
+  assert.equal(off.state, "bad");
+  assert.match(off.why, /^状況の表だけで届く決め 20行が、BRAIN_PRIORITY_KB_SITUATION=off でブレインに届いていない/);
+  assert.match(off.why, /道なし 59（7日前 60）/);
+  const none = st({ ...green, kbReach: { latest: null, weekAgo: null } }, "brain_decisions_reach");
+  assert.equal(none.state, "bad");
+  assert.match(none.why, /core:kb_reach_gap が直近10日に無い/);
+  const up = st({ ...green, kbReach: { ...green.kbReach!, weekAgo: { day: "2026-12-16", value: 40, n: 1000, detail: { none: 40 } } } }, "brain_decisions_reach");
+  assert.equal(up.state, "bad");
+  assert.match(up.why, /道なしが7日で 40→59 に増えた/);
+  assert.equal(st({ ...green, kbReach: undefined }, "brain_decisions_reach").state, "unknown");
+  assert.equal(st({ ...green, kbReach: null }, "brain_decisions_reach").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("brain_decisions_reach"), ids.indexOf("important_sunk") + 1, "床のすぐ後");
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/kbReach: await kbReachFacts\(sb, nowMs\)/.test(src), "facts は kbReachFacts");
+  const si = readFileSync(join(__dirname, "..", "..", "self-improve.ts"), "utf8");
+  assert.ok(/writeKbReachGap\(sb as never, kg\.summary, jstDay\(now\)\)/.test(si), "朝の --write が数を残す");
 });

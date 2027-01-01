@@ -66,7 +66,8 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
-import { floorVerdict, type FloorHit } from "./importance-floor"; // 2027-01-01 統括役（#2242・KB 47a264e1）: 重要度の床
+import { floorVerdict, type FloorHit } from "./importance-floor";
+import { kbReachVerdict, type KbReachDay } from "../../app/lib/kb-reach-gap"; // 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道 // 2027-01-01 統括役（#2242・KB 47a264e1）: 重要度の床
 import { loopAutonomyVerdict, type JunctionRow, type LoopJunction } from "./loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b・ea6e70ef）: 自律の輪のつなぎ目
 import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapshot } from "./backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
@@ -142,6 +143,8 @@ export type FlowFacts = {
   loopAutonomy?: { junctions: ReadonlyArray<LoopJunction>; latest: ReadonlyMap<string, JunctionRow> } | null;
   /** 2027-01-01 統括役（#2242・KB 47a264e1）: 竹内さんが答えた問い（45日）の source_ref が指す開いた行。undefined＝読んでいない・null＝読めなかった */
   importanceFloor?: ReadonlyArray<FloorHit> | null;
+  /** 2027-01-01 統括役（#2243）: 決めがブレインに届く道の朝の数（一番新しい日と7日前）。undefined＝読んでいない・null＝読めなかった */
+  kbReach?: { latest: KbReachDay | null; weekAgo: KbReachDay | null } | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
@@ -1791,6 +1794,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["47a264e1", "931ffc7f", "8a553342"],
     ledgerItem: 2242,
     judge: (f) => f.importanceFloor === undefined ? { state: "unknown", why: "竹内さんの答えと台帳を読んでいない" } : (() => { const v = floorVerdict(f.importanceFloor); return { state: v.state, why: v.why }; })(),
+  },
+  {
+    // 2027-01-01 統括役（竹内さん 01/01 20時台「…めっちゃ重要なところちゃんと分かるようにせなあかへんし、ブレインの部分もちゃんとせなあかへんわけ。」・KB 47a264e1・台帳 #2243）:
+    //   台帳の床（上の important_sunk）はやる順の沈みを止める。ブレインの側の沈み＝竹内さんの P1 の返信の決めが、ブレインの入力に届く道を持たない事。
+    //   ブレインの記録が引く設計知見は毎回 P0 の2行だけで、P1 はコードか状況の表（BRAIN_PRIORITY_KB_SITUATION・既定 off）でしか届かない（app/lib/kb-reach-gap.ts）。
+    //   12/23 から朝の1行に数が出ていたが、残らず赤にもならなかった（12/24 の数え: 道なし 59／1,061）
+    id: "brain_decisions_reach",
+    label: "竹内さんの P1 の返信の決めがブレインに届く道を持つ（毎朝の数が残り、状況の表だけで届く決めの道が閉じておらず、道なしが増えていない）",
+    must: "朝の self-improve --write が core:kb_reach_gap（道なし・内訳）を書き、状況の表だけで届く決めがある時は BRAIN_PRIORITY_KB_SITUATION が off でない（本番で引く）。道なしが7日前より増えない",
+    owner: "統括役（#2243）・作業員W2（#1221 の1本の組の試験）",
+    next: "状況で引くスイッチが off なら #1221 を1本の組で試す（束の試験は比べた問題 2/80 で効きが分からない・#2240 の束だけの組の直し）→悪化0と効きで pct:10 へ／道なしが増えたら scripts/kb-situation.ts --snapshot→--structure で状況の表に足すか、コードにする行を台帳へ",
+    kb: ["47a264e1", "246945a7"],
+    ledgerItem: 2243,
+    judge: (f) => f.kbReach === undefined ? { state: "unknown", why: "決めがブレインに届く道の記録を読んでいない" } : f.kbReach === null ? { state: "unknown", why: "quality_daily を読めなかった" } : kbReachVerdict(f.kbReach.latest, f.kbReach.weekAgo, f.nowMs),
   },
   {
     // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」→ KB e237c114「第2の竹内が竹内さんの順で並べ…」・

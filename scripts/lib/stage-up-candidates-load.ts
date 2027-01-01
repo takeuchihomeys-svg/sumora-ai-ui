@@ -40,7 +40,8 @@ export async function loadShadowHitRows(sb: SupabaseClient): Promise<ShadowHitRo
   //   shadow_targets は対象の表（数十行）＝軽い。読めない時は印を付けない（今まで通り）
   const marks = new Map<string, string>();
   try {
-    const { data: tg, error } = await sb.from("shadow_targets").select("switch_name,target_mark").limit(1000);
+    // 2027-01-01 統括役: .limit(1000) ちょうどは 1,000行で静かに切れる形（supabase-limit-guard の赤）＝頁で読む（switch_name が鍵）
+    const { data: tg, error } = await fetchAllRowsResult<{ switch_name: string | null; target_mark: string | null }>((a, b) => sb.from("shadow_targets").select("switch_name,target_mark").order("switch_name").range(a, b), { label: "stage-up（影の対象）" });
     if (!error) for (const t of (tg ?? []) as Array<{ switch_name: string | null; target_mark: string | null }>) {
       const name = String(t.switch_name ?? "").trim(), mark = String(t.target_mark ?? "").trim();
       if (name && mark) marks.set(name, mark);

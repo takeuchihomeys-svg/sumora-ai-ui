@@ -95,6 +95,8 @@ export const FLOW_READ_IDENTS: Readonly<Record<string, Readonly<Record<string, R
     // forecastHealthFacts の WATCH_FORECAST_METRIC・CONDUCTOR_AIX_METRIC（scripts/lib/forecast-watch-turns）
     metric: ["core", "watch"],
     FOUR_COUNTS_METRIC: ["own"],
+    // 2027-01-01 統括役（#2243）: kbReachFacts の KB_REACH_METRIC（app/lib/kb-reach-gap＝core:kb_reach_gap・書き手は朝の self-improve --write）
+    KB_REACH_METRIC: ["core"],
     // 2026-12-28 統括役（#1601）: 型の帳面の読み（patternRows）の patternBookMetrics()（scripts/lib/pattern-book の分野の物差し）
     patternBookMetrics: ["backdata", "brain", "condition_link", "core", "forecast", "growth", "own", "reply_match_28d", "tidy", "writer_link"],
   },

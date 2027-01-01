@@ -136,6 +136,29 @@ export function kbReachSummary(rows: ReadonlyArray<ReachRow>, sitIds: ReadonlySe
   };
 }
 
+/** 2027-01-01 統括役（台帳 #2243・KB 47a264e1＝竹内さん 01/01「めっちゃ重要なところちゃんと分かるようにせなあかへんし、ブレインの部分もちゃんとせなあかへん」）:
+ *  毎朝の1行は出るだけで、どこにも残らず赤にもならなかった（12/23 から）。quality_daily の core:kb_reach_gap（value＝道なし・n＝決めの数・detail＝内訳）に残し、流れの点検 brain_decisions_reach が読む */
+export const KB_REACH_METRIC = "core:kb_reach_gap";
+export type KbReachDay = { day: string; value: number | null; n: number | null; detail: Partial<Pick<ReachSummary, "code" | "situation" | "none" | "noneRecent" | "scriptsOnly" | "offOnly" | "sitStage" | "noneTop">> | null };
+export const kbReachDetailOf = (s: ReachSummary): NonNullable<KbReachDay["detail"]> => ({ code: s.code, situation: s.situation, none: s.none, noneRecent: s.noneRecent, scriptsOnly: s.scriptsOnly, offOnly: s.offOnly, sitStage: s.sitStage, noneTop: s.noneTop });
+/** 流れの点検の判定: ①毎朝の記録が無い・古い（2日）②状況の表だけで届く決めがあるのに状況で引くスイッチが off（作った道が閉じている）③道なしが7日前より増えた。
+ *  道なしの数そのものは赤にしない（減らす仕事は ②を開けるか、状況の表の取り直し・コードにする＝理由の文に数を出す） */
+export function kbReachVerdict(latest: KbReachDay | null | undefined, weekAgo: KbReachDay | null | undefined, nowMs: number): { state: "ok" | "bad" | "unknown"; why: string } {
+  if (latest === undefined) return { state: "unknown", why: "決めがブレインに届く道の記録を読んでいない" };
+  if (latest === null) return { state: "bad", why: `毎朝の記録 ${KB_REACH_METRIC} が直近10日に無い（self-improve --write が書いていない・KB_REACH_GAP_MORNING の段を確かめる）` };
+  const ageDays = (nowMs - Date.parse(`${latest.day}T00:00:00+09:00`)) / 86_400_000;
+  const d = latest.detail ?? {};
+  const none = d.none ?? latest.value ?? 0;
+  const base = `P1 の返信の決め ${latest.n ?? "?"}行（${latest.day.slice(5)}）: コードの印 ${d.code ?? "?"}・状況の表だけ ${d.situation ?? "?"}（状況で引く段 ${d.sitStage ?? "読めない"}）・道なし ${none}${weekAgo ? `（7日前 ${weekAgo.detail?.none ?? weekAgo.value ?? "?"}）` : ""}`;
+  const bad: string[] = [];
+  if (ageDays >= 2) bad.push(`記録が ${Math.floor(ageDays)}日古い`);
+  if (d.sitStage === "off" && (d.situation ?? 0) > 0) bad.push(`状況の表だけで届く決め ${d.situation}行が、BRAIN_PRIORITY_KB_SITUATION=off でブレインに届いていない（作った道が閉じている・#1221 は束の試験で効きが分からず止まっている）`);
+  const prev = weekAgo ? (weekAgo.detail?.none ?? weekAgo.value) : null;
+  if (prev != null && none > prev) bad.push(`道なしが7日で ${prev}→${none} に増えた（新しい決めがブレインに届く道を持たずに入っている）`);
+  if (bad.length) return { state: "bad", why: `${bad.join("／")}｜${base}${d.noneTop?.length ? `｜道なしの新しい順: ${d.noneTop.map((x) => `${x.id8}(${x.day})`).join("・")}` : ""}` };
+  return { state: "ok", why: base };
+}
+
 /** 毎朝の1枚の1行 */
 export function kbReachMorningLine(s: ReachSummary): string {
   const stage = s.sitStage ?? "読めない";

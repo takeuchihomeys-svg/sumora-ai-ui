@@ -1,7 +1,7 @@
 // 2026-12-23 W2（KB_REACH_GAP_MORNING）: 竹内さんの P1 の決めにブレインへ届く道があるかの点検。行は 12/15・12/23 の実物の題と適用の欄の形
 // 実行: npx tsx app/lib/__tests__/kb-reach-gap.test.ts
 import assert from "node:assert/strict";
-import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, markPlaceOf, weakCodeOf, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, type ReachRow, type CodeNames } from "../kb-reach-gap";
+import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, markPlaceOf, weakCodeOf, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, kbReachVerdict, kbReachDetailOf, KB_REACH_METRIC, type ReachRow, type CodeNames } from "../kb-reach-gap";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
 const names: CodeNames = { files: new Set(["hold-soft-next", "check-result-aims", "two-stage"]), switches: new Set(["HOLD_SOFT_1015", "TWO_STAGE_BROUGHT_BOTH"]) };
@@ -87,5 +87,21 @@ t("既定 on・=off で止まる", kbReachGapMorningOn({}) === true && kbReachGa
   t("数: コードの印 4（うち scripts だけ 2・off だけ 1）・道なし 1", s3.code === 4 && s3.scriptsOnly === 2 && s3.offOnly === 1 && s3.none === 1);
   const l3 = kbReachMorningLine(s3);
   t("1行に別の数で出る・材料が無い時（0・0）は出さない", l3.includes("コードの印 4（うち scripts だけの印 2・off のスイッチだけ 1）") && l3.includes("道なし 1") && !kbReachMorningLine(s).includes("scripts だけの印"));
+}
+{ // 2027-01-01 統括役（#2243）: 朝の数を残す形と流れの点検の判定
+  const NOW = Date.parse("2027-01-02T00:00:00Z"); // JST 01/02 09:00
+  const s = kbReachSummary([r216, ra7a, rsit], new Set([rsit.id]), names, { nowMs: NOW, sitStage: "off" });
+  const det = kbReachDetailOf(s);
+  t("detail に内訳と段と道なしの上位", det.none === 1 && det.situation === 1 && det.code === 1 && det.sitStage === "off" && det.noneTop?.[0]?.id8 === "216ef0bb");
+  t("物差しの名前", KB_REACH_METRIC === "core:kb_reach_gap");
+  const day = (d: string, none: number, sitStage: string | null, situation = 1) => ({ day: d, value: none, n: 3, detail: { none, situation, code: 1, sitStage } });
+  t("読んでいない＝？", kbReachVerdict(undefined, null, NOW).state === "unknown");
+  t("記録が無い＝赤", kbReachVerdict(null, null, NOW).state === "bad");
+  t("状況の表だけの決めがあるのに off＝赤", kbReachVerdict(day("2027-01-02", 1, "off"), null, NOW).why.startsWith("状況の表だけで届く決め 1行が、BRAIN_PRIORITY_KB_SITUATION=off"));
+  t("状況の表だけが 0 なら off でも赤にしない", kbReachVerdict(day("2027-01-02", 1, "off", 0), null, NOW).state === "ok");
+  t("段が読めない時は段の赤にしない", kbReachVerdict(day("2027-01-02", 1, null), null, NOW).state === "ok");
+  t("道なしが増えた＝赤", /道なしが7日で 0→1 に増えた/.test(kbReachVerdict(day("2027-01-02", 1, "all"), day("2026-12-26", 0, "all"), NOW).why));
+  t("減った・同じ＝緑", kbReachVerdict(day("2027-01-02", 1, "all"), day("2026-12-26", 1, "all"), NOW).state === "ok");
+  t("2日古い＝赤", /記録が 2日古い/.test(kbReachVerdict(day("2026-12-31", 1, "all"), null, NOW).why) && kbReachVerdict(day("2027-01-01", 1, "all"), null, NOW).state === "ok");
 }
 console.log(`ok ${n}`);

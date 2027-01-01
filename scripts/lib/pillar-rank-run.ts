@@ -25,8 +25,8 @@ export async function loadRankInputs(sb: SupabaseClient): Promise<{ rows: RankRo
 /** 2027-01-01 統括役（KB 47a264e1）: 重要度の床の材料＝45日以内に答えの付いた竹内さんへの問い（id・答えた時・source_ref の3列だけ）。読めなければ null */
 export async function loadAnsweredQuestions(sb: SupabaseClient, nowMs: number): Promise<AnsweredQ[] | null> {
   const since = new Date(nowMs - FLOOR_ANSWER_DAYS * 86_400_000).toISOString();
-  const { data, error } = await sb.from("owner_questions").select("id,answered_at,source_ref").neq("status", "open").gte("answered_at", since).order("answered_at").range(0, 1999);
-  return error ? null : ((data ?? []) as AnsweredQ[]);
+  const { data, error } = await fetchAllRowsResult<AnsweredQ>((a, b) => sb.from("owner_questions").select("id,answered_at,source_ref").neq("status", "open").gte("answered_at", since).order("id").range(a, b), { label: "importance-floor（答えの付いた問い）" });
+  return error || !data ? null : data;
 }
 
 export async function rankPillars(sb: SupabaseClient, opts: { dry?: boolean } = {}): Promise<RankRun> {

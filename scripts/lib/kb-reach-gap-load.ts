@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { kbReachSummary, kbReachMorningLine, type CodeNames, type ReachRow, type ReachSummary } from "../../app/lib/kb-reach-gap";
+import { kbReachSummary, kbReachMorningLine, kbReachDetailOf, KB_REACH_METRIC, type CodeNames, type ReachRow, type ReachSummary } from "../../app/lib/kb-reach-gap";
 
 function walk(dir: string, out: string[] = []): string[] {
   let names: string[] = [];
@@ -95,6 +95,12 @@ export async function runKbReachGap(sb: SupabaseClient, o: { root?: string; nowM
   const names: CodeNames = { ...names0, offSwitches: await loadOffSwitches(sb, names0.switches).catch(() => new Set<string>()) };
   const summary = kbReachSummary(rows, loadSituationIds(root), names, { nowMs: o.nowMs ?? Date.now(), sitStage });
   return { summary, line: kbReachMorningLine(summary) };
+}
+
+/** 2027-01-01 統括役（#2243・KB 47a264e1）: 朝の数を quality_daily に残す（流れの点検 brain_decisions_reach が読む）。書けなければ誤りの文 */
+export async function writeKbReachGap(sb: SupabaseClient, s: ReachSummary, day: string): Promise<string | null> {
+  const { error } = await sb.from("quality_daily").upsert({ day, metric: KB_REACH_METRIC, scope: "all", value: s.none, n: s.n, source: "scripts/self-improve.ts（決めがブレインに届く道・app/lib/kb-reach-gap.ts）", detail: kbReachDetailOf(s) } as never, { onConflict: "day,metric,scope" });
+  return error ? error.message : null;
 }
 
 // 手で回す: npx tsx --env-file=.env.local scripts/lib/kb-reach-gap-load.ts [--json]
