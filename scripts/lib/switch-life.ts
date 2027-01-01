@@ -16,7 +16,20 @@ export type LifeIn = {
   kbIds: readonly string[];
   /** コードの既定が見つからない時、名前がどこに出るか（app＝読み方が分からない・scripts＝試験の道具・none＝どこにも無い） */ seen?: "app" | "scripts" | "none";
   /** コードのコメントの一番古い日（作った日の目安・台帳の created_at は台帳を作った日で使えない） */ madeAt?: string | null;
+  /** コードの既定を決まった形で読めない時の訳（codeUnreadWhyOf・既定が読めた物は null） */ codeWhy?: string | null;
 };
+/**
+ * 2027-01-02 作業員W1（#2265・統括役の頼み「決まった形で読めない物は訳を付けて残す・無理に読めると言わない」）: コードの既定が読めない名前の訳（純関数）。
+ *   seen＝名前がどこに出るか（app／scripts／none）・envRead＝env.NAME の形で読む所がある・stagedRead＝段階で読む口がある（stage-coverage.scanStageReach）。
+ *   本物の外れの表の候補の「測れない（コードの既定の読み方が分からない）」に添える（realmiss-candidates）
+ */
+export function codeUnreadWhyOf(i: { seen?: "app" | "scripts" | "none"; envRead: boolean; stagedRead: boolean }): string {
+  if (i.seen === "none") return "コードに名前が無い（名簿・台帳だけ）";
+  if (i.seen === "scripts") return "app に名前が無い（scripts だけ＝試験の道具か物差し）";
+  if (i.stagedRead) return "段階で読む口はあるが既定の形が読めない（引数の変数で名前を渡す等）";
+  if (i.envRead) return "env の値を変数に入れて後で比べる（off／shadow／on の多値の口など）";
+  return "名前だけ出る（コメント・名簿・表の名前）＝読む口が見つからない";
+}
 export type LifeRow = LifeIn & { state: LifeState; owner: string | null; purpose: string; daysSinceExam: number | null; candidate: "試す" | "印が先" | "退役" | null; why: string };
 export const STALE_DAYS = 14;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);

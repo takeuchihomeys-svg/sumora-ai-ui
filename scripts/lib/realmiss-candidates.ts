@@ -21,7 +21,7 @@ import { stampedLines } from "./stall-detectors"; // 2027-01-02 作業員W1（#2
 export type CandState = "off" | "記録だけ" | "段階" | "on" | "凍結" | "退役" | "戻し口";
 export type CandLedger = { id: number; stage: string; title?: string | null; exam_result?: string | null; blocker?: string | null; next_step?: string | null };
 /** スイッチの一生（scripts/switch-life.ts --json）の1行のうち使う所 */
-export type CandIn = { sw: string; state: CandState; staged: string | null; prod: string | null; code: string | null; ledger: CandLedger | null; cron?: boolean; notExam?: string | null };
+export type CandIn = { sw: string; state: CandState; staged: string | null; prod: string | null; code: string | null; ledger: CandLedger | null; cron?: boolean; notExam?: string | null; /** コードの既定を読めない訳（switch-life の codeWhy・#2265） */ codeWhy?: string | null };
 /** 集める側（scripts/realmiss-table-run.ts）が作る事実 */
 export type CandFacts = {
   /** 名前 → それを読むファイル（env.NAME・"NAME" の形で出るファイル・試験のファイルは除く） */
@@ -161,7 +161,7 @@ export function classifyCandidate(i: CandIn, f: CandFacts, o: CandOpts = {}): Ca
   // 段階（表の yuma・pct）の物は rollout の段で読む＝NAME=on/off が効く（コードの既定の字が読めなくても）
   const valueKnown = i.code === "off" || i.code === "staged" || i.code === "on" || (i.state === "段階" && /^(?:yuma|pct:\d+)$/.test(String(i.staged ?? "")));
   const measured = inExam && valueKnown && !i.cron;
-  const measuredWhy = measured ? "" : !files.length ? "・測れない（読むファイルが見つからない）" : !inExam ? "・測れない（表の試験の道に読むファイルが無い）" : !valueKnown ? "・測れない（コードの既定の読み方が分からない＝on が効くか不明）" : "・測れない（cron の物）";
+  const measuredWhy = measured ? "" : !files.length ? "・測れない（読むファイルが見つからない）" : !inExam ? "・測れない（表の試験の道に読むファイルが無い）" : !valueKnown ? `・測れない（コードの既定の読み方が分からない＝on が効くか不明${i.codeWhy ? `・${i.codeWhy}` : ""}）` : "・測れない（cron の物）";
   // 外す3つ（頼み）
   if (files.length && !inExam && inAix) return { ...base, cls: "AIX の文", include: false, measured: false, why: `読むのが AIX の文の先だけ（${clip(files.filter((x) => f.aixTextFiles.has(x)).slice(0, 2).join("・"), 80)}）＝表の試験に届かない` };
   const hw = humanWaitWhy(i, f.ownerAsks.get(i.sw));

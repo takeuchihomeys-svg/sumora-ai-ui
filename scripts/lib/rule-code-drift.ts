@@ -28,12 +28,36 @@ export function switchDefaultsInCode(code: string): Map<string, CodeDefault> {
   for (const x of code.matchAll(/isOffSwitch\(\s*(?:process\.)?env\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)/g)) set(x[1], "on");
   // 2026-12-24 W1: 既定が三項（DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF）の時は条件で決まる＝on と数えない（override-demote の8本が on と読まれ、
   //   スイッチの一生で state=on→本物の外れの表の全部 on から BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3・BRAIN_DEMOTE_SEARCH_EXHAUSTED が抜けていた）
-  for (const x of code.matchAll(/\b(?:stagedOn|stageOn|stageOnNow)\(\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]([^)\n]{0,160})/g)) {
-    const all = /STAGE_ALL|kind:\s*"all"/.test(x[2]);
-    const cond = all && /\?/.test(x[2]) && /STAGE_OFF|kind:\s*"off"/.test(x[2]);
-    set(x[1], all && !cond ? "on" : "staged");
+  // 2027-01-02 作業員W1（#2265・統括役の頼み）: 段階で読む口は stagedOn／stageOn／stageOnNow のほかに stagedOnGlobal（画面からも読まれる部品の口・
+  //   app/lib/staged-global.ts）と clientStagedOnFor（画面の会話つきの口・client-stages.ts）がある。名前を同じファイルの定数に置く形
+  //   （const X_SWITCH = "NAME"; stagedOnGlobal(X_SWITCH, env)）も読む＝段の届き方の正本 stage-coverage.stagedOnNamesInCode と同じ形。
+  //   なぜ: 01/01 の夜の候補で「コードの既定の読み方が分からない＝測れない」61本のうち 54本がこの形（下の名前の表の形で +1＝55本）で、全部 on の組で
+  //   =on にしても朝の効きに使われなかった（AIX_CATALOG_DECIDED・MAP_TREE_LINE・STATION_EXPECT_LINE 等）。引数の変数（stagedOn(name, env) の name）は
+  //   定数が無いので読まない。残る6本は決まった形で読めない＝switch-life の codeWhy（codeUnreadWhyOf）に訳を残す
+  for (const x of code.matchAll(STAGED_CALL_RE)) {
+    const name = x[1] ?? stagedConstOf(code, x[2]);
+    if (!name) continue;
+    const all = /STAGE_ALL|kind:\s*"all"/.test(x[3]);
+    const cond = all && /\?/.test(x[3]) && /STAGE_OFF|kind:\s*"off"/.test(x[3]);
+    set(name, all && !cond ? "on" : "staged");
+  }
+  // 名前の表を通して読む形（stagedOn(RELATION_SWITCHES[p].name, env)・relation-wire の RELATION_*）: 同じファイルの name: "NAME" を段階で読む物に数える
+  //   （stage-coverage.stagedOnNamesInCode と同じ形・名簿のファイル switch-stage.ts は名前が並ぶだけなので読まない）
+  if (!code.includes("export const STAGED_SWITCHES")) {
+    for (const x of code.matchAll(/\b(?:stagedOnGlobal|stagedOn)\(\s*[A-Za-z_][\w.]*\[[^\]\n]*\][\w.]*([^)\n]{0,160})/g)) {
+      const all = /STAGE_ALL|kind:\s*"all"/.test(x[1]) && !/\?/.test(x[1]);
+      for (const n of code.matchAll(/\bname\s*:\s*["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) set(n[1], all ? "on" : "staged");
+    }
   }
   return m;
+}
+/** 段階で読む口の呼び出し（1＝名前の字・2＝定数の名前・3＝残りの引数の先 160字） */
+const STAGED_CALL_RE = /\b(?:stagedOnGlobal|stagedOn|stageOnNow|stageOn|clientStagedOnFor)\(\s*(?:["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]|([A-Za-z_]\w*)(?=\s*[,)]))([^)\n]{0,160})/g;
+/** 同じファイルの定数 const X = "NAME"（型の注記つきも）の名前（無ければ null＝引数の変数などは読まない） */
+function stagedConstOf(code: string, ident: string | undefined): string | null {
+  if (!ident) return null;
+  const c = code.match(new RegExp(`\\b(?:export\\s+)?const\\s+${ident}\\s*(?::\\s*[\\w.]+\\s*)?=\\s*["'\`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'\`]`));
+  return c ? c[1] : null;
 }
 /** コード全体のスイッチの既定（app/lib・app/api）。同じ名前が on と off の両方で読まれる時は on（どこかで生きている） */
 /** 2026-11-27（統括役の決め 6）: 戻す口のスイッチ（=on で昔の動きに戻す＝既定 off が決まりの通り）の名前（純関数） */

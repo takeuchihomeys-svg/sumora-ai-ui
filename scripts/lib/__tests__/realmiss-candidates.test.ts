@@ -27,6 +27,7 @@ const c3 = classifyCandidate(ci({ sw: "CRON_ONLY" }), facts())!;
 t("表の試験の道に読むファイルが無い物は入れるが測れない印", c3.cls === "候補" && c3.include && !c3.measured && /測れない（表の試験の道に/.test(c3.why));
 const c4 = classifyCandidate(ci({ sw: "UNREAD", code: null }), facts())!;
 t("コードの既定の読み方が分からない物は入れるが測れない印", c4.include && !c4.measured && /読み方が分からない/.test(c4.why));
+t("#2265: 読めない訳（スイッチの一生の codeWhy）を測れないの印に添える", /読み方が分からない＝on が効くか不明・名前だけ出る/.test(classifyCandidate(ci({ sw: "UNREAD", code: null, codeWhy: "名前だけ出る" }), facts())!.why));
 t("② 台帳が waiting_owner は竹内さん待ち", classifyCandidate(ci({ ledger: { id: 9, stage: "waiting_owner" } }), facts())!.cls === "竹内さん待ち");
 t("② 次の一手が竹内さんの答え待ち・YUMA で見てから on も竹内さん待ち（済んだ報告は当てない）",
   humanWaitWhy(ci({ ledger: { id: 9, stage: "built_off", next_step: "12/13 main。竹内さんの答え待ち: 申込の前の確かめの線" } }), undefined)?.includes("#9") === true
