@@ -20,7 +20,7 @@ import {
   solveNightEnvOf, solvePairLineOf, solvePairOf, solveProviderOf, type SolveProvider,
   costPerTurnOf, examCostSamplesOf, planCostOf, readFullRecordSummary, readFullRecordTurns, readNowButtonActs, readSolveRows, routeAgreeMorningLine, withNowButtonActs,
   NOW_BUTTON_TURNS_FILE, type SolveTurnIn,
-  solveCapOf, solveCostOf, solveEligible, solveKeyOf, solveMorningLine, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
+  solveCapOf, solveCostPickOf, SOLVE_COST_MIN_ROWS, solveEligible, solveKeyOf, solveMorningLine, latestSolvedOf, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
   readSolveTonightRuns, solvePartOf as solvePartNameOf, solveTonightKeysOf,
 } from "./lib/full-record-solve";
 
@@ -72,7 +72,7 @@ function plan(): void {
   const partKeys = solveTonightKeysOf(tonightRuns, part);
   const p = solvePlanOf(turns, [...rows, ...partKeys.map((key) => ({ key, night, ref, brain: null }))], { cap: capR.cap, ref, night });
   const costDir = arg("cost-dir") || join(process.cwd(), "scripts", "brain-exam", "results");
-  const cost = solveCostOf(rows) ?? costPerTurnOf(examCostSamplesOf(costDir, { take: 40 }), { provider: PROVIDER });
+  const cost = solveCostPickOf(rows, costPerTurnOf(examCostSamplesOf(costDir, { take: 40 }), { provider: PROVIDER }));
   const est = planCostOf(p.picks.length, cost);
   const nightEnv = solveNightEnvOf(PROVIDER);
   const guard = solveNightGuardOf({ ...process.env, ...nightEnv }, PROVIDER);
@@ -87,7 +87,7 @@ function plan(): void {
   console.log(`  一回り: まだの番を全部解くまで ${s.nightsToFirstCover ?? "—"}晩・表の全部で ${s.cycleNights ?? "—"}晩`);
   const scenes = Object.entries(s.byScene).sort((a, b) => b[1].cands - a[1].cands);
   console.log(`  場面（表→今夜）: ${scenes.map(([k, v]) => `${k} ${pct(v.cands, s.cands)}→${pct(v.picks, p.picks.length)}`).join(" ／ ")}`);
-  const src = cost.src === "solves" ? `この回の行 ${cost.rows}本` : cost.src === "exam" ? `${SOLVE_PROVIDER_NOTE[PROVIDER]} のブレインの段の直近 ${cost.runs}回（${cost.rows}行・${cost.labels.slice(0, 3).join(",")}${cost.labels.length > 3 ? "…" : ""}）` : `過去の実額が無い（${costDir}）`;
+  const src = cost.src === "solves" ? `この回の行 ${cost.rows}本${cost.few ? `（${SOLVE_COST_MIN_ROWS}本より少ない・過去の試験の回の実額が無いので使う）` : ""}` : cost.src === "exam" ? `${SOLVE_PROVIDER_NOTE[PROVIDER]} のブレインの段の直近 ${cost.runs}回（${cost.rows}行・${cost.labels.slice(0, 3).join(",")}${cost.labels.length > 3 ? "…" : ""}）` : `過去の実額が無い（${costDir}）`;
   console.log(`  費用の見込み: 1番 ${cost.perTurn == null ? "—" : `$${cost.perTurn}`}（中央）・高め ${cost.p90 == null ? "—" : `$${cost.p90}`}（p90）＝${src}` +
     `${est.usd == null ? "" : ` → 今夜 約 $${est.usd.toFixed(2)}（高め $${(est.hi ?? 0).toFixed(2)}）${est.capUsd == null ? "" : `→ 係の上限の目安 --cap-usd=${est.capUsd.toFixed(1)}`}`}`);
   console.log(`  夜の回: ${SOLVE_PROVIDER_NOTE[PROVIDER]}（${Object.entries(nightEnv).map(([k, v]) => `${k}=${v}`).join("・")}・setupLlmTest を通す・Claude は使わない）・係の順番待ち（exam-conductor --add・札つき）・exam_runs に1行｜今の env の守り: ${guard.ok ? "OK" : `断る（${guard.why.join("／")}）`}`);
@@ -99,7 +99,7 @@ function plan(): void {
   } else console.log("  （見るだけ・書く時は --write）");
 }
 
-function summarize(): void {
+async function summarize(): Promise<void> {
   const now = Date.now();
   const { rows, bad } = readSolveRows(root, PROVIDER);
   const nbT = nowButtonTurns(readFullRecordTurns(root).turns);
@@ -110,6 +110,12 @@ function summarize(): void {
     + (s.matMiss?.rows ? `・材料が欠けた答えの行 ${num(s.matMiss.rows)}（ほかに欠けていない行の無い ${num(s.matMiss.keys)}番は数えない・#1698）` : ""));
   console.log(routeAgreeMorningLine(readFullRecordSummary(root), now));
   console.log(nbT.line);
+  // 2027-01-02 作業員W2（#2247 ④・統括役 01/01 22時台「map-tree-both-hit と同じ数え方で、解き直しの結果も --summarize に1行で」）: 番ごとの一番新しい解けた行で、
+  //   竹内さんの組（gold.shape・move）とブレインの組（brain.tm）を 判断→AIX は後→種類→返信の一言の役目 の順に数える。今のボタンの印（ア・イ・ウ・エ・迷う）は now-button.jsonl から
+  //   （竹内さんの決め: エ・迷うは外れにせず数える）。数えない訳の名はコードの定義そのまま（SOLVE_BOTH_SKIP_JA）
+  const { solveBothLineOf, solveBothOf, solveBothPairLinesOf, solveBothPairOf } = await import("./lib/full-record-solve-both");
+  const nbLabels = new Map([...readNowButtonActs(root).by].map(([k, v]) => [k, v.label] as const));
+  console.log(solveBothLineOf(solveBothOf([...latestSolvedOf(rows).values()], nbLabels)));
   console.log(solveMorningLine(s, now) ?? `- 全部の記録の一致（今のブレイン・#1682）: まだ解いていない（作り直せる ${candKeys ? num(candKeys.size) : "—"}番・② の夜の回から）`);
   if (s.solved) {
     for (const r of ["aix", "reply"] as const) console.log(`  竹内さんが ${r === "aix" ? "AIX" : "返信"} の番: ${SOLVE_ITEMS.map((it) => `${SOLVE_ITEM_NOTE[it]} ${s.byGoldRoute[r][it].n ? `${s.byGoldRoute[r][it].pct}%（${s.byGoldRoute[r][it].n}）` : "—"}`).join("・")}`);
@@ -121,6 +127,8 @@ function summarize(): void {
   // 同じ番の送り先の比べ（両方の置き場の行を札で分けて読む・1つの数に混ぜない）
   const pair = solvePairLineOf(solvePairOf(readSolveRows(root, "deepseek").rows, readSolveRows(root, "openai").rows));
   if (pair) console.log(pair);
+  // 2027-01-02 作業員W2（#2247・KB 2f246422）: 同じ問題の DeepSeek と OpenAI の並び（種類ごとに 答えの一致・組の当たり）
+  for (const l of solveBothPairLinesOf(solveBothPairOf(readSolveRows(root, "deepseek").rows, readSolveRows(root, "openai").rows, nbLabels)) ?? []) console.log(l);
   if (flag("write")) { mkdirSync(SOLVE_DIR(root, PROVIDER), { recursive: true }); writeFileSync(SOLVE_SUMMARY_FILE(root, PROVIDER), JSON.stringify(s, null, 1)); console.log(`  書いた: ${SOLVE_SUMMARY_FILE(root, PROVIDER)}`); }
 }
 
@@ -128,7 +136,8 @@ function summarize(): void {
  * 2026-12-26 作業員W2（#1835 ①「文の一致・一手の一致を竹内さんの全部の番で毎朝」・#1682 ②）: 夜の回の3つ目の手「行にする」（LLM 0）。
  *   番の表 run-<晩>.json・問題の置き場（竹内さんの文＝伏せた物）・brain-exam の結果 <label>.jsonl と費用 <label>.cost.json → solves.jsonl の行（札と数だけ・本文は行に入れない）。
  *   晩は --night（無ければ一番新しい番の表）。同じ番・同じ晩の行がある時は書かない（2回流しても増えない）・結果の無い問題は書かない（次の晩に選び直す）
- *   文の判定は見張りと同じ読み（matchDraft）＝見張りと同じ段の表（rollout_overrides）を1回読む事がある（ほかの DB は読まない）
+ *   文の判定は見張りと同じ読み（matchDraft）＝見張りと同じ段の表（rollout_overrides）を1回読む事がある（ほかの DB は読まない）。
+ *   2027-01-02（#2247 ②）: 竹内さんの組は表の写し shapes-<晩>.json（scripts/full-record-solve-shapes.ts）から＝ここは DB を読まない（--no-shape で使わない）
  *   2026-12-27 作業員W2（#1698・統括役 12/27 08:1x の承認「欠けた行に印を付け、一致・解けなかった・比べ・送り先のどれにも数えない。--plan では解いていない扱い。書き済みの34行は、控えを取ってから印だけ付け直す」）:
  *   brain-exam の <label>.matmiss.json（鍵が要る読みの欠け）で行に matMiss（欠けた回）。--write の時は、もう書いた同じ回の行の印も揃える（控え solves.jsonl.bak-<時刻>・ほかの行は文のまま）
  *   2026-12-27 作業員W2（#1835・統括役 12/27 08:5x の決め「歯止めで止めた番の印: 止まった段に頼る物差しだけ数えから外す」）: 止めた呼び出しの名札で行に blocked（問題ごとの名札）。
@@ -136,6 +145,7 @@ function summarize(): void {
  *   欠けた読みの名（matmiss.json の byProblemName）があれば行に matMissNames（書き方の例だけの欠けを朝に別に数える）
  */
 async function collect(): Promise<void> {
+  const { parseSolveShapesFile, solveBothPairLinesOf, solveBothPairOf, solveGoldShapeLineOf, solveGoldShapeOf, solveShapesFileOf } = await import("./lib/full-record-solve-both"); // #2247 ②
   const { parseSolveRun, remarkSolveLines, solveBlockedOf, solveBlockedOfLog, solveBlockedTagsOf, solveMatMissOf, solveRowsOf, solveRunFileOf, solveRunNameOf, solvePartOf } = await import("./lib/full-record-solve-night");
   const pt = solvePartOf(arg("part"));
   if (pt.why) { console.error(pt.why); process.exitCode = 2; return; }
@@ -150,6 +160,13 @@ async function collect(): Promise<void> {
   if (rowProviderOfRun(run) !== PROVIDER) { console.error(`番の表の送り先（${rowProviderOfRun(run)}）と --provider（${PROVIDER}）が違う（混ぜない）`); process.exitCode = 2; return; }
   if (!existsSync(run.problemsFile)) { console.error(`問題の置き場が無い（${run.problemsFile}）`); process.exitCode = 2; return; }
   const staff = new Map((JSON.parse(readFileSync(run.problemsFile, "utf8")) as Array<{ id: string; staffText?: string | null }>).map((p) => [p.id, p.staffText ?? null] as const));
+  // 2027-01-02 作業員W2（#2247 ②・統括役 01/01 22時台「正解に竹内さんの組（conductor_turn_vectors writer=takeuchi の actual.shape・番の鍵で結ぶ）」）:
+  //   表の写し shapes-<晩>[-<part>].json（scripts/full-record-solve-shapes.ts が問題の会話だけ読み、お客様の束の最初の通で結んで書く）があれば番の鍵で引く＝ここは DB を読まない。
+  //   写しが無い・読めない・--no-shape の時は結ばない（正解に組の欄を持たない＝今までの形）
+  const shf = solveShapesFileOf(rf);
+  const gsr = flag("no-shape") ? { shapes: null, line: "  竹内さんの組: 結ばない（--no-shape）" } : !existsSync(shf)
+    ? { shapes: null, line: `  竹内さんの組: 表の写しが無い（${shf}）＝正解に組の欄を持たない（先に scripts/full-record-solve-shapes.ts --night=${night}${run.part ? ` --part=${run.part}` : ""}${PROVIDER === "openai" ? " --provider=openai" : ""}）` }
+    : (() => { try { const p = parseSolveShapesFile(JSON.parse(readFileSync(shf, "utf8")), run.label); return p.shapes ? { shapes: p.shapes, line: "" } : { shapes: null, line: `  竹内さんの組: 表の写しを使わない（${p.why}）` }; } catch { return { shapes: null, line: "  竹内さんの組: 表の写しが読めない" }; } })();
   const resDir = arg("results-dir") || join(process.cwd(), "scripts", "brain-exam", "results");
   const resFile = join(resDir, `${run.label}.jsonl`);
   if (!existsSync(resFile)) { console.error(`結果が無い（${resFile}）＝まだ解いていない（係の順番待ち・統括役の OK の晩から）`); process.exitCode = 2; return; }
@@ -167,17 +184,28 @@ async function collect(): Promise<void> {
   if (!blk.has) { try { const lf = arg("blocked-log") || join(root, "exam-queue", "results", `${run.label}.out.log`); if (existsSync(lf)) blk = solveBlockedOfLog(readFileSync(lf, "utf8")); } catch { blk = solveBlockedOf(null); } }
   const blockedOf = blk.has ? (id: string) => solveBlockedTagsOf(blk, id) : null;
   const { rows: existing } = readSolveRows(root, PROVIDER);
-  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null, matMissNamesOf: mm.named ? mm.names : null, blockedOf });
+  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null, goldShapeOf: gsr.shapes ? (it) => solveGoldShapeOf(it, gsr.shapes!) : null, matMissNamesOf: mm.named ? mm.names : null, blockedOf });
   const models = [...new Set(out.rows.map((r) => r.model ?? "不明"))].join("・") || "—";
+  const tmN = out.rows.filter((r) => r.brain && r.brain.tm !== undefined);
   const usd = Math.round(out.rows.reduce((a, r) => a + (Number(r.usd) || 0), 0) * 10_000) / 10_000;
   console.log(`全部の記録の物差し 夜の回 ③ 行にする（#1835 ①・#1682 ②・LLM 0）: 晩 ${night}・印 ${run.label}・版 ${run.ref}・${providerHead()}${run.part ? `・回の分け ${run.part}` : ""}`);
   console.log(`  番の表 ${run.items.length}・結果の行 ${results.length}（読めない ${badRes}）→ 書く行 ${out.rows.length}（解けなかった ${out.rows.filter((r) => !r.brain).length}）｜書かない ${Object.entries(out.skip).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
   console.log(`  文（竹内さんが返信した番 ${run.items.filter((x) => x.draft).length}）: ${Object.entries(out.text).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "—"}｜解いた道 ${models}（試験の送り先で解いた数は本番の Claude の一致ではない）｜費用 $${usd}`);
+  console.log(gsr.shapes ? solveGoldShapeLineOf(run.items, gsr.shapes) : gsr.line);
+  console.log(`  ブレインの組（#2247・答案の trace.two_message_plan_digest）: ${tmN.length ? `記録した行 ${tmN.length}/${out.rows.filter((r) => r.brain).length}・組あり ${tmN.filter((r) => r.brain!.tm).length}・組なし ${tmN.filter((r) => !r.brain!.tm).length}` : "この回の答案は組を記録していない（trace に two_message_plan_digest が1行も無い＝古い brain-exam か CONDUCTOR_COMBINE=off の回）"}`);
   console.log(!mm.has
     ? `  材料の欠けの記録なし（${run.label}.matmiss.json が無い・読めない）＝印を付けない`
     : mm.problems
       ? `  材料の欠け（鍵が要る読み・#1698・${run.label}.matmiss.json）: 欠けた問題 ${mm.problems}/${run.items.length}（${mm.skip}回${mm.composeOnly ? `・うち書き方の例だけ ${mm.composeOnly}問` : ""}）＝行に印（matMiss）・一致・解けなかった・比べに数えない（--plan は次の晩に選び直す）`
       : `  材料の欠け（鍵が要る読み・#1698・${run.label}.matmiss.json）: 欠けた問題 0/${run.items.length}＝全部の問題で材料が揃った（印 matMiss 0）`);
+  // 2027-01-02 作業員W2（#2247・統括役 01/01 23時台「OpenAI と DeepSeek の同じ問題の並びも数えられる形に」）: この回の番を、もう片方の送り先の置き場の行と並べる
+  //   （--copy-part の写しの回・写しの元の回のどちらを後に集めても出る・この回の行は書く前の物・竹内さんの組はどちらかで結んでいれば両方に使う）
+  const otherP: SolveProvider = PROVIDER === "openai" ? "deepseek" : "openai";
+  const runKeys = new Set(run.items.map((x) => x.key));
+  const otherRows = readSolveRows(root, otherP).rows.filter((r) => runKeys.has(r.key));
+  const nbL = new Map([...readNowButtonActs(root).by].map(([k, v]) => [k, v.label] as const));
+  const pairL = otherRows.length ? solveBothPairLinesOf(PROVIDER === "deepseek" ? solveBothPairOf(out.rows, otherRows, nbL) : solveBothPairOf(otherRows, out.rows, nbL)) : null;
+  console.log(pairL ? pairL.map((l) => l.replace(/^- /, "  ")).join("\n") : `  同じ問題の ${SOLVE_PROVIDER_NOTE[otherP]} の行: ${otherRows.length ? "両方が解けた番が無い" : "まだ無い"}（並べない）`);
   const blProblems = Object.keys(blk.byProblem).length;
   console.log(!blk.has
     ? `  止めた呼び出しの記録なし（${run.label}.blocked.json も係の口のログも無い・終わりまで流れていない）＝印を付けない`
@@ -207,7 +235,7 @@ async function collect(): Promise<void> {
 function rowProviderOfRun(r: { provider?: string | null }): SolveProvider { return r.provider === "openai" ? "openai" : "deepseek"; }
 if (providerOrNull === null) { console.error(`--provider は deepseek か openai（${arg("provider")}）`); process.exitCode = 2; }
 else if (flag("plan")) plan();
-else if (flag("summarize")) summarize();
+else if (flag("summarize")) summarize().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
 else if (flag("collect")) collect().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
 else if (flag("run")) { console.error("解く回は3つの手に分けた（#1835 ①）: ① scripts/full-record-solve-build.ts --write（問題を作る・DB・LLM 0）→ ② 係の順番待ちで brain-exam --problems（夜だけ・DeepSeek だけ・統括役の OK の晩から）→ ③ --collect --write（行にする・LLM 0）"); process.exitCode = 2; }
-else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--part=<続きの名>] [--write] ／ --summarize [--write] ／ --collect [--night=] [--part=] [--results-dir=] [--blocked-log=<係の口のログ>] [--write]（どれも [--provider=deepseek|openai]・既定 DeepSeek・LLM 0・--plan と --summarize は DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }
+else { console.log("使い方: --plan [--cap=] [--night=] [--ref=] [--cost-dir=] [--part=<続きの名>] [--write] ／ --summarize [--write] ／ --collect [--night=] [--part=] [--results-dir=] [--blocked-log=<係の口のログ>] [--no-shape] [--write]（どれも [--provider=deepseek|openai]・既定 DeepSeek・LLM 0・--plan と --summarize は DB 0・--orig-act で正解を元の一手のまま）"); process.exitCode = 2; }

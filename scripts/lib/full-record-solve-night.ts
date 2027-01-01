@@ -24,6 +24,7 @@ import { BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "./exam-plan";
 import { blockedTagOf } from "./exam-blocked-record";
 import { FULL_RECORD_SOLVE_VERSION, SOLVE_COMPOSE_READ, SOLVE_DIR, SOLVE_PART_RE, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, solvePartOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
 import type { BrainExamOutput } from "./brain-exam-score";
+import { solveTmOfTrace, solveTmTrackedOf, type SolveGoldShape } from "./full-record-solve-both";
 
 export const SOLVE_PROBLEM_TYPE = "全部の記録の解き直し";
 export const SOLVE_PROBLEM_SOURCE = "竹内さんの全部の記録（full-record/turns.jsonl・scripts/full-record-solve-build.ts・#1682 ②・#1835 ①）";
@@ -171,6 +172,8 @@ export type SolveResultIn = {
   id: string; rep?: number | null; model?: string | null; brain?: Record<string, unknown> | null; error?: string | null; draft?: (NonNullable<SolveDraftIn> & { code?: string | null }) | null; draftSkippedNote?: string | null;
   /** brain-exam の答案の送り先の版（examProfileVersions・OpenAI の係だけ版が入る・DeepSeek は null）。無い＝古い答案＝番の表の送り先を信じる */
   profiles?: { brain?: string | null; writer?: string | null } | null;
+  /** 2027-01-02 作業員W2（#2247）: 答案の trace（brain-exam の TRACE_KEYS・two_message_plan_digest＝ブレインの組）。無い＝古い答案 */
+  trace?: Record<string, unknown> | null;
 };
 export const SOLVE_COLLECT_SKIP = {
   noResult: "結果が無い（次の晩に選び直す）",
@@ -329,8 +332,10 @@ const optList = <K extends "matMissNames" | "blocked">(k: K, v: string[] | null)
  *   文は竹内さんが返信した番だけ（solveTextOf）・返信の型は下書きの closeKindOf・費用は問題ごとの実額（cost.json の byTag）。本文は行に入れない（札と数だけ）。
  *   matMissOf（12/27 #1698）: 材料の欠けの記録がある回だけ渡す＝行に matMiss（欠けた回・0＝欠けなし）。渡さない＝記録なし＝行に欄を持たない（今までの形）
  *   matMissNamesOf・blockedOf（12/27 #1698・#1835）: 欠けた読みの名・止めた名札。null を返す問題は欄を持たない（記録なし）
+ *   2027-01-02 作業員W2（#2247 ②）: ブレインの組＝答案の trace.two_message_plan_digest を brain.tm に（回の答案が1行でも組を記録していれば、無い行は null＝組なし・
+ *   1行も無い回は欄を持たない＝記録なし）。goldShapeOf を渡すと正解に竹内さんの組（gold.shape・gold.move＝表の本線の行・custAt で結ぶ）。行に custAt（番の表の値）
  */
-export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
+export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null; goldShapeOf?: ((it: SolveRunItem) => SolveGoldShape) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
   const skip: Record<string, number> = {}, text: Record<string, number> = {};
   const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
   const provider = rowProviderOf(run);
@@ -338,6 +343,7 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
   const have = new Set((o.existing ?? []).filter((r) => r.night === run.night && rowProviderOf(r) === provider).map((r) => r.key));
   const firstOf = new Map<string, SolveResultIn>();
   const inRun = new Set(run.items.map((x) => x.id));
+  const tmTracked = solveTmTrackedOf(results.filter((r) => inRun.has(r.id)));
   for (const r of [...results].sort((a, b) => (Number(a.rep) || 1) - (Number(b.rep) || 1))) {
     if (!inRun.has(r.id)) { bump(skip, SOLVE_COLLECT_SKIP.notInRun); continue; }
     if (!resultProviderOk(provider, r)) { bump(skip, SOLVE_COLLECT_SKIP.otherProvider); continue; }
@@ -348,12 +354,14 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
     const r = firstOf.get(it.id);
     if (!r) { bump(skip, SOLVE_COLLECT_SKIP.noResult); continue; }
     if (have.has(it.key)) { bump(skip, SOLVE_COLLECT_SKIP.sameNight); continue; }
-    const brain = r.error ? null : solveBrainOf((r.brain ?? null) as unknown as BrainExamOutput | null);
+    const brain0 = r.error ? null : solveBrainOf((r.brain ?? null) as unknown as BrainExamOutput | null);
+    const brain = brain0 && tmTracked ? { ...brain0, tm: solveTmOfTrace(r.trace) } : brain0;
+    const gs = o.goldShapeOf ? o.goldShapeOf(it) : null;
     const draftText = String(r.draft?.text ?? "").trim();
     const tx = brain ? solveTextOf(it.gold, r.draft ?? null, solveStaffTextsOf(o.staffTextOf(it.id)), { skippedNote: r.draftSkippedNote ?? null }) : null;
     if (it.gold.route === "reply") bump(text, tx ?? "測れない");
     rows.push({
-      v: FULL_RECORD_SOLVE_VERSION, key: it.key, conv: it.conv, night: run.night, at: o.nowIso, ref: run.ref, scene: it.scene, gold: it.gold, brain,
+      v: FULL_RECORD_SOLVE_VERSION, key: it.key, conv: it.conv, night: run.night, at: o.nowIso, ref: run.ref, scene: it.scene, gold: gs ? { ...it.gold, shape: gs.shape, move: gs.move, shapeKey: gs.key ?? null, ...(gs.why ? { shapeWhy: gs.why } : {}) } : it.gold, brain, custAt: it.custAt,
       replyKind: brain && draftText ? closeKindOf(draftText) : null, text: tx, err: r.error ? String(r.error).slice(0, 120) : brain ? null : "答案が無い",
       // 道の札: brain-exam の model は OpenAI の回も deepseek-all のまま＝OpenAI の回はブレインの版を札に（朝の「道」を読み違えない）
       usd: o.usdOf(it.id), model: provider === "openai" ? `openai:${String(r.profiles?.brain ?? "?")}` : r.model ?? null, provider,

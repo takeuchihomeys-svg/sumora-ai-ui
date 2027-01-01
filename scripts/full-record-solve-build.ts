@@ -23,7 +23,7 @@ import { fetchAllRows } from "./lib/fetch-all-rows";
 import { convIndexOf } from "./lib/turn-table-gaps";
 import { tallyReasons } from "./lib/realmiss-table";
 import {
-  FULL_RECORD_SOLVE_VERSION, SOLVE_DIR, SOLVE_PROVIDER_NOTE, costPerTurnOf, examCostSamplesOf, readSolveRows, solveCostOf, solveNightEnvOf, solveNightGuardOf, solvePlanFileOf, solveProviderOf,
+  FULL_RECORD_SOLVE_VERSION, SOLVE_DIR, SOLVE_PROVIDER_NOTE, costPerTurnOf, examCostSamplesOf, readSolveRows, solveCostPickOf, solveNightEnvOf, solveNightGuardOf, solvePlanFileOf, solveProviderOf,
   upcomingNightKeyOf, type SolvePlan, SOLVE_ID_MAX, readSolveTonightRuns, solveIdOffsetOf, solvePartClashOf,
 } from "./lib/full-record-solve";
 import {
@@ -166,7 +166,7 @@ async function main() {
   }
 
   const costDir = arg("cost-dir") || join(process.cwd(), "scripts", "brain-exam", "results");
-  const brainCost = solveCostOf(readSolveRows(root, provider).rows) ?? costPerTurnOf(examCostSamplesOf(costDir, { take: 40 }), { provider });
+  const brainCost = solveCostPickOf(readSolveRows(root, provider).rows, costPerTurnOf(examCostSamplesOf(costDir, { take: 40 }), { provider })); // 行が少なくても過去の試験の実額が無ければ行（2027-01-02 作業員W2・KB 84c4a643）
   const est = solveRunCostOf(items, brainCost);
   const fwd = (p: string) => p.replace(/\\/g, "/"); // 係の --cmd に入れる道は / で（引用符の中の \ の読み違いを作らない）
   const problemsFile = fwd(solveProblemsFileOf(root, night, provider, part));
@@ -180,7 +180,7 @@ async function main() {
   console.log(`  作れた問題 ${items.length}（竹内さんが返信した番＝文を比べる ${drafts}・AIX の番 ${items.length - drafts}・取っておいた組 ${items.filter((x) => x.group === "hold").length}）・作れなかった ${skipped.length}（${count(skipped)}）`);
   console.log(`  ${solveScreenLineOf(skipped, provider)}`);
   const capUsd = capOverride ?? est.capUsd ?? 0.5;
-  console.log(`  費用の見込み（解く回）: ${est.usd == null ? `—（${SOLVE_PROVIDER_NOTE[provider]} のブレインの段の過去の実額が無い）` : `約 $${est.usd.toFixed(2)}（高め $${(est.hi ?? 0).toFixed(2)}）→ 係の上限の目安 ${est.capUsd}`}・ブレインの段 1番 ${brainCost.perTurn == null ? "—" : `$${brainCost.perTurn}`}（${brainCost.src}）＋下書きの段は返信の番だけ｜出す1行の上限 --cap-usd=${capUsd}${capOverride != null ? "（--cap-usd で書き換え）" : ""}`);
+  console.log(`  費用の見込み（解く回）: ${est.usd == null ? `—（${SOLVE_PROVIDER_NOTE[provider]} のブレインの段の過去の実額が無い）` : `約 $${est.usd.toFixed(2)}（高め $${(est.hi ?? 0).toFixed(2)}）→ 係の上限の目安 ${est.capUsd}`}・ブレインの段 1番 ${brainCost.perTurn == null ? "—" : `$${brainCost.perTurn}`}（${brainCost.src}${brainCost.few ? ` の少ない行 ${brainCost.rows}本` : ""}）＋下書きの段は返信の番だけ｜出す1行の上限 --cap-usd=${capUsd}${capOverride != null ? "（--cap-usd で書き換え）" : ""}`);
   console.log(`  夜の回の守り（${SOLVE_PROVIDER_NOTE[provider]}）: ${guard.ok ? "OK" : `断る（${guard.why.join("／")}）`}`);
   let spareOk = true;
   if (provider === "openai" && items.length) {

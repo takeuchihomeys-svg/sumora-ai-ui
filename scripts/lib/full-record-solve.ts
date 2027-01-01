@@ -146,7 +146,9 @@ export const solveGroupOf = (conv: string): SolveGroup => groupOfConv(conv);
 
 export type SolveRoute = "aix" | "reply";
 /** 正解: route（返信か AIX か）・kind（AIX の種類／返信の型・AIX の種類が分からない番は null）・aims（めがけた所 aimOfAct）・accept（brain-exam の正解の符号） */
-export type SolveGold = { route: SolveRoute; kind: string | null; aims: string[]; accept: string[] };
+/** 2027-01-02 作業員W2（#2247 ②）: shape・move＝竹内さんの組（表 conductor_turn_vectors の本線の行の actual.shape と act_kind・scripts/full-record-solve-shapes.ts がお客様の束の最初の通＝表の turn_at で結び、--collect が写す）。
+ *   shapeWhy＝結べない訳（no_burst＝送信の直前がお客様の通でない・表に本線の行が作られない番）。shapeKey＝結んだ表の行の鍵（頭8字｜turn_at の ms・同じ表の行に結ぶ2つの解き直し＝追客の切れを見分ける）。欄が無い＝表と結ぶ前の行／null＝結んだが行・型が無い。数えは scripts/lib/full-record-solve-both.ts（--plan の選び・一致の数えは読まない） */
+export type SolveGold = { route: SolveRoute; kind: string | null; aims: string[]; accept: string[]; shape?: string | null; move?: "reply" | "aix" | "both" | null; shapeKey?: string | null; shapeWhy?: "no_burst" | null };
 export function solveGoldOf(t: Pick<SolveTurnIn, "act" | "handInvite">): SolveGold | null {
   const act = String(t.act ?? "").trim();
   const m = /^(aix|reply):(\S+)$/.exec(act);
@@ -159,7 +161,8 @@ export function solveGoldOf(t: Pick<SolveTurnIn, "act" | "handInvite">): SolveGo
 }
 
 // ─── ブレインの側（brain-exam の答案から道の札だけ）───────────────────────────────────
-export type SolveBrain = { codes: string[]; label: string; twoChoice: boolean };
+/** 2027-01-02 作業員W2（#2247 ②）: tm＝ブレインの組（答案の trace.two_message_plan_digest・「reply_first:R>A」の形）。欄が無い＝組を記録していない回の行／null＝記録した回で組なし */
+export type SolveBrain = { codes: string[]; label: string; twoChoice: boolean; tm?: string | null };
 /** ブレインの答案（brain-exam の結果の行の brain）を道の札に（null＝解けなかった） */
 export function solveBrainOf(b: BrainExamOutput | null | undefined): SolveBrain | null {
   if (!b) return null;
@@ -215,6 +218,8 @@ export function solveAgreeOf(gold: SolveGold, brain: SolveBrain | null, o: { rep
 export type SolveRow = {
   v: string; key: string; conv: string; night: string; at: string; ref: string;
   scene?: string | null; gold: SolveGold; brain: SolveBrain | null;
+  /** 2027-01-02 作業員W2（#2247）: 番の表の custAt（問題を切ったお客様の最後の通の時刻）。表 conductor_turn_vectors の turn_at（束の最初の通）とは連投の番で違う＝結びは gold.shapeKey。無い＝古い行 */
+  custAt?: string | null;
   replyKind?: string | null; text?: string | null; err?: string | null; usd?: number | null; model?: string | null;
   /** 解いた送り先（無い＝今までの行＝DeepSeek・rowProviderOf） */
   provider?: SolveProvider | null;
@@ -256,12 +261,16 @@ export function parseSolveLines(text: string): { rows: SolveRow[]; bad: number }
     try {
       const r = JSON.parse(line) as SolveRow;
       const g = r?.gold;
-      const okGold = !!g && (g.route === "aix" || g.route === "reply") && Array.isArray(g.aims) && Array.isArray(g.accept);
-      const okBrain = r?.brain === null || (!!r?.brain && Array.isArray(r.brain.codes) && r.brain.codes.every((c) => typeof c === "string"));
+      // 2027-01-02（#2247）: 組の欄（gold.shape・gold.move・brain.tm・custAt）は 無い・null・決まった形 だけ（ほかの形は組の数えを誤る＝使わない）
+      const strOrNull = (v: unknown) => v === undefined || v === null || typeof v === "string";
+      const okGold = !!g && (g.route === "aix" || g.route === "reply") && Array.isArray(g.aims) && Array.isArray(g.accept)
+        && strOrNull(g.shape) && strOrNull(g.shapeKey) && (g.shapeWhy === undefined || g.shapeWhy === null || g.shapeWhy === "no_burst") && (g.move === undefined || g.move === null || g.move === "reply" || g.move === "aix" || g.move === "both");
+      const okBrain = r?.brain === null || (!!r?.brain && Array.isArray(r.brain.codes) && r.brain.codes.every((c) => typeof c === "string") && strOrNull(r.brain.tm));
+      const okCustAt = r?.custAt === undefined || r.custAt === null || (typeof r.custAt === "string" && Number.isFinite(Date.parse(r.custAt)));
       const okProvider = r?.provider == null || r.provider === "deepseek" || r.provider === "openai"; // 知らない送り先の行は使わない（混ぜない）
       // 2026-12-27（#1835・#1698）: 名札と欠けた読みの名は 無い・null・文字の並び だけ（ほかの形は数えの外し方を誤る＝使わない）
       const strList = (v: unknown) => v == null || (Array.isArray(v) && v.every((x) => typeof x === "string"));
-      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain || !okProvider || !strList(r.blocked) || !strList(r.matMissNames)) { bad++; continue; }
+      if (typeof r?.key !== "string" || !r.key.includes("|") || typeof r.conv !== "string" || !NIGHT_RE.test(String(r.night)) || !Number.isFinite(Date.parse(String(r.at))) || typeof r.ref !== "string" || !okGold || !okBrain || !okCustAt || !okProvider || !strList(r.blocked) || !strList(r.matMissNames)) { bad++; continue; }
       rows.push(r);
     } catch { bad++; }
   }
@@ -398,7 +407,7 @@ export function solveNightGuardOf(env: Record<string, string | undefined>, provi
 
 // ─── 費用の見込み（1番あたりの過去の実額）────────────────────────────────────────────
 export type ExamCostSample = { label: string; at: string; usd: number; rows: number; model: string | null; stage: string | null; brainProfile: string | null; replayed: number };
-export type CostPerTurn = { perTurn: number | null; p90: number | null; runs: number; rows: number; src: "solves" | "exam" | "none"; labels: string[] };
+export type CostPerTurn = { perTurn: number | null; p90: number | null; runs: number; rows: number; src: "solves" | "exam" | "none"; labels: string[]; /** 行が SOLVE_COST_MIN_ROWS より少ない（過去の試験の実額が無い時だけ使う） */ few?: boolean };
 const r4 = (x: number) => Math.round(x * 10_000) / 10_000;
 const quant = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(p * (xs.length - 1))))];
 /**
@@ -419,6 +428,16 @@ export function solveCostOf(rows: ReadonlyArray<Pick<SolveRow, "usd" | "brain">>
   const per = rows.map((r) => Number(r.usd)).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
   if (per.length < minRows) return null;
   return { perTurn: r4(quant(per, 0.5)), p90: r4(quant(per, 0.9)), runs: 0, rows: per.length, src: "solves", labels: [] };
+}
+/**
+ * 1番の実額の選び（純関数・2027-01-02 作業員W2・統括役「DeepSeek の回の費用の見込みが —（過去の実額が無い）で上限が既定 $0.5 になる。solves.jsonl には DeepSeek の実額が20番あるのに読んでいない」・KB 84c4a643）:
+ *   ① この置き場の行が SOLVE_COST_MIN_ROWS 以上 → 行 ② 過去の試験の回の実額（costPerTurnOf）がある → それ ③ 行が SOLVE_COST_FEW_ROWS 以上 → 少ない行（few） ④ どれも無い → ②の none。
+ *   01/01 の晩の DeepSeek の置き場は実額のある行 19（20 に1つ足りない）・作業ツリーの結果の置き場に DeepSeek のブレインの段の回が無い＝④に落ちていた
+ */
+export const SOLVE_COST_MIN_ROWS = 20;
+export const SOLVE_COST_FEW_ROWS = 5;
+export function solveCostPickOf(rows: ReadonlyArray<Pick<SolveRow, "usd" | "brain">>, exam: CostPerTurn): CostPerTurn {
+  return solveCostOf(rows, SOLVE_COST_MIN_ROWS) ?? (exam.src !== "none" ? exam : (() => { const f = solveCostOf(rows, SOLVE_COST_FEW_ROWS); return f ? { ...f, few: true } : exam; })());
 }
 /** 晩の見込み: 番の数×1番の実額（中央・高め p90）と、係の上限（--cap-usd）の目安＝高めの 1.25倍を 0.1 刻みで上へ（最低 $0.5） */
 export function planCostOf(picks: number, c: CostPerTurn): { usd: number | null; hi: number | null; capUsd: number | null } {

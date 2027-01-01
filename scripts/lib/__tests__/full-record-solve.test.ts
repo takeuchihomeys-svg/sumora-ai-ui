@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   FULL_RECORD_SOLVE_VERSION, SOLVE_CAP_DEFAULT, SOLVE_CAP_ENV, SOLVE_CAP_MAX, SOLVE_NIGHT_ENV, SOLVE_SUMMARY_FILE, FULL_RECORD_SUMMARY_FILE,
   agreeOfRow, brainRoutesOf, costPerTurnOf, flagYardOf, fullRecordMorningLines, latestSolvedOf, learnableRowsOf, parseSolveLines, planCostOf,
-  routeAgreeMorningLine, solveAgreeOf, solveBrainOf, solveCapOf, solveCostOf, solveEligible, solveGoldOf, solveGroupOf, solveKeyOf, solveMorningLine,
+  routeAgreeMorningLine, solveAgreeOf, solveBrainOf, solveCapOf, solveCostOf, solveCostPickOf, SOLVE_COST_MIN_ROWS, SOLVE_COST_FEW_ROWS, solveEligible, solveGoldOf, solveGroupOf, solveKeyOf, solveMorningLine,
   solveNightGuardOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf, rebuildableOf, parseNowButtonLines, withNowButtonActs, readNowButtonActs, NOW_BUTTON_TURNS_FILE,
   NOW_BUTTON_SUMMARY_FILE, nowButtonMorningLineOf,
   type ExamCostSample, type SolveRow, type SolveTurnIn,
@@ -234,6 +234,22 @@ t("費用の見込み: DeepSeek のブレインの段だけ・OpenAI の目と�
   assert.deepEqual(planCostOf(10, { perTurn: null, p90: null, runs: 0, rows: 0, src: "none", labels: [] }), { usd: null, hi: null, capUsd: null });
   assert.equal(planCostOf(2, { perTurn: 0.01, p90: 0.01, runs: 1, rows: 5, src: "exam", labels: [] }).capUsd, 0.5, "最低 $0.5");
   assert.equal(solveCostOf(Array.from({ length: 19 }, () => ({ usd: 0.02, brain: null }))), null, "この回の行は20行から");
+  // 2027-01-02 作業員W2（統括役「DeepSeek の回の見込みが —・上限が既定 $0.5」・KB 84c4a643）: 行が少なくても過去の試験の実額が無ければ行を使う（少ない印つき）
+  const none = { perTurn: null, p90: null, runs: 0, rows: 0, src: "none" as const, labels: [] };
+  const exam = { perTurn: 0.05, p90: 0.08, runs: 3, rows: 30, src: "exam" as const, labels: ["a"] };
+  const few = Array.from({ length: SOLVE_COST_MIN_ROWS - 1 }, (_, i) => ({ usd: 0.01 + i * 0.001, brain: null }));
+  const pk = solveCostPickOf(few, none);
+  assert.deepEqual([pk.src, pk.few, pk.rows, pk.perTurn], ["solves", true, SOLVE_COST_MIN_ROWS - 1, 0.019]);
+  assert.equal(solveCostPickOf(few, exam), exam, "過去の試験の回があればそちらが先（少ない行より）");
+  assert.equal(solveCostPickOf([...few, { usd: 0.5, brain: null }], exam).src, "solves", "20行あれば行が先");
+  assert.equal(solveCostPickOf([...few, { usd: 0.5, brain: null }], exam).few, undefined);
+  assert.equal(SOLVE_COST_FEW_ROWS, 5);
+  assert.equal(solveCostPickOf(few.slice(0, 4), none), none, "少なすぎる行（4行）は使わない");
+  assert.equal(solveCostPickOf(few.slice(0, 5), none).src, "solves");
+  for (const fn of ["full-record-solve.ts", "full-record-solve-build.ts"]) {
+    const src = readFileSync(join(__dirname, "..", "..", fn), "utf8");
+    assert.ok(/solveCostPickOf\(/.test(src) && !/solveCostOf\(readSolveRows|solveCostOf\(rows\) \?\?/.test(src), `${fn} は選びの関数を通す`);
+  }
   assert.equal(solveCostOf(Array.from({ length: 20 }, (_, i) => ({ usd: 0.02 + i * 0.001, brain: null })))?.src, "solves");
 });
 

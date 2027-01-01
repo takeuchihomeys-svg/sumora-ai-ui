@@ -19,6 +19,7 @@ import { SOLVE_COMPOSE_READ, SOLVE_ITEMS, SOLVE_ITEM_NOTE, solveMorningLine, sol
 import { solveBlockedOf, solveBlockedOfLog, solveBlockedTagsOf } from "../full-record-solve-night";
 import { installBlockedRecord, writeBlockedRecord, TEST_BLOCKED_KEY } from "../exam-blocked-record"; // brain-exam の書き手 → --collect の読み手の約束を1つの試験で
 import { tmpdir } from "node:os";
+import { solveGoldShapeOf, solveGoldShapesOf, solveItemShapeOf, type SolveGoldShape } from "../full-record-solve-both"; // 2027-01-02 作業員W2（#2247 ②）
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -561,6 +562,46 @@ t("積む1行に竹内さんの足しを写す: OpenAI の回だけ・数の値�
   assert.ok(fb.indexOf("writeFileSync(af, addLine") > fb.indexOf("const addLine"), "書くのは出す1行と同じ字");
   assert.ok(fb.indexOf("if (!guard.ok || !spareOk)") < fb.indexOf("const addLine"), "断られた時は1行を出さず置き場にも書かない");
   assert.match(fb, /const copyPart = cp\.part;/); assert.match(fb, /solveRunFileOf\(root, night, copyFrom, copyPart\)/);
+});
+
+// 2027-01-02 作業員W2（#2247 ②）: ブレインの組（答案の trace）・竹内さんの組（表の本線の行を お客様の束の最初の通 で結んだ写しを番の鍵で引く）・行の custAt
+t("#2247 行にする: 回の答案が組を1行でも記録していれば brain.tm（無い行は null＝組なし）・1行も無い回は欄なし・番の表に無い id の trace は数えない", () => {
+  const none = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  assert.ok(none.rows.every((r) => !r.brain || !("tm" in r.brain)), "記録の無い回は欄を持たない（古い答案と同じ形）");
+  const outside = RESULTS.map((r) => (r.id === "fr-261226-999" ? { ...r, trace: { two_message_plan_digest: "single:A" } } : r));
+  assert.ok(solveRowsOf(RUN, outside, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" }).rows.every((r) => !r.brain || !("tm" in r.brain)));
+  const withTm = RESULTS.map((r) => (r.id === items[0].id ? { ...r, trace: { two_message_plan_digest: "reply_first:R>A", conductor_order: "x" } } : r));
+  const out = solveRowsOf(RUN, withTm, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  const by = new Map(out.rows.map((r) => [r.key, r]));
+  assert.equal(by.get(items[0].key)!.brain!.tm, "reply_first:R>A");
+  assert.equal(by.get(items[1].key)!.brain!.tm, null, "記録した回で組の無い行は null");
+  assert.equal(by.get(items[5].key)!.brain, null, "解けなかった行は brain なしのまま");
+  assert.deepEqual(by.get(items[0].key)!.brain!.codes, none.rows.find((r) => r.key === items[0].key)!.brain!.codes, "道の札は変えない");
+});
+t("#2247 行にする: goldShapeOf を渡すと正解に竹内さんの組と結んだ表の鍵・渡さないと欄なし（今までの形）・行に番の表の custAt・読み直しで崩れない・形の違う欄は使わない", () => {
+  const out0 = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  assert.ok(out0.rows.every((r) => !("shape" in r.gold) && !("move" in r.gold)));
+  const burstFirst = new Date(Date.parse(items[0].custAt) - 5 * 60_000).toISOString(); // お客様の連投の最初の通（custAt より前）
+  const shapes = solveGoldShapesOf([{ conversation_id: items[0].conv + "-0000-4000-8000-000000000000", turn_at: burstFirst, act_kind: "both", writer: "takeuchi", shape: "RA" }]);
+  const byItem = new Map<string, SolveGoldShape>([[items[0].key, solveItemShapeOf(items[0], burstFirst, shapes)], [items[1].key, solveItemShapeOf(items[1], items[1].custAt, shapes)]]);
+  const out = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => solveGoldShapeOf(it, byItem) });
+  const by = new Map(out.rows.map((r) => [r.key, r]));
+  assert.deepEqual([by.get(items[0].key)!.gold.shape, by.get(items[0].key)!.gold.move, by.get(items[0].key)!.gold.shapeKey], ["RA", "both", `${items[0].conv.slice(0, 8)}|${Date.parse(burstFirst)}`]);
+  assert.deepEqual([by.get(items[1].key)!.gold.shape, by.get(items[1].key)!.gold.move, by.get(items[1].key)!.gold.shapeKey], [null, null, null], "結べない番は null（欄なしの古い行と分ける）");
+  assert.deepEqual([by.get(items[2].key)!.gold.shape, by.get(items[2].key)!.gold.shapeKey], [null, null], "写しに無い番も結べない扱い");
+  assert.ok(!("shapeWhy" in by.get(items[1].key)!.gold), "訳の無い結べない番は欄を持たない");
+  const nb = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => (it.key === items[3].key ? solveItemShapeOf(it, null, shapes) : { shape: null, move: null, key: null }) });
+  assert.equal(nb.rows.find((r) => r.key === items[3].key)!.gold.shapeWhy, "no_burst", "送信の直前がお客様の通でない番は訳を行に");
+  for (const r of out.rows) assert.equal(r.custAt, items.find((x) => x.key === r.key)!.custAt);
+  assert.deepEqual({ ...by.get(items[0].key)!.gold, shape: undefined, move: undefined, shapeKey: undefined }, { ...items[0].gold, shape: undefined, move: undefined, shapeKey: undefined }, "正解の道・種類・符号は変えない");
+  const back = parseSolveLines(out.rows.map((r) => JSON.stringify(r)).join("\n"));
+  assert.equal(back.bad, 0); assert.equal(back.rows[0].gold.move, out.rows[0].gold.move);
+  const base = JSON.parse(JSON.stringify(out.rows[0])) as Record<string, any>;
+  const bads = [
+    { ...base, gold: { ...base.gold, move: "x" } }, { ...base, gold: { ...base.gold, shape: 1 } },
+    { ...base, brain: { ...base.brain, tm: 3 } }, { ...base, custAt: "読めない" }, { ...base, gold: { ...base.gold, shapeKey: 5 } }, { ...base, gold: { ...base.gold, shapeWhy: "x" } },
+  ];
+  assert.equal(parseSolveLines(bads.map((x) => JSON.stringify(x)).join("\n")).bad, bads.length, "形の違う組の欄は使わない");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);
