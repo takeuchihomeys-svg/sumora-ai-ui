@@ -22,7 +22,8 @@
 //     守りは窓に --guards（既定 60）まで・上限の外の合っていた番は unpicked（種ができるまで分けていない扱い・問2 ア）。
 //   どの窓でも、竹内さんの番1つずつの行き先（問題・守り・訳付きの外し・held・unpicked）を表の窓の takeuchi に残す（物差し exam_takeuchi:coverage の分母と分子・scripts/audit-exam-takeuchi.ts）
 import { createClient } from "@supabase/supabase-js";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
@@ -37,6 +38,16 @@ const flag = (k: string) => args.includes(`--${k}`);
 const jstStart = (day: string) => new Date(Date.parse(`${day}T00:00:00+09:00`)).toISOString();
 const md = (day: string) => day.slice(5, 7) + day.slice(8, 10);
 export const TABLE_FILE = "scripts/brain-exam/realmiss-table.json";
+/** 一番新しい晩の組み方のファイル（<日>-plan.json）の main の組の上限・比・足した問題の額（読めなければ null・#2225 の晩の重さの下見） */
+export function latestNightPlanOf(dir: string): { night: string; mainCap: number | null; ratio: number | null; addedUsd: number | null } | null {
+  try {
+    const f = readdirSync(dir).filter((n) => /^\d{8}-plan\.json$/.test(n)).sort().pop();
+    if (!f) return null;
+    const p = JSON.parse(readFileSync(join(dir, f), "utf8")) as { night?: string; caps?: { main?: unknown }; onRatio?: { value?: unknown }; est?: { byPart?: { added?: { usd?: unknown } } } };
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return { night: p.night ?? f.slice(0, 8), mainCap: num(p.caps?.main), ratio: num(p.onRatio?.value), addedUsd: num(p.est?.byPart?.added?.usd) };
+  } catch { return null; }
+}
 
 async function main() {
   // 2027-01-01 統括役（#1428 ②・#2182 ④・#2160）: --roll＝窓を前の窓の翌日〜判定がそろった日にずらす（決まりは realmiss-table.rollWindowOf・朝の束で回す）。
@@ -213,21 +224,27 @@ async function main() {
   };
   if (tkHow.size) console.log(`  ${tkLine(tkRecOf(new Set(missKept.map((x) => x.meta.watchId)), new Set(guardsPicked.map((x) => x.meta.watchId)), new Map()))}（下見＝作る予定の形）`);
   if (writerMode) {
-    // 晩の上限（realmiss-table-run の既定 $10・2組・全部 on の比の既定）の中で、外れ（減らさない）の回がどれだけ重くなるか・今夜新しく作る問題の初めの晩の見込み
+    // 晩の上限の中で、外れ（減らさない）と足した問題（減らさない）の回がどれだけ重くなるか・今夜新しく作る問題の初めの晩の見込み。
+    //   上限・比・足した問題の額は一番新しい晩の組み方のファイル（<exam-cache>/realmiss-candidates/<日>-plan.json の caps.main・onRatio・est.byPart.added）＝係が本当に使った数。
+    //   無ければ realmiss-table-run の既定（$10・2組・比 1.3・足した問題 $0）
     const { PLAN_UNIT, PLAN_ON_RATIO_DEFAULT, groupCapsOf, stageWhyOf } = await import("./lib/realmiss-plan");
-    const caps = groupCapsOf(10, 2, PLAN_ON_RATIO_DEFAULT);
+    const { examCacheRoot } = await import("./lib/llm-cassette");
+    const lastPlan = latestNightPlanOf(join(examCacheRoot(), "realmiss-candidates"));
+    const ratio = lastPlan?.ratio ?? PLAN_ON_RATIO_DEFAULT;
+    const caps = { main: lastPlan?.mainCap ?? groupCapsOf(10, 2, ratio).main };
+    const addedUsd = lastPlan?.addedUsd ?? 0;
     const specAll = new Map(spec.map((s) => [s.id, s as unknown as { accept?: string[]; mustNot?: string[] }]));
     type RowLite = { id?: string; kind?: string; ai?: string[]; staff?: string[] };
     const otherMiss = Object.entries(prevTable.windows ?? {}).filter(([k]) => k !== windowKey).flatMap(([, w]) => ((w?.rows ?? []) as ReadonlyArray<RowLite>).filter((r) => r.kind === "miss"));
     const draftOf = (s: { accept?: string[]; mustNot?: string[] } | undefined, ai?: string[] | null, staff?: string[] | null) => stageWhyOf({ accept: s?.accept ?? [], mustNot: s?.mustNot ?? [] }, { ai: ai ?? null, staff: staff ?? null }).draft;
     const otherDraft = otherMiss.filter((r) => draftOf(specAll.get(String(r.id)), r.ai, r.staff)).length;
     const winDraft = missKept.filter((x) => draftOf(x.spec, x.meta.aiCodes, x.meta.staffCodes)).length;
-    const before = missNightLoadOf({ misses: otherMiss.length, draft: otherDraft, unit: PLAN_UNIT, mainCapUsd: caps.main });
-    const after = missNightLoadOf({ misses: otherMiss.length + missKept.length, draft: otherDraft + winDraft, unit: PLAN_UNIT, mainCapUsd: caps.main });
+    const before = missNightLoadOf({ misses: otherMiss.length, draft: otherDraft, unit: PLAN_UNIT, mainCapUsd: caps.main - addedUsd });
+    const after = missNightLoadOf({ misses: otherMiss.length + missKept.length, draft: otherDraft + winDraft, unit: PLAN_UNIT, mainCapUsd: caps.main - addedUsd });
     const fresh = [...missCapped.kept, ...guardsPicked.filter((x) => !x.mine)].filter((x) => !x.reuse);
     const freshDraft = fresh.filter((x) => draftOf(x.spec, x.meta.aiCodes, x.meta.staffCodes)).length;
-    const freshUsd = missNightLoadOf({ misses: fresh.length, draft: freshDraft, unit: PLAN_UNIT, mainCapUsd: caps.main }).usd * (1 + PLAN_ON_RATIO_DEFAULT);
-    console.log(`  晩の重さ（上限 $10・2組・main の組の上限 $${caps.main.toFixed(2)}）: 外れの回（減らさない）は今 ${otherMiss.length}問 $${before.usd.toFixed(2)} → 足した後 ${otherMiss.length + missKept.length}問 $${after.usd.toFixed(2)}${after.over ? `＝上限を越える（守りは全部次の晩へ・外れも途中で止まる）` : `（守りに回せる額 $${after.roomUsd.toFixed(2)}）`}`);
+    const freshUsd = missNightLoadOf({ misses: fresh.length, draft: freshDraft, unit: PLAN_UNIT, mainCapUsd: caps.main }).usd * (1 + ratio);
+    console.log(`  晩の重さ（${lastPlan ? `${lastPlan.night} の組み方` : "組み方のファイルなし＝既定 $10"}・main の組の上限 ${caps.main.toFixed(2)}・足した問題 ${addedUsd.toFixed(2)}・比 ${ratio}）: 外れの回（減らさない）は今 ${otherMiss.length}問 ${before.usd.toFixed(2)}${before.over ? "（今でも上限を越える）" : ""} → 足した後 ${otherMiss.length + missKept.length}問 ${after.usd.toFixed(2)}${after.over ? `＝上限を越える（守りは全部次の晩へ・外れも途中で止まる）` : `（守りに回せる額 ${after.roomUsd.toFixed(2)}）`}`);
     console.log(`  今夜新しく作る問題 ${fresh.length}（外れ ${missCapped.kept.filter((x) => !x.reuse).length}・守り ${fresh.length - missCapped.kept.filter((x) => !x.reuse).length}・下書きまで ${freshDraft}）＝写しを作る数・初めの晩の見込み 2組で $${freshUsd.toFixed(2)}`);
   }
   if (!flag("apply")) { console.log("\n（--apply で問題を作って spec.json に足す。今は書かない・--show で1番ずつの符号）"); return; }

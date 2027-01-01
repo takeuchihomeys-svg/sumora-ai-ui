@@ -1,13 +1,16 @@
 // 台帳 #2225（2027-01-01 作業員W2）: 竹内さんの全部の番を試験の正解に分けたか（scripts/lib/exam-takeuchi-coverage.ts）と、その台本のつなぎの試験。
 //   会話・本文は使わない（id は作った番号・場面は作った名）。実行: npx tsx scripts/lib/__tests__/exam-takeuchi-coverage.test.ts（偽の DB の env で）
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   capByThinScene, isClassified, isTakeuchiWindowKey, missNightLoadOf, nightOkJst, recordReachOf, RECORD_TURN_WINDOW_MS, rollWindowsOnly, TAKEUCHI_WINDOW_CAP,
   TAKEUCHI_WINDOW_SUFFIX, tableSceneCountsOf, takeuchiCoverageOf, takeuchiFreshDaysOf, takeuchiOutcomeOf, takeuchiQualityRows, takeuchiWindowRecOf,
   watchLabelOf, watchWriterOf, WRITER_SEND_WINDOW_MIN, writerSendWindowOf,
 } from "../exam-takeuchi-coverage";
 import { rollWindowOf } from "../realmiss-table";
+import { latestNightPlanOf } from "../../realmiss-table-build";
 
 let n = 0;
 const eq = <T>(a: T, b: T, m: string) => { assert.deepEqual(a, b, m); n++; };
@@ -92,6 +95,22 @@ eq(missNightLoadOf({ misses: 100, draft: 20, unit: { brain: 0.03, draft: 0.045 }
 eq(missNightLoadOf({ misses: 200, draft: 0, unit: { brain: 0.03, draft: 0.045 }, mainCapUsd: 4.35 }).over, true, "上限を越える");
 eq(missNightLoadOf({ misses: 3, draft: 9, unit: { brain: 0.03, draft: 0.045 }, mainCapUsd: 1 }).usd, 0.135, "下書きの数は外れの数を越えない");
 
+// 一番新しい晩の組み方のファイル（係が本当に使った上限・比・足した問題の額）
+const pd = mkdtempSync(join(tmpdir(), "tk-plan-"));
+try {
+  eq(latestNightPlanOf(join(pd, "none")), null, "置き場が無ければ null");
+  mkdirSync(join(pd, "d"));
+  eq(latestNightPlanOf(join(pd, "d")), null, "組み方のファイルが無ければ null");
+  writeFileSync(join(pd, "d", "20261230-plan.json"), JSON.stringify({ night: "2026-12-30", caps: { main: 2.5 }, onRatio: { value: 1.2 }, est: { byPart: { added: { usd: 1 } } } }));
+  writeFileSync(join(pd, "d", "20261231-plan.json"), JSON.stringify({ night: "2026-12-31", caps: { main: 2.98 }, onRatio: { value: 1.348 }, est: { byPart: { added: { usd: 1.14 } } } }));
+  writeFileSync(join(pd, "d", "20261231.json"), "{}");
+  eq(latestNightPlanOf(join(pd, "d")), { night: "2026-12-31", mainCap: 2.98, ratio: 1.348, addedUsd: 1.14 }, "一番新しい <日>-plan.json の数（候補のファイルは読まない）");
+  writeFileSync(join(pd, "d", "20270101-plan.json"), JSON.stringify({ caps: {} }));
+  eq(latestNightPlanOf(join(pd, "d")), { night: "20270101", mainCap: null, ratio: null, addedUsd: null }, "欄が無ければ null（既定を使う）");
+  writeFileSync(join(pd, "d", "20270102-plan.json"), "{");
+  eq(latestNightPlanOf(join(pd, "d")), null, "読めないファイルは null");
+} finally { rmSync(pd, { recursive: true, force: true }); }
+
 // ── 夜だけ ─────────────────────────────
 eq([nightOkJst(Date.parse("2027-01-01T13:00:00Z")), nightOkJst(Date.parse("2027-01-01T22:59:00Z")), nightOkJst(Date.parse("2027-01-01T07:00:00Z")), nightOkJst(Date.parse("2027-01-01T12:59:00Z"))], [true, true, false, false], "22時〜翌8時だけ（JST）");
 
@@ -117,6 +136,7 @@ ok(build.includes("`${md(since)}-${md(until)}${writerMode ? TAKEUCHI_WINDOW_SUFF
 ok(/if \(writerStopped && flag\("apply"\)\) throw/.test(build), "作り: messages を読み切れない晩は --apply しない");
 ok(/const missKept = writerMode \? \[\.\.\.missAll\.filter\(\(x\) => x\.mine\), \.\.\.missCapped\.kept\] : missAll;/.test(build), "作り: 上限は竹内さんの窓だけ・前に作った問題は上限に数えない・ふだんの窓は今まで通り");
 ok(build.includes("...(tkRec.turns ? { takeuchi: tkRec } : {})"), "作り: 表の窓に竹内さんの番の行き先を残す");
+ok(build.includes('latestNightPlanOf(join(examCacheRoot(), "realmiss-candidates"))') && build.includes("mainCapUsd: caps.main - addedUsd"), "作り: 晩の重さは係が使った組み方の上限から足した問題の額を引いて見る");
 ok(/tkHow\.get\(r\.id\) === "msg" \? \{ \.\.\.c, writerTakeuchi: true \} : c/.test(build), "作り: messages で決めた番は書き手の札が竹内さんになる");
 ok(/else for \(const r of allRows\) if \(!isTest\(r\.conversation_id\) && watchLabelOf\(r\.verdict_detail\) === "takeuchi"\) tkHow\.set/.test(build), "作り: ふだんの窓は札だけ（messages を読まない）・テストの会話は数えない");
 ok(/if \(!nightOkJst\(\)\) \{[^\n]*return; \}/.test(audit) && audit.includes('onConflict: "day,metric,scope"') && audit.includes('source: "scripts/audit-exam-takeuchi.ts"'), "数え: 夜だけ・quality_daily に upsert");
