@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   SOLVE_BUILD_SAMPLE_MAX, SOLVE_COLLECT_SKIP, SOLVE_DRAFT_ADDON_USD, SOLVE_DRAFT_BRAIN_AIX, SOLVE_PROBLEM_TYPE,
-  parseSolveRun, solveDraftWanted, solveExamArgsOf, solveLabelOf, solveProblemIdOf, solveQueueCmdOf, solveRowsOf, solveRunCostOf, solveRunItemOf,
+  parseSolveRun, solveDraftWanted, solveExamArgsOf, solveLabelOf, solveProblemIdOf, solveQueueCmdOf, solveRowsOf, solveRunCostOf, solveRunItemOf, solveCarryEnvOf, solveAddFileOf, solveLabelPartOf,
   solveSpecOf, solveSpecProblemOf, solveStaffTextsOf, solveTextOf, type SolveResultIn, type SolveRun,
 } from "../full-record-solve-night";
 import { FULL_RECORD_SOLVE_VERSION, agreeOfRow, parseSolveLines, solveAgreeOf, solveBrainOf, solveGoldOf, solveGroupOf, solveKeyOf, solveSummaryOf, type SolvePick, type SolveTurnIn } from "../full-record-solve";
@@ -19,6 +19,10 @@ import { SOLVE_COMPOSE_READ, SOLVE_ITEMS, SOLVE_ITEM_NOTE, solveMorningLine, sol
 import { solveBlockedOf, solveBlockedOfLog, solveBlockedTagsOf } from "../full-record-solve-night";
 import { installBlockedRecord, writeBlockedRecord, TEST_BLOCKED_KEY } from "../exam-blocked-record"; // brain-exam の書き手 → --collect の読み手の約束を1つの試験で
 import { tmpdir } from "node:os";
+import { solveGoldShapeOf, solveGoldShapesOf, solveItemShapeOf, type SolveGoldShape } from "../full-record-solve-both"; // 2027-01-02 作業員W2（#2247 ②）
+import { SOLVE_QUEUE_PRIORITY } from "../full-record-solve-night"; // 2027-01-02 作業員W2（#2249 ⑤）: 積む1行の並び
+import { nightOpenaiEyeJob } from "../exam-night-openai-eye";
+import { nightBaseJobDue } from "../exam-base-pin";
 
 let pass = 0, fail = 0;
 const t = (name: string, f: () => void) => { try { f(); pass++; console.log(`  ✓ ${name}`); } catch (e) { fail++; console.log(`  ✗ ${name}: ${(e as Error).message}`); } };
@@ -145,7 +149,16 @@ t("係の下ごしらえが解く回を拾う（構造・#1698 ①）: 積む1�
 });
 t("係の順番待ちの1行: 夜だけ・cmd・上限つき・DeepSeek だけの env・中の台本は scripts/ の .ts から始まる", () => {
   const c = solveQueueCmdOf(RUN, { cwd: "C:/wt/x", capUsd: 4.9 });
-  for (const x of ["--add", "--night", "--runner=cmd", "--cap-usd=4.9", "LLM_TEST_MODE=deepseek-all", "EXAM_OPENAI_SPARE=off", `--label=${RUN.label}`]) assert.ok(c.includes(x), x);
+  for (const x of ["--add", "--night", "--runner=cmd", "--cap-usd=4.9", "LLM_TEST_MODE=deepseek-all", "EXAM_OPENAI_SPARE=off", `--label=${RUN.label}`, "--priority=10"]) assert.ok(c.includes(x), x);
+  // 2027-01-02 作業員W2（#2249 ⑤）: 並びは毎晩の回（night-oa・night-base）の後ろ＝毎晩の回を作る関数が付ける並びより大きい（数を写さず、作る関数の答えと比べる）
+  const oaJob = nightOpenaiEyeJob({ id: "1", env: {} }, "2027-01-02", ["q001"], {}).job as { priority?: number } | null;
+  const baseJob = nightBaseJobDue(null, new Date("2027-01-02T12:30:00.000Z"), { cwd: "C:/wt/x" }).job as { priority?: number } | null; // JST 21:30
+  assert.ok(oaJob && typeof oaJob.priority === "number" && baseJob && typeof baseJob.priority === "number", "毎晩の回の並びが読める");
+  assert.ok(SOLVE_QUEUE_PRIORITY > oaJob!.priority! && SOLVE_QUEUE_PRIORITY > baseJob!.priority!, `積む1行 ${SOLVE_QUEUE_PRIORITY}・night-oa ${oaJob!.priority}・night-base ${baseJob!.priority}`);
+  assert.ok(new RegExp(`--priority=${SOLVE_QUEUE_PRIORITY}( |$)`).test(c) && (c.match(/--priority=/g) ?? []).length === 1, "積む1行の並びは1つ");
+  assert.ok(solveQueueCmdOf({ ...RUN, provider: "openai" as const, label: solveLabelOf(NIGHT, "openai") }, { cwd: "C:/wt/x", capUsd: 4 }).includes(`--priority=${SOLVE_QUEUE_PRIORITY}`), "OpenAI の回も同じ並び");
+  const cond = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
+  assert.ok(/if \(arg\("priority"\)\) \(base as Record<string, unknown>\)\.priority = Number\(arg\("priority"\)\);/.test(cond), "係が --priority を依頼に写す");
   // 2026-12-27（#1698・統括役 08:5x の決め ②）: 写しの日は晩（JST 4時をまたいでも同じ日・下ごしらえも同じ env）
   const env = /--env=(\S+)/.exec(c)?.[1] ?? "";
   assert.ok(env.split(",").includes(`EXAM_DB_SNAPSHOT_DAY=${RUN.night}`), env);
@@ -203,13 +216,13 @@ t("数え（朝の1行の元）: 文の欄は返信の番で測れた行だけ�
   assert.equal(s.items.text.k, 2);
 });
 
-t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試しだけ・書くのは置き場と番の表の2つ・spec と problems.json は書かない", () => {
+t("台本の配線（構造）: 作る台本は LLM を呼ばない・昼は試しだけ・書くのは置き場と番の表と積む1行の3つ・spec と problems.json は書かない", () => {
   const src = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n"); // 取り出しで CRLF になる手元（core.autocrlf）でも同じ
   assert.ok(!/setupLlmTest|llm-test-harness|deepseek-client|anthropic|embedding|generate-reply|llm-alt-provider|from "openai"|new OpenAI\(/i.test(src), "LLM・埋め込みの入口が無い（送り先の名の openai と余りの関所の読みは LLM を呼ばない）");
   assert.ok(src.indexOf("SOLVE_BUILD_SAMPLE_MAX") > 0 && src.indexOf("SOLVE_BUILD_SAMPLE_MAX)") < src.indexOf("createClient(url"), "昼の守りは DB の前");
   assert.equal(SOLVE_BUILD_SAMPLE_MAX, 5);
-  assert.equal((src.match(/writeFileSync\(/g) ?? []).length, 2);
-  assert.ok(/writeFileSync\(problemsFile,/.test(src) && /writeFileSync\(solveRunFileOf\(root, night, provider, part\),/.test(src));
+  assert.equal((src.match(/writeFileSync\(/g) ?? []).length, 3); // 2027-01-01 統括役（#2247）: 3つ目＝積む1行の置き場（add-<晩>.txt・solveAddFileOf）
+  assert.ok(/writeFileSync\(problemsFile,/.test(src) && /writeFileSync\(solveRunFileOf\(root, night, provider, part\),/.test(src) && /writeFileSync\(af, addLine/.test(src));
   // 送り先（B）: 守りか OpenAI の余りの関所が断ったら積む1行を出さない＝1行より前で止める・OpenAI の余りの関所は DB の読みだけ（中で読む）
   assert.ok(src.indexOf("if (!guard.ok || !spareOk)") > 0 && src.indexOf("if (!guard.ok || !spareOk)") < src.indexOf("solveQueueCmdOf(run, {"), "断られた時は1行の前で止める");
   assert.match(src, /await import\("\.\/lib\/exam-openai-spare-read"\)/);
@@ -537,6 +550,81 @@ t("台本の配線（構造・止めた名札）: --collect が <label>.blocked.
   assert.match(String(why(col.replace("if (!blk.has)", "if (true)"))), /無い時だけ/);
   assert.match(String(why(col.replace("...(blockedOf ? { blocked: blockedOf } : {})", ""))), /付け直しに名札/);
   assert.match(String(why(col.replace("if ((mm.has || blk.has) && existsSync(sf))", "if (mm.has && existsSync(sf))"))), /名札だけの記録/);
+});
+
+// 2027-01-01 統括役（#2247・KB 84c4a643 動線を整える）: 竹内さんの足しの env を積む1行に写す・1行を置き場にも残す
+t("積む1行に竹内さんの足しを写す: OpenAI の回だけ・数の値だけ・DeepSeek の回には付けない・作る台本が同じ口で写して置き場に書く", () => {
+  const env = { EXAM_OPENAI_NIGHT_CAP_USD: "50", EXAM_OPENAI_EXTRA_NIGHT_USD: "40.5", OTHER: "1" };
+  assert.deepEqual(solveCarryEnvOf(env, "openai"), { EXAM_OPENAI_NIGHT_CAP_USD: "50", EXAM_OPENAI_EXTRA_NIGHT_USD: "40.5" });
+  assert.deepEqual(solveCarryEnvOf(env, "deepseek"), {}, "DeepSeek の回は OpenAI の足しを持たない");
+  assert.deepEqual(solveCarryEnvOf({ EXAM_OPENAI_NIGHT_CAP_USD: "off", EXAM_OPENAI_EXTRA_NIGHT_USD: "0" }, "openai"), {}, "数でない・0 は写さない");
+  assert.deepEqual(solveCarryEnvOf({ EXAM_OPENAI_EXTRA_NIGHT_USD: "5,X=1" }, "openai"), {}, "区切りの字を混ぜた値は写さない（--env を壊さない）");
+  const o = solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4, carryEnv: solveCarryEnvOf(env, "openai") });
+  const envPart = /--env=(\S+)/.exec(o)?.[1] ?? "";
+  assert.ok(envPart.split(",").includes("EXAM_OPENAI_NIGHT_CAP_USD=50") && envPart.split(",").includes("EXAM_OPENAI_EXTRA_NIGHT_USD=40.5"), envPart);
+  assert.ok(envPart.split(",").includes("EXAM_PROVIDER_AUTO=on"), "送り先の env は残す");
+  const d = solveQueueCmdOf(RUN, { cwd: "C:/wt/x", capUsd: 0.5, carryEnv: { EXAM_OPENAI_EXTRA_NIGHT_USD: "50" } });
+  assert.ok(!d.includes("EXAM_OPENAI_EXTRA_NIGHT_USD"), "DeepSeek の回の1行には口で渡しても付けない");
+  assert.equal(solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4 }), solveQueueCmdOf(OA_RUN, { cwd: "C:/wt/x", capUsd: 4, carryEnv: {} }), "足しが無ければ今まで通り");
+  const root = "C:/r";
+  assert.ok(solveAddFileOf(root, "2027-01-01", "openai", "both1").replace(/\\/g, "/").endsWith("full-record-solve-openai/add-2027-01-01-both1.txt"));
+  assert.equal(join(solveAddFileOf(root, "2027-01-01", "openai"), ".."), join(solveRunFileOf(root, "2027-01-01", "openai"), ".."), "番の表と同じ置き場");
+  const fb = readFileSync(join(__dirname, "..", "..", "full-record-solve-build.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(fb, /const addLine = solveQueueCmdOf\(run, \{ cwd: fwd\(process\.cwd\(\)\), capUsd, carryEnv: solveCarryEnvOf\(process\.env, provider\) \}\);/);
+  assert.ok(fb.indexOf("writeFileSync(af, addLine") > fb.indexOf("const addLine"), "書くのは出す1行と同じ字");
+  assert.ok(fb.indexOf("if (!guard.ok || !spareOk)") < fb.indexOf("const addLine"), "断られた時は1行を出さず置き場にも書かない");
+  assert.match(fb, /const copyPart = cp\.part;/); assert.match(fb, /solveRunFileOf\(root, night, copyFrom, copyPart\)/);
+});
+
+// 2027-01-02 作業員W2（#2247 ②）: ブレインの組（答案の trace）・竹内さんの組（表の本線の行を お客様の束の最初の通 で結んだ写しを番の鍵で引く）・行の custAt
+t("#2247 行にする: 回の答案が組を1行でも記録していれば brain.tm（無い行は null＝組なし）・1行も無い回は欄なし・番の表に無い id の trace は数えない", () => {
+  const none = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  assert.ok(none.rows.every((r) => !r.brain || !("tm" in r.brain)), "記録の無い回は欄を持たない（古い答案と同じ形）");
+  const outside = RESULTS.map((r) => (r.id === "fr-261226-999" ? { ...r, trace: { two_message_plan_digest: "single:A" } } : r));
+  assert.ok(solveRowsOf(RUN, outside, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" }).rows.every((r) => !r.brain || !("tm" in r.brain)));
+  const withTm = RESULTS.map((r) => (r.id === items[0].id ? { ...r, trace: { two_message_plan_digest: "reply_first:R>A", conductor_order: "x" } } : r));
+  const out = solveRowsOf(RUN, withTm, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  const by = new Map(out.rows.map((r) => [r.key, r]));
+  assert.equal(by.get(items[0].key)!.brain!.tm, "reply_first:R>A");
+  assert.equal(by.get(items[1].key)!.brain!.tm, null, "記録した回で組の無い行は null");
+  assert.equal(by.get(items[5].key)!.brain, null, "解けなかった行は brain なしのまま");
+  assert.deepEqual(by.get(items[0].key)!.brain!.codes, none.rows.find((r) => r.key === items[0].key)!.brain!.codes, "道の札は変えない");
+});
+t("#2247 行にする: goldShapeOf を渡すと正解に竹内さんの組と結んだ表の鍵・渡さないと欄なし（今までの形）・行に番の表の custAt・読み直しで崩れない・形の違う欄は使わない", () => {
+  const out0 = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" });
+  assert.ok(out0.rows.every((r) => !("shape" in r.gold) && !("move" in r.gold)));
+  const burstFirst = new Date(Date.parse(items[0].custAt) - 5 * 60_000).toISOString(); // お客様の連投の最初の通（custAt より前）
+  const shapes = solveGoldShapesOf([{ conversation_id: items[0].conv + "-0000-4000-8000-000000000000", turn_at: burstFirst, act_kind: "both", writer: "takeuchi", shape: "RA" }]);
+  const byItem = new Map<string, SolveGoldShape>([[items[0].key, solveItemShapeOf(items[0], burstFirst, shapes)], [items[1].key, solveItemShapeOf(items[1], items[1].custAt, shapes)]]);
+  const out = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => solveGoldShapeOf(it, byItem) });
+  const by = new Map(out.rows.map((r) => [r.key, r]));
+  assert.deepEqual([by.get(items[0].key)!.gold.shape, by.get(items[0].key)!.gold.move, by.get(items[0].key)!.gold.shapeKey], ["RA", "both", `${items[0].conv.slice(0, 8)}|${Date.parse(burstFirst)}`]);
+  assert.deepEqual([by.get(items[1].key)!.gold.shape, by.get(items[1].key)!.gold.move, by.get(items[1].key)!.gold.shapeKey], [null, null, null], "結べない番は null（欄なしの古い行と分ける）");
+  assert.deepEqual([by.get(items[2].key)!.gold.shape, by.get(items[2].key)!.gold.shapeKey], [null, null], "写しに無い番も結べない扱い");
+  assert.ok(!("shapeWhy" in by.get(items[1].key)!.gold), "訳の無い結べない番は欄を持たない");
+  const nb = solveRowsOf(RUN, RESULTS, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => (it.key === items[3].key ? solveItemShapeOf(it, null, shapes) : { shape: null, move: null, key: null }) });
+  assert.equal(nb.rows.find((r) => r.key === items[3].key)!.gold.shapeWhy, "no_burst", "送信の直前がお客様の通でない番は訳を行に");
+  // 今夜の係から外した番（統括役 01/02 0時台の答え イ）: 結果の無い番のうち写しが no_burst の番は「外した」・ほかは「結果が無い」
+  const some = RESULTS.filter((r) => r.id !== items[3].id && r.id !== items[4].id);
+  const dr = solveRowsOf(RUN, some, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z", goldShapeOf: (it) => (it.key === items[3].key ? solveItemShapeOf(it, null, shapes) : { shape: null, move: null, key: null }) });
+  assert.equal(dr.skip[SOLVE_COLLECT_SKIP.dropped], 1); assert.ok(!dr.rows.some((r) => r.key === items[3].key));
+  assert.equal(dr.skip[SOLVE_COLLECT_SKIP.noResult], (solveRowsOf(RUN, some, { staffTextOf: staffOf, usdOf, nowIso: "2026-12-26T20:00:00.000Z" }).skip[SOLVE_COLLECT_SKIP.noResult] ?? 0) - 1, "写しの無い回は今まで通り全部「結果が無い」");
+  assert.equal(SOLVE_COLLECT_SKIP.dropped, "外した（no_burst・今夜の係から外した）");
+  // 写す比べの回の写す元の印
+  for (const [pv, pt] of [["openai", "both1"], ["deepseek", null], ["deepseek", "pair"]] as const) assert.deepEqual(solveLabelPartOf(solveLabelOf("2027-01-01", pv, pt)), { provider: pv, night: "2027-01-01", part: pt });
+  assert.equal(solveLabelPartOf("frs-oa-2027-1-01"), null);
+  const col = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(col.includes("const srcShf = !existsSync(ownShf) && cfp && cfp.provider === run.copiedFrom!.provider ? solveShapesFileOf(solveRunFileOf(root, cfp.night, cfp.provider, cfp.part)) : null;") && col.includes("parseSolveShapesFile(JSON.parse(readFileSync(shf, \"utf8\")), shLabel)"), "写しの無い写す比べの回は写す元の写しを写す元の印で読む");
+  for (const r of out.rows) assert.equal(r.custAt, items.find((x) => x.key === r.key)!.custAt);
+  assert.deepEqual({ ...by.get(items[0].key)!.gold, shape: undefined, move: undefined, shapeKey: undefined }, { ...items[0].gold, shape: undefined, move: undefined, shapeKey: undefined }, "正解の道・種類・符号は変えない");
+  const back = parseSolveLines(out.rows.map((r) => JSON.stringify(r)).join("\n"));
+  assert.equal(back.bad, 0); assert.equal(back.rows[0].gold.move, out.rows[0].gold.move);
+  const base = JSON.parse(JSON.stringify(out.rows[0])) as Record<string, any>;
+  const bads = [
+    { ...base, gold: { ...base.gold, move: "x" } }, { ...base, gold: { ...base.gold, shape: 1 } },
+    { ...base, brain: { ...base.brain, tm: 3 } }, { ...base, custAt: "読めない" }, { ...base, gold: { ...base.gold, shapeKey: 5 } }, { ...base, gold: { ...base.gold, shapeWhy: "x" } },
+  ];
+  assert.equal(parseSolveLines(bads.map((x) => JSON.stringify(x)).join("\n")).bad, bads.length, "形の違う組の欄は使わない");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);

@@ -24,6 +24,7 @@ import { BRAIN_USD_PER_REP, DRAFT_USD_PER_REP } from "./exam-plan";
 import { blockedTagOf } from "./exam-blocked-record";
 import { FULL_RECORD_SOLVE_VERSION, SOLVE_COMPOSE_READ, SOLVE_DIR, SOLVE_PART_RE, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, solvePartOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
 import type { BrainExamOutput } from "./brain-exam-score";
+import { solveTmOfTrace, solveTmTrackedOf, type SolveGoldShape } from "./full-record-solve-both";
 
 export const SOLVE_PROBLEM_TYPE = "全部の記録の解き直し";
 export const SOLVE_PROBLEM_SOURCE = "竹内さんの全部の記録（full-record/turns.jsonl・scripts/full-record-solve-build.ts・#1682 ②・#1835 ①）";
@@ -38,6 +39,11 @@ export const SOLVE_DRAFT_BRAIN_AIX = "ブレインが AIX";
  *   part（比べの回 pair 等）は印の後ろに付ける＝brain-exam の「同じ印の続きは前の送り先を継ぐ」に別の回が掛からない
  */
 export const solveLabelOf = (night: string, provider: SolveProvider = "deepseek", part?: string | null) => `${provider === "openai" ? "frs-oa" : "frs"}-${night}${part ? `-${part}` : ""}`;
+/** 番の表の印 → 送り先・晩・回の分け（solveLabelOf の逆・読めない印は null）。写す比べの回の copiedFrom.label から写す元の番の表を引く（2027-01-02 作業員W2・#2247） */
+export function solveLabelPartOf(label: string): { provider: SolveProvider; night: string; part: string | null } | null {
+  const m = /^(frs-oa|frs)-(\d{4}-\d{2}-\d{2})(?:-([a-z0-9]{1,12}))?$/.exec(String(label ?? ""));
+  return m ? { provider: m[1] === "frs-oa" ? "openai" : "deepseek", night: m[2], part: m[3] ?? null } : null;
+}
 /** 回の分け（比べの回 pair・本の回の続きなど・英小文字と数字 1〜12字）。空＝その晩の本の回。正本は ./full-record-solve（--plan の読み込みを増やさないため・2026-12-26 作業員W2 が移した） */
 export { SOLVE_PART_RE, solvePartOf }; // 上の import の名をそのまま出す（re-export だけでは下の parseSolveRun が読めない）
 const partTail = (part?: string | null) => (part ? `-${part}` : "");
@@ -45,6 +51,8 @@ const partTail = (part?: string | null) => (part ? `-${part}` : "");
 export const solveProblemIdOf = (night: string, i: number) => `fr-${night.replace(/-/g, "").slice(2)}-${String(i + 1).padStart(3, "0")}`;
 export const solveProblemsFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `problems-${night}${partTail(part)}.json`);
 export const solveRunFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `run-${night}${partTail(part)}.json`);
+/** 2027-01-01 統括役（#2247・KB 84c4a643 動線を整える）: 積む1行を画面だけでなく置き場にも残す（画面の切りや流れで失わない・人が写し直さない） */
+export const solveAddFileOf = (root: string, night: string, provider: SolveProvider = "deepseek", part?: string | null) => join(SOLVE_DIR(root, provider), `add-${night}${partTail(part)}.txt`);
 /** 置き場の番の表の名 → 晩と part（run-<晩>.json・run-<晩>-<part>.json・ほかは null） */
 export function solveRunNameOf(file: string): { night: string; part: string | null } | null {
   const m = /^run-(\d{4}-\d{2}-\d{2})(?:-([a-z0-9]{1,12}))?\.json$/.exec(file);
@@ -127,10 +135,30 @@ export function solveRunCostOf(items: ReadonlyArray<Pick<SolveRunItem, "draft">>
  *   2026-12-27（#1698・統括役 08:5x の決め ②）: env に写しの日 EXAM_DB_SNAPSHOT_DAY=<晩>。写しの日は JST 4時で変わる＝12/26 の晩は本の回・pair が 12-26、
  *   r1・r2（05:35〜）が 12-27 で流れた。晩の全部の回と下ごしらえを同じ写しの日にする（下ごしらえで作った頼みの日と流す回の日をずらさない）
  */
-export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider" | "night">, o: { cwd: string; capUsd: number; owner?: string }): string {
+/**
+ * 積む1行の並び（係の --priority・小さいほど先・既定 5）。2027-01-02 作業員W2（#2249 ⑤・統括役 01/02 0時台）: 毎晩の OpenAI の2つ目の目（night-oa・8）と夜の基準（night-base・9）の後ろ。
+ *   既定の 5 だと大きい解き直しの回が毎晩の回より先に流れ、先に $30 前後を使うと毎晩の回が自分の上限 $10 を越えたと見て回の頭で止まる恐れ（01/01 の晩の8本は統括役が手で 10 にした）。
+ *   係は待った時間で並びを下げる（6時間ごとに 1・exam-conductor-core の effectivePriority）＝毎晩の回より6時間以上前に積むと同じ並びになる（晩に積む物）
+ */
+export const SOLVE_QUEUE_PRIORITY = 10;
+export function solveQueueCmdOf(run: Pick<SolveRun, "label" | "problemsFile" | "items" | "provider" | "night">, o: { cwd: string; capUsd: number; owner?: string; carryEnv?: Readonly<Record<string, string>> }): string {
   const inner = solveExamArgsOf(run).join(" ").replace(/"/g, '\\"');
-  const env = Object.entries({ ...solveNightEnvOf(rowProviderOf(run)), EXAM_DB_SNAPSHOT_DAY: run.night }).map(([k, v]) => `${k}=${v}`).join(",");
-  return `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --night --runner=cmd --label=${run.label} --owner=${o.owner ?? "作業員W2"} --cwd="${o.cwd}" --cap-usd=${o.capUsd} --env=${env} --cmd="${inner}"`;
+  const carry = rowProviderOf(run) === "openai" ? (o.carryEnv ?? {}) : {};
+  const env = Object.entries({ ...solveNightEnvOf(rowProviderOf(run)), EXAM_DB_SNAPSHOT_DAY: run.night, ...carry }).map(([k, v]) => `${k}=${v}`).join(",");
+  return `npx tsx --env-file=.env.local scripts/exam-conductor.ts --add --night --runner=cmd --label=${run.label} --owner=${o.owner ?? "作業員W2"} --cwd="${o.cwd}" --cap-usd=${o.capUsd} --priority=${SOLVE_QUEUE_PRIORITY} --env=${env} --cmd="${inner}"`;
+}
+
+/**
+ * 2027-01-01 統括役（#2247・KB 84c4a643・efe7e41d）: 竹内さんの OpenAI の足し（EXAM_OPENAI_EXTRA_NIGHT_USD）と晩の上限（EXAM_OPENAI_NIGHT_CAP_USD）を、
+ *   作る時の env に付けていれば積む1行の env にも写す。brain-exam は回の頭でも余りの関所（EXAM_PROVIDER_AUTO=on）を通すので、積む時だけ足しがあっても
+ *   回の頭で「今夜の残り $0」と止まる（01/01 の晩は手で書き足した）。OpenAI の回だけ・数の値だけ（0 より大きい数・それ以外は写さない）。env は書き換えない（その回の1行に付けるだけ）。
+ */
+export const SOLVE_CARRY_ENV_NAMES = ["EXAM_OPENAI_NIGHT_CAP_USD", "EXAM_OPENAI_EXTRA_NIGHT_USD"] as const;
+export function solveCarryEnvOf(env: Readonly<Record<string, string | undefined>>, provider: SolveProvider): Record<string, string> {
+  if (provider !== "openai") return {};
+  const out: Record<string, string> = {};
+  for (const k of SOLVE_CARRY_ENV_NAMES) { const v = String(env[k] ?? "").trim(); if (/^\d+(\.\d+)?$/.test(v) && Number(v) > 0) out[k] = v; }
+  return out;
 }
 
 // ─── 行にする ───────────────────────────────────────────────────────────────────
@@ -155,9 +183,13 @@ export type SolveResultIn = {
   id: string; rep?: number | null; model?: string | null; brain?: Record<string, unknown> | null; error?: string | null; draft?: (NonNullable<SolveDraftIn> & { code?: string | null }) | null; draftSkippedNote?: string | null;
   /** brain-exam の答案の送り先の版（examProfileVersions・OpenAI の係だけ版が入る・DeepSeek は null）。無い＝古い答案＝番の表の送り先を信じる */
   profiles?: { brain?: string | null; writer?: string | null } | null;
+  /** 2027-01-02 作業員W2（#2247）: 答案の trace（brain-exam の TRACE_KEYS・two_message_plan_digest＝ブレインの組）。無い＝古い答案 */
+  trace?: Record<string, unknown> | null;
 };
 export const SOLVE_COLLECT_SKIP = {
   noResult: "結果が無い（次の晩に選び直す）",
+  /** 2027-01-02 作業員W2（#2247・統括役 01/02 0時台「items に結果の無い番（外した番）を 外した（no_burst・今夜の係から外した）の訳で数える」）: 表の写しで no_burst の番に結果が無い時 */
+  dropped: "外した（no_burst・今夜の係から外した）",
   sameNight: "同じ晩の行がもうある",
   notInRun: "番の表に無い id の結果",
   otherProvider: "答案の送り先が番の表と違う（混ぜない）",
@@ -313,8 +345,11 @@ const optList = <K extends "matMissNames" | "blocked">(k: K, v: string[] | null)
  *   文は竹内さんが返信した番だけ（solveTextOf）・返信の型は下書きの closeKindOf・費用は問題ごとの実額（cost.json の byTag）。本文は行に入れない（札と数だけ）。
  *   matMissOf（12/27 #1698）: 材料の欠けの記録がある回だけ渡す＝行に matMiss（欠けた回・0＝欠けなし）。渡さない＝記録なし＝行に欄を持たない（今までの形）
  *   matMissNamesOf・blockedOf（12/27 #1698・#1835）: 欠けた読みの名・止めた名札。null を返す問題は欄を持たない（記録なし）
+ *   2027-01-02 作業員W2（#2247 ②）: ブレインの組＝答案の trace.two_message_plan_digest を brain.tm に（回の答案が1行でも組を記録していれば、無い行は null＝組なし・
+ *   1行も無い回は欄を持たない＝記録なし）。goldShapeOf を渡すと正解に竹内さんの組（gold.shape・gold.move・gold.shapeKey＝表の本線の行・写しの台本がお客様の束の最初の通で結ぶ）。行に custAt（番の表の値）。
+ *   結果の無い番のうち写しが no_burst の番は「外した」（今夜の係から外した・#2247 イ）・ほかは「結果が無い」
  */
-export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
+export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null; goldShapeOf?: ((it: SolveRunItem) => SolveGoldShape) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
   const skip: Record<string, number> = {}, text: Record<string, number> = {};
   const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
   const provider = rowProviderOf(run);
@@ -322,6 +357,7 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
   const have = new Set((o.existing ?? []).filter((r) => r.night === run.night && rowProviderOf(r) === provider).map((r) => r.key));
   const firstOf = new Map<string, SolveResultIn>();
   const inRun = new Set(run.items.map((x) => x.id));
+  const tmTracked = solveTmTrackedOf(results.filter((r) => inRun.has(r.id)));
   for (const r of [...results].sort((a, b) => (Number(a.rep) || 1) - (Number(b.rep) || 1))) {
     if (!inRun.has(r.id)) { bump(skip, SOLVE_COLLECT_SKIP.notInRun); continue; }
     if (!resultProviderOk(provider, r)) { bump(skip, SOLVE_COLLECT_SKIP.otherProvider); continue; }
@@ -330,14 +366,16 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
   const rows: SolveRow[] = [];
   for (const it of run.items) {
     const r = firstOf.get(it.id);
-    if (!r) { bump(skip, SOLVE_COLLECT_SKIP.noResult); continue; }
+    const gs = o.goldShapeOf ? o.goldShapeOf(it) : null;
+    if (!r) { bump(skip, gs?.why === "no_burst" ? SOLVE_COLLECT_SKIP.dropped : SOLVE_COLLECT_SKIP.noResult); continue; }
     if (have.has(it.key)) { bump(skip, SOLVE_COLLECT_SKIP.sameNight); continue; }
-    const brain = r.error ? null : solveBrainOf((r.brain ?? null) as unknown as BrainExamOutput | null);
+    const brain0 = r.error ? null : solveBrainOf((r.brain ?? null) as unknown as BrainExamOutput | null);
+    const brain = brain0 && tmTracked ? { ...brain0, tm: solveTmOfTrace(r.trace) } : brain0;
     const draftText = String(r.draft?.text ?? "").trim();
     const tx = brain ? solveTextOf(it.gold, r.draft ?? null, solveStaffTextsOf(o.staffTextOf(it.id)), { skippedNote: r.draftSkippedNote ?? null }) : null;
     if (it.gold.route === "reply") bump(text, tx ?? "測れない");
     rows.push({
-      v: FULL_RECORD_SOLVE_VERSION, key: it.key, conv: it.conv, night: run.night, at: o.nowIso, ref: run.ref, scene: it.scene, gold: it.gold, brain,
+      v: FULL_RECORD_SOLVE_VERSION, key: it.key, conv: it.conv, night: run.night, at: o.nowIso, ref: run.ref, scene: it.scene, gold: gs ? { ...it.gold, shape: gs.shape, move: gs.move, shapeKey: gs.key ?? null, ...(gs.why ? { shapeWhy: gs.why } : {}) } : it.gold, brain, custAt: it.custAt,
       replyKind: brain && draftText ? closeKindOf(draftText) : null, text: tx, err: r.error ? String(r.error).slice(0, 120) : brain ? null : "答案が無い",
       // 道の札: brain-exam の model は OpenAI の回も deepseek-all のまま＝OpenAI の回はブレインの版を札に（朝の「道」を読み違えない）
       usd: o.usdOf(it.id), model: provider === "openai" ? `openai:${String(r.profiles?.brain ?? "?")}` : r.model ?? null, provider,

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import {
   FULL_RECORD_SOLVE_VERSION, SOLVE_CAP_DEFAULT, SOLVE_CAP_ENV, SOLVE_CAP_MAX, SOLVE_NIGHT_ENV, SOLVE_SUMMARY_FILE, FULL_RECORD_SUMMARY_FILE,
   agreeOfRow, brainRoutesOf, costPerTurnOf, flagYardOf, fullRecordMorningLines, latestSolvedOf, learnableRowsOf, parseSolveLines, planCostOf,
-  routeAgreeMorningLine, solveAgreeOf, solveBrainOf, solveCapOf, solveCostOf, solveEligible, solveGoldOf, solveGroupOf, solveKeyOf, solveMorningLine,
+  routeAgreeMorningLine, solveAgreeOf, solveBrainOf, solveCapOf, solveCostOf, solveCostPickOf, SOLVE_COST_MIN_ROWS, SOLVE_COST_FEW_ROWS, solveEligible, solveGoldOf, solveGroupOf, solveKeyOf, solveMorningLine,
   solveNightGuardOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf, rebuildableOf, parseNowButtonLines, withNowButtonActs, readNowButtonActs, NOW_BUTTON_TURNS_FILE,
   NOW_BUTTON_SUMMARY_FILE, nowButtonMorningLineOf,
   type ExamCostSample, type SolveRow, type SolveTurnIn,
@@ -18,6 +18,7 @@ import {
 } from "../full-record-solve";
 import { solveRowMatMissed } from "../full-record-solve"; // 2026-12-27 作業員W2（#1698）: 材料が欠けた答えの行
 import { wilson } from "../prod-yardstick";
+import { isBothMoves, readFullRecordTurns, FULL_RECORD_TURNS_FILE, solveBothTurnsOf, SOLVE_BOTH_DROP_JA } from "../full-record-solve"; // 2027-01-01 統括役（#2247）: 返信＋AIX の番
 import type { BrainExamOutput } from "../brain-exam-score";
 
 let pass = 0, fail = 0;
@@ -233,6 +234,22 @@ t("費用の見込み: DeepSeek のブレインの段だけ・OpenAI の目と�
   assert.deepEqual(planCostOf(10, { perTurn: null, p90: null, runs: 0, rows: 0, src: "none", labels: [] }), { usd: null, hi: null, capUsd: null });
   assert.equal(planCostOf(2, { perTurn: 0.01, p90: 0.01, runs: 1, rows: 5, src: "exam", labels: [] }).capUsd, 0.5, "最低 $0.5");
   assert.equal(solveCostOf(Array.from({ length: 19 }, () => ({ usd: 0.02, brain: null }))), null, "この回の行は20行から");
+  // 2027-01-02 作業員W2（統括役「DeepSeek の回の見込みが —・上限が既定 $0.5」・KB 84c4a643）: 行が少なくても過去の試験の実額が無ければ行を使う（少ない印つき）
+  const none = { perTurn: null, p90: null, runs: 0, rows: 0, src: "none" as const, labels: [] };
+  const exam = { perTurn: 0.05, p90: 0.08, runs: 3, rows: 30, src: "exam" as const, labels: ["a"] };
+  const few = Array.from({ length: SOLVE_COST_MIN_ROWS - 1 }, (_, i) => ({ usd: 0.01 + i * 0.001, brain: null }));
+  const pk = solveCostPickOf(few, none);
+  assert.deepEqual([pk.src, pk.few, pk.rows, pk.perTurn], ["solves", true, SOLVE_COST_MIN_ROWS - 1, 0.019]);
+  assert.equal(solveCostPickOf(few, exam), exam, "過去の試験の回があればそちらが先（少ない行より）");
+  assert.equal(solveCostPickOf([...few, { usd: 0.5, brain: null }], exam).src, "solves", "20行あれば行が先");
+  assert.equal(solveCostPickOf([...few, { usd: 0.5, brain: null }], exam).few, undefined);
+  assert.equal(SOLVE_COST_FEW_ROWS, 5);
+  assert.equal(solveCostPickOf(few.slice(0, 4), none), none, "少なすぎる行（4行）は使わない");
+  assert.equal(solveCostPickOf(few.slice(0, 5), none).src, "solves");
+  for (const fn of ["full-record-solve.ts", "full-record-solve-build.ts"]) {
+    const src = readFileSync(join(__dirname, "..", "..", fn), "utf8");
+    assert.ok(/solveCostPickOf\(/.test(src) && !/solveCostOf\(readSolveRows|solveCostOf\(rows\) \?\?/.test(src), `${fn} は選びの関数を通す`);
+  }
   assert.equal(solveCostOf(Array.from({ length: 20 }, (_, i) => ({ usd: 0.02 + i * 0.001, brain: null })))?.src, "solves");
 });
 
@@ -600,6 +617,54 @@ t("材料が欠けた答えの行（送り先の比べ）: どちらかが欠け
   assert.equal(p.n, 1); assert.deepEqual(p.keys, [solveKeyOf(a)]);
   const dsMiss = solvePairOf(ds.map((r) => ({ ...r, matMiss: 2 })), oa);
   assert.equal(dsMiss.n, 0, "DeepSeek の側が欠けても比べない");
+});
+
+// ── 2027-01-01 統括役（台帳 #2247・KB 6947f240）: 返信＋AIX の番だけを選ぶ（--both）・答案に組を残す ──
+t("isBothMoves: 返信の送信と AIX の押しが両方 1 以上の番だけ", () => {
+  assert.equal(isBothMoves({ sent_line: 1, pressed_aix: 2 }), true);
+  assert.equal(isBothMoves({ sent_line: 0, pressed_aix: 2 }), false);
+  assert.equal(isBothMoves({ sent_line: 3, pressed_aix: 0 }), false);
+  assert.equal(isBothMoves(null), false);
+  assert.equal(isBothMoves({ sent_line: "2", pressed_aix: "1" }), true);
+});
+t("readFullRecordTurns: moves から both の印だけを残す（本文も moves も持たない）", () => {
+  const root = mkdtempSync(join(tmpdir(), "frs-both-"));
+  try {
+    const f = FULL_RECORD_TURNS_FILE(root);
+    mkdirSync(join(f, ".."), { recursive: true });
+    writeFileSync(f, [
+      JSON.stringify({ conv: "aaaaaaaa", at: "2026-09-01T00:00:00Z", scope: "in", moves: { sent_line: 1, pressed_aix: 1 } }),
+      JSON.stringify({ conv: "bbbbbbbb", at: "2026-09-02T00:00:00Z", scope: "in", moves: { sent_line: 0, pressed_aix: 1 } }),
+      JSON.stringify({ conv: "cccccccc", at: "2026-09-03T00:00:00Z", scope: "in", joined: "followup", moves: { sent_line: 1, pressed_aix: 1 } }),
+    ].join("\n"));
+    const { turns } = readFullRecordTurns(root);
+    assert.deepEqual(turns.map((x) => [x.conv, x.both === true]), [["aaaaaaaa", true], ["bbbbbbbb", false], ["cccccccc", true]]);
+    assert.ok(turns.every((x) => !("moves" in x)));
+    assert.deepEqual(turns.map((x) => x.joined ?? null), [null, null, "followup"], "切れの始まりを持つ（無い古い表は欄なし）");
+    assert.ok(!("joined" in turns[0]));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+// 2027-01-02 作業員W2（#2247・統括役の答え イ）: --plan --both から送信の直前がお客様の通でない番（追客・他の人の後の切れ）を外す
+t("--both の番: 返信＋AIX の番のうち追客・他の人の後の切れを外す・first と切れの印の無い番は残す（印なしは数える）・--both-followup で外さない・入力を書き換えない", () => {
+  const T = (conv: string, both: boolean, joined?: string | null) => ({ conv, at: "2026-09-01T00:00:00Z", scope: "in", ...(both ? { both: true } : {}), ...(joined !== undefined ? { joined } : {}) });
+  const xs = [T("a1", true, "first"), T("a2", true, "followup"), T("a3", true, "after_other"), T("a4", true), T("a5", false, "first"), T("a6", true, "followup"), T("a7", true, "weird")];
+  const before = JSON.stringify(xs);
+  const r = solveBothTurnsOf(xs);
+  assert.deepEqual(r.turns.map((x) => x.conv), ["a1", "a4", "a7"]);
+  assert.deepEqual([r.both, r.dropped, r.noJoined], [6, { followup: 2, after_other: 1 }, 2]);
+  const k = solveBothTurnsOf(xs, { keepFollowup: true });
+  assert.deepEqual(k.turns.map((x) => x.conv), ["a1", "a2", "a3", "a4", "a6", "a7"]);
+  assert.deepEqual(k.dropped, { followup: 0, after_other: 0 });
+  assert.equal(JSON.stringify(xs), before);
+  assert.ok(SOLVE_BOTH_DROP_JA.includes("送信の直前がお客様の通でない"));
+});
+t("つなぎ: --plan --both で返信＋AIX の番だけ（追客・他の人の後の切れは外す）・brain-exam の答案に組（two_message_plan_digest）と統括の順番を残す", () => {
+  const plan = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8");
+  assert.ok(plan.includes(`const bt = bothOnly ? solveBothTurnsOf(nbT.turns, { keepFollowup: flag("both-followup") }) : null;`) && plan.includes("const turns = bt ? bt.turns : nbT.turns;"), "--both は外す口を通す");
+  assert.ok(plan.includes("SOLVE_BOTH_DROP_JA") && /bothPick: \{ turns: bt\.turns\.length, both: bt\.both, dropped: bt\.dropped/.test(plan), "外した数を訳つきで出し、計画の写しにも残す");
+  const be = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8");
+  const keys = be.match(/const TRACE_KEYS = \[([^\]]*)\]/);
+  assert.ok(keys && /"two_message_plan_digest"/.test(keys[1]) && /"conductor_order"/.test(keys[1]), "TRACE_KEYS に組と順番");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);
