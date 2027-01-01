@@ -56,6 +56,7 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   found_gap_four_points: "owner_stalled", // 4点の無い閉じ＝持ち主に戻して4点を書く（#1601 ②）
   ledger_flow_balance: "owner_stalled", // 2027-01-01 統括役（#2233 S1）: 作る速さ > 閉じる速さ＝閉じる側の手が止まっている
   untouched_todo: "owner_stalled", // 2027-01-01 統括役（#2233 S1）: 一度も進まない未着手＝持ち主の手が止まっている
+  backlog_map: "owner_stalled", // 2027-01-01 統括役（#2234）: 待ち行列の閉じる側の手が止まっている・やめる道が無い
   close_line_gate: "owner_stalled", // 線なし・線に届かない閉じ＝持ち主が線を足す／段を戻す（#2093）
   brain_clock_timeout: "below_line", // 時間切れ 10% 超え（近い番の意見 88.9%）
   // 12/26 20:55: 柱の今の行に作業の前に読む決まりが付いていない＝決まりが行につながっていない（--ledger の3時間ごとにも付けるようにした）

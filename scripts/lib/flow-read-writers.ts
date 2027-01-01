@@ -39,6 +39,7 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "auto_stage_on", writer: "scripts/audit-night-results.ts", chain: "night", note: "nightResultsMorningArgs（晩の初めと朝の回）・段上げの時だけ行がある" },
   { head: "auto_stage_refusals", writer: "scripts/audit-night-results.ts", chain: "night", note: "nightResultsMorningArgs" },
   { head: "backdata", writer: "scripts/audit-backdata-daily.ts", chain: "morning", note: "BACKDATA_DAILY_MORNING_STEP（#1960）" },
+  { head: "backlog", writer: "scripts/self-improve.ts", chain: "self_improve", note: "放置の地図 backlog:<行列>（scripts/lib/backlog-map-run.ts を夜の回が import して流す・#2234・2027-01-01 統括役）" },
   { head: "brain", writer: "scripts/audit-ext-speed-daily.ts", chain: "self_improve", note: "brain:material_timeout:*（self-improve が import して流す）" },
   { head: "brain_dir_loss", writer: "scripts/audit-brain-direction-loss.ts", chain: "night", note: "qualityChainNightSteps" },
   { head: "budget", writer: "app/api/cron/ops-anomaly/route.ts", chain: "cron", note: "budget:month_sums（app/lib/llm-budget-route-server.ts の writeBudgetSnapshot）" },

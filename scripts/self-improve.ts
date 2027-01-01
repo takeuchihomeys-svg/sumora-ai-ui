@@ -321,6 +321,8 @@ async function main() {
   // 2 外れ: 自己改善の芯の4つの点検（竹内さん 11/21「土台・細分化・連携・統括の判断を自己改善の仕組で特に強化」・memory/self_improve_cycle_1121.md）
   //   ③ 連携が弱い（check-linkage）。①土台・②細分化・④統括の判断は順に足す。--only=core で2時間おきに軽く回す（統括役の見回り）
   const coreRows: Array<{ metric: string; value: number | null; n: number | null }> = [];
+  // 2027-01-01 統括役（#2234・#2233 S0）: 放置の地図の行（quality_daily backlog:<行列>・detail に7日の数）。夜の回だけ書く
+  const backlogRows: Array<{ day: string; metric: string; scope: string; value: number; n: number; detail: unknown }> = [];
   const coreFix: string[] = [];
   const ledger: FoundGap[] = []; // 穴の型③〜⑤の穴（--write の時に台帳へ・題で重ねない）
   let linkNextWhy = ""; // 2026-11-26 作業員A: 次に何をなぜ に連携の切れ目の1位
@@ -718,6 +720,18 @@ async function main() {
           if (mo.floating.length) coreFix.push(`宙に浮いた物差し ${mo.floating.length}族（新しい順の先頭 ${mo.floating[0].family}）→ 統括役が読む所か柱の子の行につなぐ・要らなければ書くのを止める（#1608）`);
         } else lines.push("- 宙に浮いた物差し（#1608 の2つ目）: quality_daily・台帳・コードのどれかが読めない（数えない）");
       } catch (e) { lines.push(`- 宙に浮いた物差し（#1608 の2つ目）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+      // 2027-01-01 統括役（台帳 #2234・#2233 S0・竹内さん 01/01 19〜20時台「土台作っていって強化していくように仕組みとしてちゃんとこだわって細部まで」
+      //   「第2の竹内とも協力して」「質を高くすることめがけて」・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図。待ち行列の正本の名簿（scripts/lib/backlog-queues.ts）の
+      //   行列ごとに 止まり・開いた・7日の入った／反映／やめた を数え（読むだけ・LLM 0・scripts/lib/backlog-map-run.ts）、quality_daily backlog:<行列> に書く（流れの点検 backlog_map が毎朝見る）
+      try {
+        const bm = await (await import("./lib/backlog-map-run")).backlogMapNow(sb as never, { nowMs: now, root: process.cwd() });
+        const bq = await import("./lib/backlog-queues");
+        lines.push(...bq.backlogMapLines(bq.BACKLOG_QUEUES, bm.snaps));
+        if (bm.failed.length) lines.push(`- 放置の地図: 読めなかった行列 ${bm.failed.join("・")}（地図では「数が無い」の赤）`);
+        backlogRows.push(...bq.backlogQualityRows(bm.snaps, jstDay(now)));
+        const growing = bm.snaps.filter((x) => x.created != null && x.reflected != null && x.dropped != null && x.created > x.reflected + x.dropped && (x.overRun ?? 0) >= bq.BACKLOG_OVERRUN_RED);
+        if (growing.length) coreFix.push(`放置が溜まる行列 ${growing.length}（${growing.map((x) => x.id).join("・")}）→ 第2の竹内の見立て（#2235）で閉じる順を決める（#2234）`);
+      } catch (e) { lines.push(`- 放置の地図（#2234）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
     } else lines.push("### 芯: 決めたのに入っていない（昼は回さない・夜の回で書く）");
     // 2026-12-11 作業員D（統括役の頼み・静かな網）: 段の表（rollout_overrides）にあるのに、コードが env だけで読む・空の表で読む＝表の段が本番に届かない名前。
     //   12/11 朝の台帳 on・本番 off の照らしで6本（表は all・本番は off）。読むのは表の名前と段・コード（app/lib・app/api）だけ（軽い）
@@ -1734,6 +1748,8 @@ async function main() {
       ...growthRows.map((r) => ({ day, metric: r.metric, scope: r.key === "writer_link" ? "all" : "takeuchi", value: r.value, n: r.n })),
       ...Object.entries(ed.features).map(([k, n]) => ({ day, metric: `growth:pickup_edit_feature:${k}`, scope: "takeuchi", value: n, n: null })),
       ...coreRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n })),
+      // 2027-01-01 統括役（#2234）: 放置の地図（backlog:<行列>）
+      ...backlogRows,
       ...puRows.map((r) => ({ day: jstDay(now - 86_400_000), metric: r.metric, scope: "all", value: r.value, n: r.n })),
       ...fillRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "all", value: r.value, n: r.n, ...(r.detail ? { detail: r.detail } : {}) })),
       ...flexRows.map((r) => ({ day: jstDay(now), metric: r.metric, scope: "takeuchi", value: r.value, n: r.n, ...(r.detail ? { detail: r.detail } : {}) })),

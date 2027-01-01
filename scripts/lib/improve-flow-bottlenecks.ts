@@ -66,6 +66,7 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapshot } from "./backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
 
@@ -133,6 +134,8 @@ export type FlowFacts = {
   ledgerBalance?: FlowBalance | null;
   /** 2027-01-01 統括役（#2233 S1）: 一度も進まないまま14日を越えた未着手 */
   untouchedTodo?: UntouchedTodo[] | null;
+  /** 2027-01-01 統括役（#2234）: 放置の地図（quality_daily backlog:* の行列ごとの一番新しい日と7日前の数）。読めなければ null・読んでいなければ undefined */
+  backlogMap?: { queues: ReadonlyArray<BacklogQueue>; latest: ReadonlyMap<string, BacklogDay>; weekAgo: ReadonlyMap<string, QueueSnapshot> } | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
@@ -1484,6 +1487,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["4ef50198", "c6a9eb08", "e5927f92"],
     ledgerItem: 2233,
     judge: (f) => untouchedVerdict(f.untouchedTodo),
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2234・#2233 S0・竹内さん 01/01 19〜20時台「これちゃんと土台作っていって強化していくように仕組みとしてちゃんとこだわって細部まで」
+    //   「第2の竹内とも協力してやっていくようにちゃんと仕組みとして土台強化しておいて。」「質を高くすることめがけて土台強化していくように」・KB 2fc83c3a・09fb006e・77a90990）:
+    //   実物（01/01 19時台）: AIX の提案 7日で入った 15・閉じた 0（点検の行が無かった）／弱い所の表 7日で閉じた 0／竹内さんの指摘 閉じた物は全部で 2（閉じる道が無い）。
+    //   点検の行は行列ごとにばらばらの形で、どこが溜まるかを一枚で見る所が無かった。名簿・数え・判定は scripts/lib/backlog-queues.ts（試験あり）・夜の数えは scripts/lib/backlog-map-run.ts（self-improve の夜の回）
+    id: "backlog_map",
+    label: "放置の地図: どの待ち行列も閉じる速さが入る速さに追いつき、止まりが7日で減り、やめる・閉じる道がある",
+    must: "名簿（scripts/lib/backlog-queues.ts）の全部の行列が2日以内に quality_daily backlog:<行列> に数を書き、7日で閉じた（反映＋理由つきでやめた）が入った数に追いつく（作る＞閉じるが2日続かない）・止まりが7日前より減っている（0 は可）・やめる道がある（無い行列は道を作る台帳の行が進む）・名簿に無い状態が表に無い",
+    owner: "統括役（#2234）・行列ごとの持ち主",
+    next: "赤の行列の順（名簿の順＝質への効き目の順）に: 第2の竹内の見立て（#2235・scripts/backlog-st2.ts --queue=<行列> --out）で 残す／束ねる／やめる／聞く を出し、分かる物は統括役が閉じる（証拠の id を行に書く）・仮説は戻せる手だけ・分からない物と竹内さんの頼みは週1のまとめた選択式（#2227）。やめる道の無い行列は名簿の gapItem の行を先に。数が無い・止まった＝朝の self-improve の夜の回の「放置の地図」の行を見る",
+    kb: ["2fc83c3a", "09fb006e", "77a90990"],
+    ledgerItem: 2234,
+    judge: (f) => f.backlogMap === undefined ? { state: "unknown", why: "放置の地図の数を読んでいない" } : f.backlogMap === null ? { state: "unknown", why: "quality_daily backlog:* を読めなかった" } : backlogMapVerdict(f.backlogMap.queues, f.backlogMap.latest, f.backlogMap.weekAgo, f.nowMs),
   },
   {
     // 2027-01-01 統括役（台帳 #2190 ②・竹内さん 01/01 2時台「外れてる部分や弱い部分とかをちゃんと深掘りして…絶対それするように、ちゃんと仕組みとして」・KB 0145d1dc）:

@@ -9,6 +9,7 @@ import { cronCadence } from "../stall-detectors";
 import { cronRouteLimits } from "../../check-improve-flow"; // 2026-12-31 統括役（#2165・cron_near_limit）: cron の上限の秒・別の1行
 import { localDsBalanceFacts } from "../../check-improve-flow"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の線の事実（控えを読むだけ）・別の1行
 import { dsBalanceVerdict } from "../improve-flow-bottlenecks"; // 2027-01-01 作業員W2（#2199）
+import { BACKLOG_QUEUES, type BacklogQueue, type QueueSnapshot } from "../backlog-queues"; // 2027-01-01 統括役（#2234）: 放置の地図
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
@@ -71,6 +72,9 @@ const NO_SOURCE_YET = new Set([...EXAM_THINKING_PRINCIPLES.filter((p) => p.sourc
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
 const NOW = Date.parse("2026-12-23T02:00:00Z"); // JST 12/23 11:00
+// 2027-01-01 統括役（#2234）: 緑の放置の地図＝どの行列にもやめる道があり（道の無い行列は道ができた形にする）、今日の数で閉じる速さが追いついている
+const GREEN_BACKLOG_QUEUES: BacklogQueue[] = BACKLOG_QUEUES.map((q) => (q.drop.tool ? q : { ...q, drop: { ...q.drop, tool: "scripts/work-items.ts" } }));
+const greenSnap = (id: string): QueueSnapshot => ({ id, kind: "rows", open: 5, stalled: 0, created: 2, reflected: 2, dropped: 1, overRun: 0, oldestStalledDays: null });
 // 12/25 W2（#473）: 芯の物差しの日ごとの行（start の日から1日ずつ古く）
 const coreDays = (start: string, rows: number[]) => rows.map((n, i) => ({ day: new Date(Date.parse(`${start}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10), rows: n }));
 // 12/26 W2（#1887）: 問題集の欄の数（写す欄 6つと考え・gap は試す決めの足りない数）
@@ -108,6 +112,7 @@ const green: FlowFacts = {
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）
   untouchedTodo: [],
+  backlogMap: { queues: GREEN_BACKLOG_QUEUES, latest: new Map(GREEN_BACKLOG_QUEUES.map((q) => [q.id, { day: "2026-12-23", snap: greenSnap(q.id) }])), weekAgo: new Map() }, // 2027-01-01 統括役（#2234）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形
   weakLink: { active: 53, areas: 6, gaps: [] }, // 2026-12-26 統括役（#1837 ③）
@@ -2689,4 +2694,24 @@ t("流入と流出・未着手: 作る > 閉じる＝赤・一度も進まない
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/balance: ledgerFlowBalance\(data, nowMs\), untouched: untouchedTodos\(data, nowMs\)/.test(src), "台帳の頁の読み（pillarLedgerFacts）と同じ読みで数える＝新しい読みを足さない");
   assert.ok(/ledgerBalance: pillarLedger\?\.balance/.test(src) && /untouchedTodo: pillarLedger\?\.untouched/.test(src), "collectFlowFacts の facts に2つ");
+});
+
+t("放置の地図（#2234）: 数が新しく閉じる速さが追いつく＝緑・本番の名簿は指摘のやめる道が無い＝赤・入る＞閉じるが続く行列＝赤・読めない＝？・未着手の行のすぐ後・facts は本番の名簿で集める", () => {
+  assert.equal(st(green, "backlog_map").state, "ok", st(green, "backlog_map").why);
+  const real = st({ ...green, backlogMap: { ...green.backlogMap!, queues: BACKLOG_QUEUES } }, "backlog_map");
+  assert.equal(real.state, "bad");
+  assert.match(real.why, /竹内さんの指摘の帳面（owner_pointers）＝やめる・閉じる道が無い（#2237 で作る）/);
+  const grow = new Map(green.backlogMap!.latest);
+  grow.set("aix_suggestions", { day: "2026-12-23", snap: { ...greenSnap("aix_suggestions"), created: 15, reflected: 0, dropped: 0, overRun: 3 } });
+  const g = st({ ...green, backlogMap: { ...green.backlogMap!, latest: grow } }, "backlog_map");
+  assert.equal(g.state, "bad");
+  assert.match(g.why, /AIX の提案（AI提案タブ）＝7日で入った 15・閉じた 0/);
+  assert.match(g.why, /→#2238/, "赤は道を作る台帳の行に結ぶ");
+  assert.equal(st({ ...green, backlogMap: undefined }, "backlog_map").state, "unknown");
+  assert.equal(st({ ...green, backlogMap: null }, "backlog_map").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("backlog_map"), ids.indexOf("untouched_todo") + 1, "未着手の行のすぐ後");
+  assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "backlog_map")!.ledgerItem, 2234);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/backlogMap: await backlogMapFacts\(sb, nowMs\)/.test(src) && /queues: BACKLOG_QUEUES/.test(src), "facts は本番の名簿で集める");
 });
