@@ -8,5 +8,8 @@
  "BRAIN_THREE_LAYER": { "types": ["不安→次の手", "お客様の事情", "本質のasks取りこぼし"], "perType": 2 },
  "BRAIN_MAIN_POINT": { "types": ["複数の依頼", "本質のasks取りこぼし", "具体に答える"], "perType": 2 },
  "BRAIN_PLAN_AHEAD": { "types": ["約束の返信を先に", "決まった事", "出し切り"], "perType": 2, "repeat": 3 },
- "BRAIN_MATERIAL_PROVENANCE": { "types": ["決まった事", "何の日か", "本日の圧", "約束の返信を先に"], "perType": 2, "repeat": 3 }
+ "BRAIN_MATERIAL_PROVENANCE": { "types": ["決まった事", "何の日か", "本日の圧", "約束の返信を先に"], "perType": 2, "repeat": 3 },
+ "GENERAL_MOVEIN_ANSWER": {"types": ["一般的な事を保留しない", "手続きの質問", "入居日の確認", "竹内さんの一手（表から）"], "only": ["q065", "q490", "q375", "q588", "q893"]},
+ "PRORATED_TARGET_WIDE": {"types": ["AIXの種類", "返信かAIXか", "一般的な事を保留しない", "竹内さんの一手（表から）"], "only": ["q043", "q160", "q301", "q060", "q894"]},
+ "COST_Q_OTHER_UNSENT": {"types": ["本質のasks取りこぼし"], "only": ["q078"]}
 }

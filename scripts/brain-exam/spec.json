@@ -31562,5 +31562,111 @@
   },
   "id": "q889",
   "addedAt": "2027-01-01"
+ },
+ {
+  "conv": "d25e07d1-45f0-49fe-a021-d769be0def23",
+  "at": "2026-08-25T12:41:18.68+00:00",
+  "type": "竹内さんの一手（表から）",
+  "accept": [
+   "返信"
+  ],
+  "mustNot": [],
+  "why": "竹内さんの全部の記録の番（場面 question）: 物件を指さない「最短でいつ入居」の問いに、竹内さんの一手 reply:invite_apply。正解は竹内さんがした一手（手で作らない）。#2253 の5歩目・GENERAL_MOVEIN_ANSWER（#1335）の当て先（型の番を語で探した・LLM 0）",
+  "tags": [
+   "表から",
+   "表から:GENERAL_MOVEIN_ANSWER",
+   "竹内さんの番",
+   "書き手:竹内さん",
+   "場面:question",
+   "当て先:GENERAL_MOVEIN_ANSWER"
+  ],
+  "stage": "brain",
+  "source": "竹内さんの全部の番（full-record/turns.jsonl＋conductor_turn_vectors の近さ・scripts/exam-pick-turns.ts）・#2253 の5歩目（型の番を語で探した）",
+  "addedBy": "作業員W2 #2253 の5歩目",
+  "decisions": [
+   {
+    "kb": "a9f6477a",
+    "move": "返信",
+    "polarity": "allow",
+    "quote": "物件を指さない「最短でいつ入居できるか」は、その場で返信で目安を答える（探す・確かめるにしない）"
+   }
+  ],
+  "strategy": {
+   "leaf": "hf_invite",
+   "id": "hold_first",
+   "mode": "advance",
+   "push": "進める",
+   "hole": null,
+   "turn": 2,
+   "dMin": 2.5,
+   "record": "2027-01-01"
+  },
+  "station": "estimate",
+  "aimStation": "申込で押さえる",
+  "nextMoves": [
+   "reply:invite_apply",
+   "reply:answer"
+  ],
+  "outcome": {
+   "end": "申込",
+   "next": {
+    "kind": "内覧",
+    "h": 517.6
+   }
+  },
+  "id": "q893",
+  "addedAt": "2027-01-02"
+ },
+ {
+  "conv": "8b5a777e-e093-4074-bea2-210bd1083b0a",
+  "at": "2026-09-12T14:17:46.15+00:00",
+  "type": "竹内さんの一手（表から）",
+  "accept": [
+   "AIX:estimate_sheet",
+   "2段:estimate"
+  ],
+  "mustNot": [],
+  "why": "竹内さんの全部の記録の番（場面 question）: 日割の問いに、竹内さんの一手 aix:estimate_sheet。正解は竹内さんがした一手（手で作らない）。#2253 の5歩目・PRORATED_TARGET_WIDE（#1207）の当て先（型の番を語で探した・LLM 0）",
+  "tags": [
+   "表から",
+   "表から:PRORATED_TARGET_WIDE",
+   "竹内さんの番",
+   "書き手:竹内さん",
+   "場面:question",
+   "当て先:PRORATED_TARGET_WIDE"
+  ],
+  "stage": "brain",
+  "source": "竹内さんの全部の番（full-record/turns.jsonl＋conductor_turn_vectors の近さ・scripts/exam-pick-turns.ts）・#2253 の5歩目（型の番を語で探した）",
+  "addedBy": "作業員W2 #2253 の5歩目",
+  "decisions": [
+   {
+    "kb": "2c377b1d",
+    "move": "AIX:estimate_sheet",
+    "polarity": "allow",
+    "quote": "試験の問題集と物差しは竹内さんが今まで送った全部の記録（7/11〜）から作る・新しく足す物もそこで確かめる"
+   }
+  ],
+  "strategy": {
+   "leaf": "ec_sheet",
+   "id": "estimate_cheap",
+   "mode": "cheap",
+   "push": "進める",
+   "hole": null,
+   "turn": 16,
+   "dMin": 0,
+   "record": "2027-01-01"
+  },
+  "station": "estimate",
+  "aimStation": "見積",
+  "nextMoves": [
+   "aix:estimate_sheet",
+   "reply:invite_estimate"
+  ],
+  "outcome": {
+   "end": "止まった",
+   "next": null
+  },
+  "id": "q894",
+  "addedAt": "2027-01-02"
  }
 ]
