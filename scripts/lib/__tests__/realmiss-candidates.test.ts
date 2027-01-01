@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { assertNoExamTools, examToolWhy, EXAM_TOOL_SWITCHES, testGatedNear, candidatesOf, candTally, classifyCandidate, dropFingerprint, examRevertWhy, groupEnv, humanWaitWhy, ledgerNowLinesOf, pickHalf, pinStageEnv, readsName, tableStageCheck, withAlsoOn, withTableStages, type CandFacts, type CandIn } from "../realmiss-candidates";
 import { compareGroups, finalRouteOf, groupMismatchNotes, MAT_MISS_WHY, matMissWhyOf, NET_STOP_WHY, reportLines, rowVerdictOf, sumLine, stageDiffOf, STAGE_DIFF_WHY, tallyRows, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "../realmiss-compare";
 import { stageOf } from "../../../app/lib/rollout";
+import { withParentOffMarks, PARENT_OFF_WHY, type CandRow } from "../realmiss-candidates";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 /** 前の読み方（next_step の全文）で当たった言い方（realmiss-candidates の HUMAN_WAIT_RE と同じ字・#2264 の試験で「前は待ちだった」を確かめる） */
@@ -336,6 +337,20 @@ t("--also-on: 名前の形が違えば止める", (() => { try { withAlsoOn(base
   t("前の版の比べのファイル（netSide なし）は訳の文から組を読む", uncomparableOf({ pairs: [{ id: "x", move: "比べられない", why: `${NET_STOP_WHY}（両方・網で止まった回だけで数えられる回が無い）`, main: null, on: null }] }).net?.both === 1);
   const r3 = compareGroups({ table: tb, specs: sp, main: mainR, on: onR });
   t("netStop を渡さない＝今まで通り（網の訳なし）", r3.pairs.every((p) => !p.netSide) && r3.all.netStop.length === 0);
+}
+
+// 2027-01-02 作業員W1（統括役の決め #2267）: 親が組にも本番の on にも無い子に「測れない（親 X が off）」の印だけ・組の中身は変えない
+{
+  const row = (sw: string, o: Partial<CandRow> = {}) => ({ sw, state: "off" as const, stage: "off", cls: "候補" as const, include: true, measured: true, why: "off", ledgerId: null, ...o });
+  const set = { rows: [row("KID_A"), row("KID_B"), row("PAR_B"), row("KID_C"), row("KID_D", { include: false, cls: "竹内さん待ち" as const })], on: ["KID_A", "KID_B", "PAR_B", "KID_C"], keepOff: ["KID_D"] };
+  const prereq = { KID_A: { needs: { PAR_A: "on" } }, KID_B: { needs: { PAR_B: "on" } }, KID_C: { needs: { PAR_C: "on" } }, KID_D: { needs: { PAR_D: "on" } } };
+  const m = withParentOffMarks(set, prereq, (x) => x === "PAR_C");
+  t("親の印: 組の on・keepOff は変えない", JSON.stringify(m.on) === JSON.stringify(set.on) && JSON.stringify(m.keepOff) === JSON.stringify(set.keepOff));
+  t("親の印: include は変えない", m.rows.every((r, i) => r.include === set.rows[i].include));
+  const a = m.rows.find((r) => r.sw === "KID_A")!;
+  t("親の印: 親が組にも本番にも無い子だけ 測れない＋訳", a.measured === false && a.why.endsWith(PARENT_OFF_WHY(["PAR_A"])) && m.parentOff.length === 1 && m.parentOff[0].child === "KID_A");
+  t("親の印: 親が組にある・本番で on・子が組に無い は触らない", ["KID_B", "KID_C", "KID_D"].every((s) => { const r = m.rows.find((x) => x.sw === s)!; return r.measured === true && !r.why.includes("測れない（親"); }));
+  t("親の印: 無ければ同じ物", withParentOffMarks(set, {}, () => false).rows === set.rows);
 }
 
 console.log(`realmiss-candidates ok ${n}`);

@@ -3,6 +3,8 @@ import { join } from "node:path";
 // 試験の依頼の env の名前の突き合わせ（scripts/lib/exam-env-check.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-env-check.test.ts（全 PASS で exit 0）
 import { checkEnvNames, missingPrereqs, nearNames, sameAsDefault, SWITCH_PREREQ, SWITCH_REQUIRES, prereqFixEnv, prereqBlockLine, PREREQ_PASS_FLAG } from "../exam-env-check";
+import { onSwitchesInCode, onSwitchesInDir, stagedAllNames } from "../switch-mark-coverage";
+import { STAGED_SWITCHES } from "../../../app/lib/switch-stage";
 
 let pass = 0, fail = 0;
 const ok = (name: string, c: boolean, d: unknown = "") => { if (c) pass++; else { fail++; console.error(`✗ ${name}`, d); } };
@@ -57,5 +59,17 @@ ok("旗の名は parent-off-ok", PREREQ_PASS_FLAG === "parent-off-ok");
 ok("PREF_MAP_MOVE_IN・PREF_MAP_AREA_UNREAD は PREF_MAP_BRAIN=on が要る", missingPrereqs({ PREF_MAP_MOVE_IN: "on", PREF_MAP_AREA_UNREAD: "on" }).length === 2 && missingPrereqs({ PREF_MAP_MOVE_IN: "on", PREF_MAP_AREA_UNREAD: "on" }).every((m) => m.need === "PREF_MAP_BRAIN=on") && missingPrereqs({ PREF_MAP_BRAIN: "on", PREF_MAP_MOVE_IN: "on" }).length === 0);
 { const mb = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "pref-map-move-in-brain.ts"), "utf8");
   ok("線: 地図の頼みの1行は PREF_MAP_BRAIN も on の時だけ", mb.includes("if (!prefMapMoveInOn(env) || !prefMapBrainOn(env)) return \"\";") && mb.includes("if (!prefMapAreaUnreadBrainOn(env) || !prefMapBrainOn(env) || !pc) return \"\";")); }
+// 2027-01-02 作業員W1（統括役の決め #2267 (a)）: 前提の表の親が既定 on なら古い行（親は本番で既に on＝子だけ on の積みを誤って断る）。
+//   既定 on の読みは switch-mark-coverage（onSwitchesInCode の形＝!== "off"・段の既定 all）の1つだけを使う（読み方の正本を2つにしない）
+{
+  const defaultOn = new Set([...onSwitchesInDir(join(__dirname, "..", "..", "..", "app", "lib")), ...stagedAllNames(STAGED_SWITCHES)]);
+  const stale = Object.entries(SWITCH_PREREQ).flatMap(([child, p]) => Object.keys(p.needs).filter((k) => defaultOn.has(k)).map((k) => `${child}←${k}`));
+  ok("前提の表の親に既定 on の名前が無い（あれば行を外す）", stale.length === 0, stale);
+  ok("自己点検: 外した T_DRAFT の行は戻っていない", !("TWO_MESSAGE_SEND_TEMPLATE" in SWITCH_PREREQ));
+  ok("自己点検: 既定 on の形（入れ子の ??）を拾える＝T_DRAFT の実物", defaultOn.has("TWO_MESSAGE_AFTER_AIX_T_DRAFT"));
+  ok("自己点検: 既定 on の形を拾う（作った文）", JSON.stringify(onSwitchesInCode('const a = (env.PAR_X ?? (env.NEXT_PUBLIC_PAR_X ?? "")).trim().toLowerCase() !== "off"; const b = (env.PAR_Y ?? "").trim().toLowerCase() === "on"; const c = (env.PAR_Z ?? "").trim() !== "off";')) === JSON.stringify(["PAR_X", "PAR_Z"]));
+  ok("自己点検: 段の既定 all だけを既定 on に数える", JSON.stringify(stagedAllNames([{ name: "S_A", defaultStage: { kind: "all" } }, { name: "S_B", defaultStage: { kind: "off" } }])) === JSON.stringify(["S_A"]));
+  ok("自己点検: 親が既定 on の行を足すと止まる", Object.entries({ ...SWITCH_PREREQ, FAKE_KID: { needs: { TWO_MESSAGE_AFTER_AIX_T_DRAFT: "on" }, why: "作った行" } }).some(([, p]) => Object.keys(p.needs).some((k) => defaultOn.has(k))));
+}
 console.log(`exam-env-check: ${pass} PASS / ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

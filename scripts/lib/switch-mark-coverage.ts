@@ -15,22 +15,40 @@ export function offSwitchesInCode(code: string): string[] {
   for (const m of code.matchAll(/(?:process\.)?env\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*(?:\?\?\s*""\s*\))?(?:\s*\.\s*trim\(\))?(?:\s*\.\s*toLowerCase\(\))?\s*===\s*"on"/g)) out.add(m[1]);
   return [...out].sort();
 }
-export function offSwitchesInDir(dir: string): string[] {
+/**
+ * 2027-01-02 作業員W1（統括役の決め #2267「読み方の正本を2つにしない」）: 既定 on の env の読み＝offSwitchesInCode の === "on" を !== "off" にした形。
+ *   入れ子の ?? の形（(env.X ?? (env.NEXT_PUBLIC_X ?? "")).trim()… !== "off"）も拾う。前提の表（exam-env-check.SWITCH_PREREQ）の親が既定 on でないかの自己点検が読む
+ */
+export function onSwitchesInCode(code: string): string[] {
+  const out = new Set<string>();
+  for (const m of code.matchAll(/(?:process\.)?env\.([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*(?:\?\?\s*(?:""|\(\s*(?:process\.)?env\.[A-Z][A-Z0-9_]*\s*\?\?\s*""\s*\))\s*\))?(?:\s*\.\s*trim\(\))?(?:\s*\.\s*toLowerCase\(\))?\s*!==\s*"off"/g)) out.add(m[1]);
+  return [...out].sort();
+}
+function switchesInDir(dir: string, pick: (code: string) => string[]): string[] {
   const out = new Set<string>();
   const walk = (d: string) => {
     for (const f of readdirSync(d)) {
       const p = join(d, f);
       if (f === "__tests__" || f === "node_modules") continue;
       let st; try { st = statSync(p); } catch { continue; }
-      if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { for (const s of offSwitchesInCode(readFileSync(p, "utf8"))) out.add(s); } catch { /* 読めないファイルは飛ばす */ } }
+      if (st.isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) { try { for (const s of pick(readFileSync(p, "utf8"))) out.add(s); } catch { /* 読めないファイルは飛ばす */ } }
     }
   };
   walk(dir);
   return [...out].sort();
 }
+/** 既定 on の env の読み（onSwitchesInCode）をディレクトリごと */
+export function onSwitchesInDir(dir: string): string[] { return switchesInDir(dir, onSwitchesInCode); }
+export function offSwitchesInDir(dir: string): string[] {
+  return switchesInDir(dir, offSwitchesInCode);
+}
 /** 段で読む既定 off の名（STAGED_SWITCHES のうち defaultStage が off の物・重ねない・並べる） */
 export function stagedOffNames(list: ReadonlyArray<{ name: string; defaultStage: { kind: string } }>): string[] {
   return [...new Set(list.filter((s) => s.defaultStage.kind === "off").map((s) => s.name))].sort();
+}
+/** 段で読む既定 on の名（STAGED_SWITCHES のうち defaultStage が all の物・stagedOffNames の裏） */
+export function stagedAllNames(list: ReadonlyArray<{ name: string; defaultStage: { kind: string } }>): string[] {
+  return [...new Set(list.filter((s) => s.defaultStage.kind === "all").map((s) => s.name))].sort();
 }
 /** 印の点検に入れる既定 off の全部（env で読む形 ∪ 段で読む既定 off） */
 export function markCheckSwitches(envOff: readonly string[], stagedOff: readonly string[]): string[] {

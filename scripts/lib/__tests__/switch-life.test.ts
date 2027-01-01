@@ -1,7 +1,7 @@
 // npx tsx scripts/lib/__tests__/switch-life.test.ts
 // 2026-11-27 作業員L（台帳 #816 スイッチの一生の台帳）
 import assert from "node:assert/strict";
-import { codeUnreadWhyOf, lifeStateOf, lifeRowOf, lifeMorningLine, lifeLedgerTitle, ownerPurposeFromCode, lifeLine, STALE_DAYS, type LifeIn } from "../switch-life";
+import { codeUnreadWhyOf, pickLifeLedger, lifeStateOf, lifeRowOf, lifeMorningLine, lifeLedgerTitle, ownerPurposeFromCode, lifeLine, STALE_DAYS, type LifeIn } from "../switch-life";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 
 const now = "2026-11-27T12:00:00.000Z";
@@ -56,4 +56,15 @@ assert.match(codeUnreadWhyOf({ seen: "app", envRead: true, stagedRead: false }),
 assert.match(codeUnreadWhyOf({ seen: "app", envRead: true, stagedRead: true }), /段階で読む口はあるが/, "段階の口があれば env の読みより先");
 assert.match(codeUnreadWhyOf({ seen: "app", envRead: false, stagedRead: false }), /名前だけ出る/);
 assert.equal(lifeRowOf({ ...base, code: null, codeWhy: "名前だけ出る" }, now).codeWhy, "名前だけ出る", "訳は行に残る（スイッチの一生の表→本物の外れの表の候補）");
+// 2027-01-02 作業員W1（統括役の決め #2267）: 一生の台帳の行を選ぶ順（名前を持つ開いた行 → 開いた部品の行 → 名前を持つ閉じた行）
+{
+  const named = L({ id: 648, stage: "dropped" });
+  assert.deepEqual(pickLifeLedger(L({ id: 10, stage: "built_off" }), [L({ id: 900, stage: "todo" })]), { ledger: L({ id: 10, stage: "built_off" }), from: "named" }, "名前を持つ行が開いていればその行");
+  assert.equal(pickLifeLedger(named, [L({ id: 511, stage: "todo" }), L({ id: 786, stage: "testing" })]).ledger?.id, 786, "閉じていれば開いた部品の行の id の大きい方");
+  assert.equal(pickLifeLedger(named, [L({ id: 511, stage: "todo" })]).from, "open_part");
+  assert.deepEqual(pickLifeLedger(named, [L({ id: 900, stage: "dropped" })]), { ledger: named, from: "named" }, "開いた部品の行が無ければ閉じた行のまま（今と同じ）");
+  assert.deepEqual(pickLifeLedger(null, []), { ledger: null, from: "none" });
+  assert.equal(lifeStateOf({ ...base, ledger: pickLifeLedger(named, [L({ id: 511, stage: "todo" })]).ledger }), "off", "選び直すと退役でなく off（全部 on の組の候補になる）");
+  assert.equal(lifeStateOf({ ...base, ledger: pickLifeLedger(named, []).ledger }), "退役", "選び直す行が無ければ退役のまま");
+}
 console.log("switch-life: ok");

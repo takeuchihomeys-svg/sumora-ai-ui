@@ -16,6 +16,7 @@ export type LifeIn = {
   kbIds: readonly string[];
   /** コードの既定が見つからない時、名前がどこに出るか（app＝読み方が分からない・scripts＝試験の道具・none＝どこにも無い） */ seen?: "app" | "scripts" | "none";
   /** コードのコメントの一番古い日（作った日の目安・台帳の created_at は台帳を作った日で使えない） */ madeAt?: string | null;
+  /** 2027-01-02 作業員W1（#2267）: 台帳の行をどこから選んだか（--pick=open-part の時だけ付く・pickLifeLedger） */ ledgerFrom?: "named" | "open_part" | "none";
   /** コードの既定を決まった形で読めない時の訳（codeUnreadWhyOf・既定が読めた物は null） */ codeWhy?: string | null;
 };
 /**
@@ -32,6 +33,21 @@ export function codeUnreadWhyOf(i: { seen?: "app" | "scripts" | "none"; envRead:
 }
 export type LifeRow = LifeIn & { state: LifeState; owner: string | null; purpose: string; daysSinceExam: number | null; candidate: "試す" | "印が先" | "退役" | null; why: string };
 export const STALE_DAYS = 14;
+/**
+ * 2027-01-02 作業員W1（統括役の決め #2267「行を選ぶ順を 名前を持つ行 → 開いた行 → 閉じた行 に・既定は off か記録だけ」）: 一生の台帳の行を選ぶ（純関数）。
+ *   台帳は1つの名前に1行（uq_work_items_switch・work-items --name-switch も2行目を断る）＝「id の一番大きい行」の選び方は今は効いていない（01/02 の台帳 658名・重なり 0）。
+ *   外れの根は、名前を持つ1行が閉じた別件の行で、開いた部品の行（switch_name が空・題に名前）に名前を移せない事（SIP_JUDGE は #648）。
+ *   選ぶ順: ①名前を持つ行が開いている→その行 ②開いた部品の行（題にその名前・題に出るスイッチの名前が2つまで＝名前を並べた表の行は除く）の id の大きい方
+ *   ③名前を持つ閉じた行 ④無し。scripts/switch-life.ts --pick=open-part の時だけ使う（既定は今まで通り＝名前を持つ行）
+ */
+export type LifeLedgerFrom = "named" | "open_part" | "none";
+const LIFE_CLOSED = new Set(["dropped", "done"]);
+export function pickLifeLedger(named: LifeLedger | null, openParts: ReadonlyArray<LifeLedger>): { ledger: LifeLedger | null; from: LifeLedgerFrom } {
+  if (named && !LIFE_CLOSED.has(named.stage)) return { ledger: named, from: "named" };
+  const part = [...openParts].filter((r) => !LIFE_CLOSED.has(r.stage)).sort((a, b) => b.id - a.id)[0];
+  if (part) return { ledger: part, from: "open_part" };
+  return named ? { ledger: named, from: "named" } : { ledger: null, from: "none" };
+}
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 /** 状態（純関数）: 台帳の退役・凍結 → 戻し口 → 本番で on（env か段階の all かコードの既定）→ 段階 → 記録だけ → off */
 export function lifeStateOf(i: Pick<LifeIn, "code" | "prod" | "staged" | "revert" | "ledger">): LifeState {
