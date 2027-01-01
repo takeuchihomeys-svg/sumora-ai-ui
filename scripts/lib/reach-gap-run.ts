@@ -10,7 +10,7 @@ import { PART_ROWS } from "../../app/lib/part-reach";
 import { reachNightsOf, planReachGapLedger, appendReachLine, REACH_LEDGER_PREFIX, type OwnQualityRow, type ReachGapPlan, type ReachLedgerRow, type ReachNight } from "./reach-gap-rows";
 import { gapNightsOf, planFoundationGapLedger, reachGapFoundationOn, foundationGapSummaryRow, foundationGapVerdict, FOUNDATION_LEDGER_PREFIX, FOUNDATION_AUTO_HEAD, type FoundationGapPlan, type GapLedgerRow, type GapNight } from "./foundation-gap-rows";
 import { foundationGapNightOf } from "../../app/lib/foundation-gap";
-import { gateCtxOf, gateAllowsInsert, gateClearReopened, gateTail } from "./redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口
 
 /** 数えられない（目印が無い）の段は #1770（作業員W1・済みの線＝使うの目印が無い部品 0）と同じ仕事＝開いていれば結ぶだけ */
 export const REACH_LINK_TO = { measure: 1770 } as const;
@@ -66,10 +66,11 @@ export async function applyFoundationGapPlan(sb: SupabaseClient, plan: Foundatio
     if (r.error) out.errors.push(`${pl} の行を読めなかった（${r.error.message}）＝親なしで作る`);
     pillarOf.set(pl, (r.data ?? [])[0] ? Number((r.data as Array<{ id: number }>)[0].id) : null);
   }
-  // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 作る前に入口（同じ題の開いた行に重ねる・数つきで閉じた同じ題がまた出たら作り直さずに開いた扱い）
-  const gate = gateCtxOf("reach-gap-run");
+  // 2027-01-01 作業員W1（#2235・統括役の選択 ア・22時前の選択 イ）: 作る前に入口（同じ題の開いた行に重ねる・数つきで閉じた同じ題がまた出たら作り直さずに開き直す＝段 todo・
+  //   頭に再発の1行・1晩に1回まで）。2晩目待ち（waiting）の回は開き直さない（止めた1行だけ）
+  const gate = gateCtxOf("reach-gap-run", { reopenOnDone: !plan.waiting });
   for (const c of plan.create) {
-    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap" }))) continue;
+    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap", why: `${c.ja} ${c.n}番` }))) continue;
     const { data, error } = await sb.from("work_items").insert({
       parent_id: pillarOf.get(c.pillar) ?? null, title: c.title, area: ledgerAreaForWrite("土台", c.title), origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner: c.owner,
       forecast_leaf: c.key, done_definition: c.done.slice(0, 2000), next_step: c.next.slice(0, 3000), kb_ids: FOUNDATION_KB_IDS,
@@ -89,7 +90,6 @@ export async function applyFoundationGapPlan(sb: SupabaseClient, plan: Foundatio
     }).eq("id", c.ledgerId);
     if (error) out.errors.push(`#${c.ledgerId} を閉じられなかった（${error.message}）`); else out.closed.push(c.ledgerId);
   }
-  if (!plan.waiting) await gateClearReopened(sb, gate, { prefix: FOUNDATION_LEDGER_PREFIX, redTitles: plan.create.map((c) => c.title) });
   const tail = gateTail(gate);
   return tail ? { ...out, gate: tail } : out;
 }
@@ -133,10 +133,11 @@ export async function applyReachGapPlan(sb: SupabaseClient, plan: ReachGapPlan, 
     const row = (p3.data ?? [])[0] as { id: number; owner: string | null } | undefined;
     if (row) { parent = Number(row.id); owner = row.owner || owner; }
   }
-  // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 作る前に入口（段ごとの題は毎回同じ＝数つきで閉じた行と同じ題がまた出たら作り直さずに開いた扱い）
-  const gate = gateCtxOf("reach-gap-run");
+  // 2027-01-01 作業員W1（#2235・統括役の選択 ア・22時前の選択 イ）: 作る前に入口（段ごとの題は毎回同じ＝数つきで閉じた行と同じ題がまた出たら作り直さずに開き直す）。
+  //   2晩目待ち（waiting）の回は開き直さない
+  const gate = gateCtxOf("reach-gap-run", { reopenOnDone: !plan.waiting });
   for (const c of plan.create) {
-    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap" }))) continue;
+    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap", why: c.next }))) continue;
     const { data, error } = await sb.from("work_items").insert({
       parent_id: parent, title: c.title, area: ledgerAreaForWrite("土台", c.title), origin: "found_gap", requested_at: iso, stage: "todo", priority: 0, owner,
       done_definition: c.done.slice(0, 2000), next_step: c.next.slice(0, 3000), kb_ids: KB_IDS,
@@ -156,7 +157,6 @@ export async function applyReachGapPlan(sb: SupabaseClient, plan: ReachGapPlan, 
     }).eq("id", c.ledgerId);
     if (error) out.errors.push(`#${c.ledgerId} を閉じられなかった（${error.message}）`); else out.closed.push(c.ledgerId);
   }
-  if (!plan.waiting) await gateClearReopened(sb, gate, { prefix: REACH_LEDGER_PREFIX, redTitles: plan.create.map((c) => c.title) });
   const tail = gateTail(gate);
   return tail ? { ...out, gate: tail } : out;
 }

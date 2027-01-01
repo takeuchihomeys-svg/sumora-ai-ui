@@ -134,6 +134,23 @@ function show(plan: Plan) {
   for (const u of plan.unsure.slice(0, 15)) console.log(`    #${u.id} 自信 ${u.conf}・近さ ${u.topSim} ${u.title.slice(0, 70)}`);
 }
 
+/**
+ * 入口が束を作らせなかった時の中身（#2235）: 同じ頭の開いた束があればその子に、済んだ束しか無ければ柱の子に1本ずつ（柱の外に置いたままにしない）。
+ * 書いた行の数を返す。ここは束の行を作らない（parent_id を付け替えるだけ）
+ */
+async function placeUnbundled(sb: SupabaseClient, gate: ReturnType<typeof gateCtxOf>, b: { pillar: number; order: number }, members: number[], byId: Map<number, { next_step: string | null }>, note: (pillar: number, extra?: string) => string): Promise<number> {
+  const g = gate.log[gate.log.length - 1];
+  const to = g?.kind === "merge" ? g.to : b.pillar;
+  let n = 0;
+  for (const id of members) {
+    const r = byId.get(id)!;
+    const { error } = await sb.from("work_items").update({ parent_id: to, ...(to === b.pillar ? { pillar_order: b.order } : {}), next_step: `${r.next_step ?? ""}${note(b.pillar, `・束は作らない（入口 #2235: ${g?.kind ?? "?"} → #${g?.to ?? "?"}）`)}` } as never).eq("id", id).is("parent_id", null);
+    if (error) throw new Error(`#${id}: ${error.message}`);
+    n++;
+  }
+  return n;
+}
+
 async function apply(sb: SupabaseClient, plan: Plan) {
   const now = await readRows(sb);
   const byId = new Map(now.map((r) => [r.id, r]));
@@ -148,7 +165,8 @@ async function apply(sb: SupabaseClient, plan: Plan) {
       ? `束: 作ったまま off ${members.length} 本（柱 #${b.pillar} の分・${jst()} に柱の外から集めた）— 試験→on か、理由と置き換え先つきで dropped（#1640 の自動の段上げに乗せる）`
       : `束: 「${b.key}」${members.length} 本（柱 #${b.pillar} の分・${jst()} に柱の外から集めた）— 同じ型は1行で直す・件数の多い物から・済んだ物は理由つきで dropped`;
     // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 束の行の根の鍵＝中身の行の鍵を合わせた物（読めない時は空のまま作る）
-    if (!(await gateAllowsInsert(sb, gate, { title, origin: "found_gap" }))) { skipped += members.length; continue; }
+    // 2027-01-01 作業員W1（#2235・22時前の選択 束はア）: 題に数と時刻が入る＝頭（束: 「型」／束: 作ったまま off）と同じ柱で照らす。束を作らない時も中身は柱の外に置いたままにしない
+    if (!(await gateAllowsInsert(sb, gate, { title, origin: "found_gap", head: b.key === "built_off" ? "束: 作ったまま off " : `束: 「${b.key}」`, parentId: b.pillar }))) { rowsDone += await placeUnbundled(sb, gate, b, members, byId, note); continue; }
     const { data: mk } = await sb.from("work_items").select("id, root_keys").in("id", members);
     const rootKeys = rootKeysMerge([], ((mk ?? []) as Array<{ root_keys?: string[] | null }>).flatMap((x) => x.root_keys ?? []));
     const { data, error } = await sb.from("work_items").insert({

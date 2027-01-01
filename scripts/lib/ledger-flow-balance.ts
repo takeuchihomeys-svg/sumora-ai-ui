@@ -11,7 +11,7 @@
 //   ③ 入れ物: 流れの点検の行（FlowRow）2つ。赤の時は新しい台帳の行を作らず #2233 に結ぶ（ledgerItem）
 //   ④ 言い直し: 行を作っても閉じなければ未着手が毎日増える。作る速さと閉じる速さを毎回見せ、一度も進まない未着手を持ち主ごとに出して、束ねる・始める・理由つき dropped のどれかに入れさせる
 import type { PillarLedgerRow } from "./pillar-intake";
-import { isReopenedDone } from "./redetect-guard";
+import { isReopenedDone, redoStampsOf } from "./redetect-guard";
 
 const D = 86_400_000;
 const JST = 9 * 3_600_000;
@@ -30,6 +30,11 @@ export type FlowBalance = {
   open: number;
   /** 2027-01-01 作業員W1（#2235 問3）: 済んだのに同じ題の出し直しが来て、スイッチが本番で on でない＝開いた扱いの行（redetect-guard の印） */
   reopened: number;
+  /**
+   * 2027-01-01 作業員W1（#2235・統括役 22時前の選択 イ）: 済んだ行が同じ題の赤でまた開き直された行（段 todo・done_at 空・頭に「[MM/DD HH:MM 再発]」）のうち、
+   * 再発の1行が昨日までの days 日と今日にある行。開き直すと done_at が空になる＝その行は閉じた数から外れ、開いた数に入る（閉じた数が戻る）。その戻りの数
+   */
+  redone: number;
   /** 古い日から順 */
   perDay: Array<{ day: string; created: number; closed: number }>;
   /** 昨日から遡って「作った > 閉じた」が続いた日数 */
@@ -49,9 +54,10 @@ export function ledgerFlowBalance(rows: ReadonlyArray<FlowBalanceRow>, nowMs: nu
   for (let i = days; i >= 1; i--) dayList.push(jstDay(nowMs - i * D));
   const inWin = new Set(dayList);
   const per = new Map(dayList.map((d) => [d, { day: d, created: 0, closed: 0 }]));
-  let done = 0, dropped = 0, open = 0, reopened = 0;
+  let done = 0, dropped = 0, open = 0, reopened = 0, redone = 0;
+  const since = nowMs - days * D;
   for (const r of rows) {
-    if (r.stage !== "done" && r.stage !== "dropped") open++;
+    if (r.stage !== "done" && r.stage !== "dropped") { open++; if (redoStampsOf(r.next_step, nowMs).some((t) => t >= since)) redone++; }
     else if (isReopenedDone(r)) { open++; reopened++; }
     const c = ms(r.created_at);
     if (c != null) { const d = jstDay(c); if (inWin.has(d) && d !== today) per.get(d)!.created++; }
@@ -65,7 +71,7 @@ export function ledgerFlowBalance(rows: ReadonlyArray<FlowBalanceRow>, nowMs: nu
   let overRun = 0;
   for (let i = perDay.length - 1; i >= 0; i--) { if (perDay[i].created > perDay[i].closed) overRun++; else break; }
   const created = perDay.reduce((s, x) => s + x.created, 0);
-  return { days, created, closed: done + dropped, done, dropped, open, reopened, perDay, overRun };
+  return { days, created, closed: done + dropped, done, dropped, open, reopened, redone, perDay, overRun };
 }
 
 /** bundled＝束1本に数えた束の中の行の数（束の行の時だけ） */
@@ -112,7 +118,7 @@ export function untouchedByOwner(xs: ReadonlyArray<UntouchedTodo>): Array<{ owne
 /** 流れの点検の判定（ok＝昨日までの7日で閉じた ≥ 作った） */
 export function flowBalanceVerdict(b: FlowBalance | null | undefined): { state: "ok" | "bad" | "unknown"; why: string } {
   if (!b) return { state: "unknown", why: "台帳を読めなかった" };
-  const tally = `昨日までの${b.days}日: 作った ${b.created}・閉じた ${b.closed}（done ${b.done}・dropped ${b.dropped}）・今開いている ${b.open}${b.reopened ? `（うち済んだのに開いた扱い ${b.reopened}）` : ""}`;
+  const tally = `昨日までの${b.days}日: 作った ${b.created}・閉じた ${b.closed}（done ${b.done}・dropped ${b.dropped}）・今開いている ${b.open}${b.reopened ? `（うち済んだのに開いた扱い ${b.reopened}）` : ""}${b.redone ? `・再発で開き直した ${b.redone}（閉じた数から外れて開いた数に入った）` : ""}`;
   if (b.closed >= b.created) return { state: "ok", why: `${tally}＝開いた行が増えていない` };
   const ratio = b.closed ? Math.round((b.created / b.closed) * 10) / 10 : null;
   return { state: "bad", why: `${tally}＝作る速さが閉じる速さの${ratio != null ? `${ratio}倍` : "上（閉じた 0）"}・作った > 閉じた が ${b.overRun}日続いている＝未着手が毎日増える` };

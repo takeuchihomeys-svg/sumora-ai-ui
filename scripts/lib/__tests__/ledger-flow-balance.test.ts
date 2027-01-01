@@ -112,5 +112,21 @@ t("流入と流出: 済んだのに開いた扱いの行（出し直し・スイ
   assert.equal(b.reopened, 1);
   assert.match(flowBalanceVerdict(b).why, /うち済んだのに開いた扱い 1/);
 });
+t("流入と流出: 再発で開き直した行（#2235 統括役の選択 イ）は閉じた数から外れて開いた数に入る＝閉じた数が戻るのを数で見せる", () => {
+  // 開き直す前: 3日前に閉じた done の行（点検が緑で自動で済み）
+  const before = row({ stage: "done", created: 10, done: 3 });
+  const other = row({ stage: "done", created: 10, done: 2 });
+  const b0 = ledgerFlowBalance([before, other], NOW);
+  assert.deepEqual([b0.closed, b0.open, b0.redone], [2, 0, 0]);
+  // 開き直した後: 同じ行が段 todo・done_at 空・頭に再発の1行（今日 01/01 18:00 JST）
+  const after = { ...before, stage: "todo", done_at: null, next_step: "[01/01 18:00 再発] 済んだ行を、同じ題の赤でまた開いた（check-improve-flow・前の済み 12/29・試しの赤の訳）\n前の字" };
+  const b1 = ledgerFlowBalance([after, other], NOW);
+  assert.deepEqual([b1.closed, b1.open, b1.redone], [1, 1, 1], "閉じた数が1つ戻り、開いた数に1つ入る");
+  assert.match(flowBalanceVerdict(b1).why, /再発で開き直した 1（閉じた数から外れて開いた数に入った）/);
+  // 窓の外の古い再発は数えない（開いた数には入る）
+  const old = { ...after, next_step: "[12/20 18:00 再発] 済んだ行を、同じ題の赤でまた開いた（reach-gap-run・前の済み 12/18）" };
+  const b2 = ledgerFlowBalance([old, other], NOW);
+  assert.deepEqual([b2.open, b2.redone], [1, 0]);
+});
 
 console.log(`ok ${ok}`);

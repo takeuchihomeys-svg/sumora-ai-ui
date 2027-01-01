@@ -10,7 +10,7 @@ import { ledgerAreaForWrite } from "../../app/lib/ledger-area-dict"; // #1886 �
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BRIDGE_KINDS, DECISION_BRIDGE_HEAD, DECISION_BRIDGE_PILLAR, decisionBundleHead, decisionBundleNext, decisionBundlePatch, decisionBundleTitle, decisionBundles, floatingTotal, isDecisionBlockStart, type BridgeInput, type BridgeKind } from "./decision-bridge";
 import { mergeAutoBlock } from "./ledger-next-merge";
-import { gateCtxOf, gateAllowsInsert, gateClearReopened, gateTail } from "./redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 柱の子を作る前の入口
 
 type Item = { d: { kbId?: string | null; title: string; createdAt?: string | null }; v: { ledger: number[]; offHint?: boolean }; days?: number | null };
 export type BridgeSource = { notBuilt: ReadonlyArray<Item>; offByAge: ReadonlyArray<Item>; partial: ReadonlyArray<Item> };
@@ -35,7 +35,8 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
   const openRows = (open ?? []) as Array<{ id: number; title: string; parent_id: number | null; stage: string | null; next_step: string | null }>;
   const stamp = jst();
   const nowIso = new Date().toISOString();
-  // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 作る前に入口（同じ題の開いた行＝段 on など自分の読みの外にある行に重ねる・済んだ同じ題は開いた扱い）
+  // 2027-01-01 作業員W1（#2235・統括役の選択 ア・22時前の選択 束はア／測って閉じるはイ）: 作る前に入口。題に数が入るので頭（decisionBundleHead）で照らす。
+  //   同じ頭の開いた行（段 on など自分の読みの外）に重ね、同じ頭の済んだ束がまた出たら開き直す（段 todo・頭に再発の1行・1晩に1回まで）
   const gate = gateCtxOf("decision-bridge-run");
   for (const b of bundles) {
     const hit = openRows.find((r) => r.title.startsWith(decisionBundleHead(b.kind)));
@@ -60,7 +61,7 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
       if (!ue) run.updated.push(hit.id);
       continue;
     }
-    if (!(await gateAllowsInsert(sb, gate, { title: patch.title, origin: "found_gap" }))) continue;
+    if (!(await gateAllowsInsert(sb, gate, { title: patch.title, origin: "found_gap", head: decisionBundleHead(b.kind), why: patch.title.slice(decisionBundleHead(b.kind).length) }))) continue;
     const { data: last } = await sb.from("work_items").select("pillar_order").eq("parent_id", DECISION_BRIDGE_PILLAR).not("pillar_order", "is", null).order("pillar_order", { ascending: false }).range(0, 0);
     const order = Math.max(100, Number((last?.[0] as { pillar_order?: number } | undefined)?.pillar_order ?? 99) + 1);
     const { data: owner } = await sb.from("work_items").select("owner").eq("id", DECISION_BRIDGE_PILLAR).range(0, 0);
@@ -72,7 +73,6 @@ export async function syncDecisionBundles(sb: SupabaseClient, dr: BridgeSource, 
     if (ie || !ins) { run.error = `束の行を作れなかった（${b.kind}: ${ie?.message ?? "?"}）`; continue; }
     run.created.push((ins as { id: number }).id);
   }
-  await gateClearReopened(sb, gate, { prefix: DECISION_BRIDGE_HEAD, redTitles: bundles.filter((b) => b.floating.length).map((b) => decisionBundleTitle(b)) });
   const tail = gateTail(gate);
   return tail ? { ...run, gate: tail } : run;
 }

@@ -30,7 +30,7 @@ export function titleKeyOf(t: string | null | undefined): string {
 }
 
 export type GuardRow = {
-  id: number; title: string | null; stage: string; switch_name?: string | null; switch_default?: string | null;
+  id: number; title: string | null; stage: string; switch_name?: string | null; switch_default?: string | null; parent_id?: number | null;
   done_at?: string | null; updated_at?: string | null; next_step?: string | null;
 };
 /** 段の表（rollout_overrides）の1行 */
@@ -56,12 +56,14 @@ export function redetectGuardOf(
   next: { title: string | null | undefined; origin?: string | null; id?: number | null },
   rows: ReadonlyArray<GuardRow>,
   overrides: ReadonlyArray<StageRow> = [],
+  sameOf?: (r: GuardRow) => boolean,
 ): GuardResult {
   if (isOwnerRequestRow({ origin: next.origin ?? null, title: next.title ?? null })) return { kind: "create" };
   const key = titleKeyOf(next.title);
   if (key.length < 4) return { kind: "create" };
   const at = (r: GuardRow) => Date.parse(r.done_at ?? r.updated_at ?? "") || 0;
-  const same = rows.filter((r) => r.stage === "done" && r.id !== next.id && titleKeyOf(r.title) === key).sort((a, b) => at(b) - at(a) || b.id - a.id);
+  const isSame = sameOf ?? ((r: GuardRow) => titleKeyOf(r.title) === key);
+  const same = rows.filter((r) => r.stage === "done" && r.id !== next.id && isSame(r)).sort((a, b) => at(b) - at(a) || b.id - a.id);
   if (!same.length) return { kind: "create" };
   const done = same[0];
   const sw = (done.switch_name ?? "").trim();
@@ -75,49 +77,78 @@ export function stopNoteOf(ts: string, tool: string, newRef?: string): string {
 }
 /** 済んだ行の next_step に足す1行（開いた扱い） */
 export function reopenNoteOf(ts: string, tool: string, switchName: string, newRef?: string): string {
-  // スイッチ名が空＝測って閉じる書き手の点検がまた赤（緑→赤・insertGateOf の reopenOnDone）
-  return `[${ts} 入口] ${REDETECT_REOPEN_MARK}: ${switchName ? `スイッチ ${switchName}` : "点検がまた赤（緑→赤）"}（${tool}${newRef ? `・${newRef}` : ""}・#2235）`;
+  return `[${ts} 入口] ${REDETECT_REOPEN_MARK}: スイッチ ${switchName}（${tool}${newRef ? `・${newRef}` : ""}・#2235）`;
 }
-/** 開いた扱いを外した印（測って閉じる書き手が緑に戻った時に足す）。最後の「開いた扱い」より後にあれば開いた扱いでない */
-export const REDETECT_CLEAR_MARK = "開いた扱いを外した（また緑）";
-/** 済んだ行が「開いた扱い」か（最後の開いた扱いの印が、最後の外した印より後にある） */
-export const isReopenedDone = (r: { stage: string; next_step?: string | null }) => {
-  if (r.stage !== "done") return false;
-  const t = r.next_step ?? "";
-  const a = t.lastIndexOf(REDETECT_REOPEN_MARK);
-  return a >= 0 && a > t.lastIndexOf(REDETECT_CLEAR_MARK);
-};
-/** 済んだ行に足す1行（開いた扱いを外した・また緑） */
-export function clearNoteOf(ts: string, tool: string): string {
-  return `[${ts} 入口] ${REDETECT_CLEAR_MARK}（${tool}・#2235）`;
-}
+/** 済んだ行が「開いた扱い」か（印がある） */
+export const isReopenedDone = (r: { stage: string; next_step?: string | null }) => r.stage === "done" && (r.next_step ?? "").includes(REDETECT_REOPEN_MARK);
 
 // ───────── 柱の子を直に作る6本の書き手の入口（統括役 01/01 21時台の選択 ア: DDL を使わず redetectGuardOf を通す） ─────────
+// 2027-01-01 22時前 統括役の答え（そのまま）: 「測って閉じる3本は「イ（todo に戻して開き直す）」」「済んだ行は柱の今・次・床・並べ（currentKid・pillar-rank・
+//   importance-floor）から全部外れます。そのため「印だけの開いた扱い」では、再発した赤が柱の列に出ず、また沈みます」「段を todo に戻し、done_at は空にします。
+//   next_step の頭に「[MM/DD HH:MM 再発] 済んだ行を、同じ題の赤でまた開いた（道具名・前の済み MM/DD・赤の文の頭）」を1行足してください。commits と kb_ids は
+//   そのまま残します（消さない）」「開き直しは1晩に1回まで。reach-gap の2晩目待ちの回は開き直しません」
+//   「束の3本は「ア」…頭の字（decisionBundleHead・weakBundleHead と同じ形）で済んだ行も照らしてください」
+/** 再発で開き直した1行の印（[MM/DD HH:MM 再発]）。ledger-flow-balance が数える */
+export const REDETECT_REDO_RE = /\[(\d{2})\/(\d{2}) (\d{2}):(\d{2}) 再発\]/g;
+export function redoNoteOf(ts: string, tool: string, prevDone: string, redHead: string): string {
+  return `[${ts} 再発] 済んだ行を、同じ題の赤でまた開いた（${tool}・前の済み ${prevDone || "?"}${redHead ? `・${redHead}` : ""}）`;
+}
+/** next_step の頭に1行（頭が【線】の行なら線の次に＝線を頭に残す） */
+export function withHeadLine(prev: string | null | undefined, line: string): string {
+  const p = prev ?? "";
+  if (!p) return line;
+  const nl = p.indexOf("\n");
+  const first = nl < 0 ? p : p.slice(0, nl);
+  if (first.trimStart().startsWith("【線】")) return nl < 0 ? `${p}\n${line}` : `${first}\n${line}\n${p.slice(nl + 1)}`;
+  return `${line}\n${p}`;
+}
+/** 晩の鍵（JST の 12時から次の日の 12時まで＝1晩・examNightKeyOf・foundationGapNightOf と同じ） */
+export const gateNightKeyOf = (ms: number) => new Date(ms + 9 * 3_600_000 - 12 * 3_600_000).toISOString().slice(0, 10);
+/** 再発の1行の時刻（ms・年は今の JST の年・今より1日を超えて先なら前の年） */
+export function redoStampsOf(next: string | null | undefined, nowMs: number): number[] {
+  const y = Number(new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 4));
+  const out: number[] = [];
+  for (const m of (next ?? "").matchAll(REDETECT_REDO_RE)) {
+    const at = (yy: number) => Date.UTC(yy, Number(m[1]) - 1, Number(m[2]), Number(m[3]), Number(m[4])) - 9 * 3_600_000;
+    const t = at(y);
+    out.push(t > nowMs + 86_400_000 ? at(y - 1) : t);
+  }
+  return out;
+}
+/** この晩にもう開き直したか（1晩に1回まで） */
+export const redoneTonight = (next: string | null | undefined, nowMs: number) => redoStampsOf(next, nowMs).some((t) => gateNightKeyOf(t) === gateNightKeyOf(nowMs));
 /** 開いた行に重ねた印（足さずに重ねた） */
 export const REDETECT_MERGE_MARK = "同じ題の開いた行に重ねた";
 export function mergeNoteOf(ts: string, tool: string): string {
   return `[${ts} 入口] ${REDETECT_MERGE_MARK}（${tool}・#2235）`;
 }
-/** 作る前の判定: 同じ題の鍵の開いた行 → 重ねる／済んだ行 → 止める・開いた扱い（redetectGuardOf）／無い → 作る */
-export type InsertGateResult = { kind: "create" } | { kind: "merge"; open: GuardRow; why: string } | Exclude<GuardResult, { kind: "create" }>;
+/** 作る前の判定: 同じ題の鍵の開いた行 → 重ねる／済んだ行 → 止める・開いた扱い（redetectGuardOf）・測って閉じる書き手は開き直す（redo）／無い → 作る */
+export type InsertGateResult = { kind: "create" } | { kind: "merge"; open: GuardRow; why: string } | { kind: "redo"; done: GuardRow; why: string } | Exclude<GuardResult, { kind: "create" }>;
 const GATE_OPEN: ReadonlySet<string> = new Set(["todo", "building", "built_off", "testing", "passed", "on", "waiting_owner", "blocked"]);
 /**
  * 書き手の入口の判定（純関数）。opts.reopenOnDone: 測って閉じる書き手（点検が緑で自動で済みにする check-improve-flow・reach-gap-run・decision-bridge-run）は、
- * 済んだ行と同じ題がまた出た＝緑→赤に戻った＝済んだと言えない。止めると赤が台帳から消えるので、止めずに「開いた扱い」（済んだ行に印・数えに出す）にする
+ * 済んだ行と同じ題がまた出た＝緑→赤に戻った＝済んだと言えない。止めると赤が台帳から消え、印だけでは柱の列に出ないので、開き直す（redo＝段を todo に戻す）。
+ * opts.head: 題に数や時刻が入る束の書き手（決めの橋・弱い所・pillar-intake の束）は、題の頭（数の前まで）で照らす。opts.parentId があれば同じ親の行だけ
  */
 export function insertGateOf(
   next: { title: string | null | undefined; origin?: string | null; id?: number | null },
   rows: ReadonlyArray<GuardRow>,
   overrides: ReadonlyArray<StageRow> = [],
-  opts: { reopenOnDone?: boolean } = {},
+  opts: { reopenOnDone?: boolean; head?: string | null; parentId?: number | null } = {},
 ): InsertGateResult {
   if (isOwnerRequestRow({ origin: next.origin ?? null, title: next.title ?? null })) return { kind: "create" };
+  // 頭は記号を残して比べる（「」や（ が切れ目＝「連携」と「連携の切れ」を取り違えない）。空白の揺れと全角・半角だけ消す
+  const headNorm = (s: string | null | undefined) => (s ?? "").normalize("NFKC").replace(/[\s\u3000]+/g, "");
+  const headKey = opts.head ? headNorm(opts.head) : "";
   const key = titleKeyOf(next.title);
-  if (key.length < 4) return { kind: "create" };
-  const open = rows.filter((r) => GATE_OPEN.has(r.stage) && r.id !== next.id && titleKeyOf(r.title) === key).sort((a, b) => a.id - b.id)[0];
-  if (open) return { kind: "merge", open, why: `開いた #${open.id} と同じ題` };
-  const g = redetectGuardOf(next, rows, overrides);
-  if (g.kind === "stop" && opts.reopenOnDone) return { kind: "reopen", done: g.done, switchName: "", why: `済んだ #${g.done.id} と同じ題が点検でまた出た（緑→赤）` };
+  if ((headKey || key).length < 4) return { kind: "create" };
+  const sameOf = headKey
+    ? (r: GuardRow) => headNorm(r.title).startsWith(headKey) && (opts.parentId == null || r.parent_id === opts.parentId)
+    : (r: GuardRow) => titleKeyOf(r.title) === key;
+  const open = rows.filter((r) => GATE_OPEN.has(r.stage) && r.id !== next.id && sameOf(r)).sort((a, b) => a.id - b.id)[0];
+  if (open) return { kind: "merge", open, why: `開いた #${open.id} と同じ題${headKey ? "の頭" : ""}` };
+  const g = redetectGuardOf(next, rows, overrides, sameOf);
+  if (g.kind !== "create" && opts.reopenOnDone) return { kind: "redo", done: g.done, why: `済んだ #${g.done.id} と同じ題${headKey ? "の頭" : ""}が点検でまた赤（緑→赤）` };
   return g;
 }
 /** 入口で止めて dropped にする時の訳（stall-detectors の DROP_REASON_RE に当たる語「重な」「→ #」を含む） */

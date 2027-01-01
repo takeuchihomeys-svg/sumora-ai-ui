@@ -70,7 +70,7 @@ export async function syncWeaknessBundles(sb: SupabaseClient, opts: { dry?: bool
       if (!ue) run.updated.push(hit.id);
       continue;
     }
-    if (!(await gateAllowsInsert(sb, gate, { title: patch.title, origin: "found_gap" }))) continue;
+    if (!(await gateAllowsInsert(sb, gate, { title: patch.title, origin: "found_gap", head: weakBundleHead(b) }))) continue; // 題に数が入る＝頭で照らす（22時前の選択 束はア）
     // 並び: その柱の直下の子の最後（並べ直しは #1837 ④）
     const { data: last } = await sb.from("work_items").select("pillar_order").eq("parent_id", b.pillar).not("pillar_order", "is", null).order("pillar_order", { ascending: false }).range(0, 0);
     const order = Math.max(100, Number((last?.[0] as { pillar_order?: number } | undefined)?.pillar_order ?? 99) + 1);

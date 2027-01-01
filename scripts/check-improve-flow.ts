@@ -47,8 +47,7 @@ import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業�
 import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
-import { gateCtxOf, gateAllowsInsert, gateClearReopened, gateTail } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 済んだ同じ題の出し直しを入口で止める・別の1行
-import { flowLedgerTitle } from "./lib/improve-flow-bottlenecks"; // 同上: 赤の題（開いた扱いを外す時の比べ）
+import { gateCtxOf, gateAllowsInsert, gateTail } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 済んだ同じ題の出し直しを入口で止める・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { BACKLOG_QUEUES, backlogDaysOf } from "./lib/backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a）: 放置の地図の数を行列ごとに分ける
 import { ledgerFlowBalance, untouchedTodos, type FlowBalance, type UntouchedTodo } from "./lib/ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 同じ台帳の読みで流入と流出・一度も進まない未着手
@@ -1516,12 +1515,13 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
   // 2026-12-26 統括役（#1837・KB e237c114）: 赤から作る行は柱8（やり切る仕組み）の子にする＝柱の外に作らない（読めない時は今まで通り親なし）
   const p8 = plan.create.length ? await sb.from("work_items").select("id").like("title", "【絶対・柱8】%").order("id").range(0, 0) : { data: [], error: null };
   const pillar8 = !p8.error && p8.data?.length ? Number((p8.data[0] as { id: number }).id) : null;
-  // 2027-01-01 作業員W1（#2235・統括役の選択 ア「6本に redetectGuardOf を通す」）: 作る前に入口を通す。同じ題の開いた行があれば足さずに重ね、
-  //   済んだ同じ題（点検が緑で自動で済み→また赤）は作り直さずに済んだ行を開いた扱いにする（ledger-flow-balance が開いた行に数える）。緑に戻ったら外す（下）
+  // 2027-01-01 作業員W1（#2235・統括役の選択 ア「6本に redetectGuardOf を通す」・22時前の選択 イ）: 作る前に入口を通す。同じ題の開いた行があれば足さずに重ね、
+  //   済んだ同じ題（点検が緑で自動で済み→また赤）は作り直さずに済んだ行を開き直す（段 todo・done_at 空・頭に再発の1行・1晩に1回まで）。
+  //   開き直した行は次の回から planFlowLedger の開いた行＝緑に戻れば今まで通り閉じる
   const gate = gateCtxOf("check-improve-flow");
   for (const c of plan.close) gate.skip.add(c.ledgerId); // 同じ回で閉じる行には重ねない（重ねると赤が消える）
   for (const c of plan.create) {
-    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap" }))) continue;
+    if (!(await gateAllowsInsert(sb, gate, { title: c.title, origin: "found_gap", why: c.why }))) continue;
     const { data: row, error: e } = await sb.from("work_items").insert({
       parent_id: pillar8,
       title: c.title, area: "改善の流れ", origin: "found_gap", requested_at: iso, // #1886 ②: 分野は辞書の正式の名前（「土台」は種類の名前で分野でない）
@@ -1545,7 +1545,6 @@ export async function syncFlowLedger(sb: SupabaseClient, results: FlowResult[], 
     const { error: e } = await sb.from("work_items").update({ stage: c.stage, done_at: iso, ...(prevRead ? { next_step: closeNextStep(prevNext.get(c.ledgerId), stampText) } : {}) }).eq("id", c.ledgerId);
     if (!e) closed.push({ id: c.ledgerId, flowId: c.flowId ?? "（古い題）" });
   }
-  await gateClearReopened(sb, gate, { prefix: FLOW_LEDGER_PREFIX, redTitles: results.filter((r) => r.state === "bad").map(flowLedgerTitle) });
   return { created, closed, linked: plan.linked.map((x) => ({ id: x.ledgerId, flowId: x.flowId })), gate: gateTail(gate) };
 }
 

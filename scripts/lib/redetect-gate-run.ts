@@ -11,9 +11,14 @@
 //   ③ 入れ物: 判定は純関数 insertGateOf（redetect-guard.ts）。ここは読む（済んだ行と開いた行の id・題・段・スイッチ・日時）と1行を足すだけ。
 //      読めない時は作る（晩の点検が落ちないように・訳は ctx.error）
 //   ④ 言い直し: 同じ仕事を2行にしない。済んだのにまた出た物は、済んだと言えない時（スイッチが on でない・点検が緑→赤）は開いた扱いで数えに出す
+// 2027-01-01 22時前 統括役の答え（束の3本はア・測って閉じる3本はイ）で①④を替えた:
+//   測って閉じる3本（check-improve-flow・decision-bridge-run・reach-gap-run）の「済んだ同じ題がまた赤」は、印だけの開いた扱いでなく開き直す
+//   （段 todo・done_at 空・next_step の頭に「[MM/DD HH:MM 再発] …」・commits と kb_ids はそのまま・1晩に1回まで・reach-gap の2晩目待ちの回はしない）。
+//   理由（統括役）: 済んだ行は柱の今・次・床・並べから全部外れる＝印だけでは再発した赤が柱の列に出ずにまた沈む。開き直した行は次の回から書き手が自分の開いた行として持つ。
+//   束の3本（決めの橋・弱い所・pillar-intake の束）は題に数と時刻が入る＝題の頭（記号を残して比べる）で済んだ行も照らす。pillar-intake は同じ柱の行だけ
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
-import { insertGateOf, stopNoteOf, reopenNoteOf, mergeNoteOf, clearNoteOf, isReopenedDone, titleKeyOf, REDETECT_MERGE_MARK, type GuardRow, type StageRow, type InsertGateResult } from "./redetect-guard";
+import { insertGateOf, stopNoteOf, reopenNoteOf, mergeNoteOf, redoNoteOf, withHeadLine, redoneTonight, isReopenedDone, REDETECT_MERGE_MARK, REDETECT_STOP_MARK, type GuardRow, type StageRow, type InsertGateResult } from "./redetect-guard";
 
 /** 柱の子を直に作る書き手（この名簿の外で柱の子を insert する書き手が増えたら試験が落ちる） */
 export const DIRECT_CHILD_WRITERS: ReadonlyArray<{ file: string; tool: string; reopenOnDone: boolean }> = [
@@ -30,21 +35,27 @@ export type GateCtx = {
   rows: GuardRow[] | null; overrides: Map<string, StageRow[]>;
   /** 同じ回で書き手が閉じる行（重ねる先にしない・閉じる行に重ねると赤が消える）。check-improve-flow は閉じる計画の行を入れる */
   skip: Set<number>;
+  /** 試験で時刻を決める（無ければ呼んだ時の今） */
+  nowMs?: number;
   error?: string;
-  counts: { create: number; merge: number; stop: number; reopen: number; clear: number };
-  /** 止めた・重ねた行（id と先）＝書き手の1行の尾に出す */
-  log: Array<{ kind: Exclude<InsertGateResult["kind"], "create">; to: number; title?: string }>;
+  counts: { create: number; merge: number; stop: number; reopen: number; redo: number };
+  /** 止めた・重ねた・開き直した行（id と先）＝書き手の1行の尾に出す */
+  log: Array<{ kind: Exclude<InsertGateResult["kind"], "create">; to: number }>;
 };
-export function gateCtxOf(tool: string, opts: { reopenOnDone?: boolean; dry?: boolean } = {}): GateCtx {
+export function gateCtxOf(tool: string, opts: { reopenOnDone?: boolean; dry?: boolean; nowMs?: number } = {}): GateCtx {
   const w = DIRECT_CHILD_WRITERS.find((x) => x.tool === tool);
-  return { tool, reopenOnDone: opts.reopenOnDone ?? w?.reopenOnDone ?? false, dry: !!opts.dry, rows: null, overrides: new Map(), skip: new Set(), counts: { create: 0, merge: 0, stop: 0, reopen: 0, clear: 0 }, log: [] };
+  return {
+    tool, reopenOnDone: opts.reopenOnDone ?? w?.reopenOnDone ?? false, dry: !!opts.dry, rows: null, overrides: new Map(), skip: new Set(),
+    ...(opts.nowMs != null ? { nowMs: opts.nowMs } : {}), counts: { create: 0, merge: 0, stop: 0, reopen: 0, redo: 0 }, log: [],
+  };
 }
-const stampOf = (ms = Date.now()) => new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+const stampOf = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+const mmddOf = (iso: string | null | undefined) => { const t = Date.parse(iso ?? ""); return Number.isFinite(t) ? new Date(t + 9 * 3_600_000).toISOString().slice(5, 10).replace("-", "/") : ""; };
 
 async function loadRows(sb: SupabaseClient, ctx: GateCtx): Promise<GuardRow[] | null> {
   if (ctx.rows) return ctx.rows;
   if (ctx.error) return null;
-  const r = await fetchAllRowsResult<GuardRow & { origin?: string | null }>((a, b) => sb.from("work_items").select("id,title,stage,origin,switch_name,switch_default,done_at,updated_at").neq("stage", "dropped").order("id").range(a, b) as never, { label: `${ctx.tool} 入口の重ね`, enabled: true });
+  const r = await fetchAllRowsResult<GuardRow & { origin?: string | null }>((a, b) => sb.from("work_items").select("id,title,stage,origin,parent_id,switch_name,switch_default,done_at,updated_at").neq("stage", "dropped").order("id").range(a, b) as never, { label: `${ctx.tool} 入口の重ね`, enabled: true });
   if (r.error || !r.data) { ctx.error = `台帳を読めない（${r.error?.message ?? "?"}）＝入口の重ねを見ずに作る`; return null; }
   ctx.rows = r.data;
   return ctx.rows;
@@ -64,58 +75,73 @@ async function appendLine(sb: SupabaseClient, id: number, line: string, onlyIf?:
   const { error: ue } = await sb.from("work_items").update({ next_step: prev ? `${prev}\n${line}` : line, updated_at: new Date().toISOString() } as never).eq("id", id);
   return !ue;
 }
+const lastLineHas = (prev: string, mark: string) => (prev.split("\n").pop() ?? "").includes(mark);
 
 /**
- * 作る前に通す。true＝作ってよい。false＝作らない（開いた行に重ねた・済んだ行に止めた1行・済んだ行を開いた扱い）。
- * 同じ日に同じ行へ同じ印を重ねて足さない（開いた行への重ねは、その行の最後の行が同じ書き手の重ねの印なら足さない・開いた扱いは開いた扱いの間は足さない）
+ * 済んだ行を開き直す（測って閉じる書き手・統括役の選択 イ）: 段 todo・done_at 空・next_step の頭に再発の1行（頭が【線】なら線の次）。commits・kb_ids は触らない。
+ * 1晩に1回まで（この晩にもう再発の1行があれば開き直さずに止めた1行）。段が済みでなくなっていた（誰かが先に開いた）時は重ねる。戻り値＝実際の結果
  */
-export async function gateAllowsInsert(sb: SupabaseClient, ctx: GateCtx, next: { title: string | null | undefined; origin?: string | null }): Promise<boolean> {
-  const all = await loadRows(sb, ctx);
-  if (!all) { ctx.counts.create++; return true; }
-  const rows = ctx.skip.size ? all.filter((r) => !ctx.skip.has(r.id)) : all;
-  let g = insertGateOf(next, rows, [], { reopenOnDone: ctx.reopenOnDone });
-  if ((g.kind === "stop" || g.kind === "reopen") && (g.done.switch_name ?? "").trim()) {
-    const ov = await overridesOf(sb, ctx, g.done.switch_name!.trim());
-    if (!ov) { ctx.counts.create++; return true; }
-    g = insertGateOf(next, rows, ov, { reopenOnDone: ctx.reopenOnDone });
+async function redoDone(sb: SupabaseClient, ctx: GateCtx, done: GuardRow, redHead: string, nowMs: number): Promise<"redo" | "stop" | "merge" | "fail"> {
+  const { data, error } = await sb.from("work_items").select("id,stage,next_step,done_at").eq("id", done.id).range(0, 0);
+  if (error) return "fail";
+  const cur = ((data ?? [])[0] ?? null) as { stage?: string; next_step?: string | null; done_at?: string | null } | null;
+  if (!cur) return "fail";
+  const prev = cur.next_step ?? "";
+  if (cur.stage !== "done") {
+    if (!lastLineHas(prev, `${REDETECT_MERGE_MARK}（${ctx.tool}`)) await appendLine(sb, done.id, mergeNoteOf(stampOf(nowMs), ctx.tool));
+    return "merge";
   }
-  if (g.kind === "create") { ctx.counts.create++; return true; }
-  const ts = stampOf();
-  ctx.log.push({ kind: g.kind, to: g.kind === "merge" ? g.open.id : g.done.id });
-  ctx.counts[g.kind]++;
-  if (ctx.dry) return false;
-  if (g.kind === "merge") {
-    const mark = `${REDETECT_MERGE_MARK}（${ctx.tool}`;
-    await appendLine(sb, g.open.id, mergeNoteOf(ts, ctx.tool), (prev) => !(prev.split("\n").pop() ?? "").includes(mark));
-  } else if (g.kind === "reopen") {
-    await appendLine(sb, g.done.id, reopenNoteOf(ts, ctx.tool, g.switchName), (prev) => !isReopenedDone({ stage: "done", next_step: prev }));
-  } else {
-    await appendLine(sb, g.done.id, stopNoteOf(ts, ctx.tool));
+  if (redoneTonight(prev, nowMs)) {
+    if (!lastLineHas(prev, `${REDETECT_STOP_MARK}（${ctx.tool}`)) await appendLine(sb, done.id, stopNoteOf(stampOf(nowMs), ctx.tool, "この晩はもう開き直した＝1晩に1回まで"));
+    return "stop";
   }
-  return false;
+  const line = redoNoteOf(stampOf(nowMs), ctx.tool, mmddOf(cur.done_at ?? done.done_at), redHead);
+  const iso = new Date(nowMs).toISOString();
+  const { error: ue } = await sb.from("work_items").update({ stage: "todo", done_at: null, next_step: withHeadLine(prev, line), updated_at: iso } as never).eq("id", done.id).eq("stage", "done");
+  if (ue) return "fail";
+  await sb.from("work_item_events").insert({ item_id: done.id, from_stage: "done", to_stage: "todo", actor: ctx.tool, note: `#2235 再発で開き直した（同じ題の赤がまた出た）` } as never).then(() => undefined, () => undefined);
+  const r = ctx.rows?.find((x) => x.id === done.id);
+  if (r) { r.stage = "todo"; r.done_at = null; }
+  return "redo";
 }
 
 /**
- * 測って閉じる書き手の回の終わり: 題の頭が prefix の済んだ行のうち、今の回で赤（redTitles）でない物が「開いた扱い」なら外す（1行足す）。
- *   開いた扱いの済んだ行は書き手の読み（開いた行だけ）に出ない＝まだ赤なら毎回また作ろうとして入口を通る（redTitles に入る）。入らなくなった＝緑に戻った
- *   読むのは題の頭が合う済んだ行の next_step だけ（100本ずつ）。読めない時は何もしない（外さない方がまし＝数えに残るだけ）
+ * 作る前に通す。true＝作ってよい。false＝作らない（開いた行に重ねた・済んだ行に止めた1行・済んだ行を開いた扱い・済んだ行を開き直した）。
+ * 同じ行へ同じ印を続けて足さない（重ねる・止めるは最後の1行が同じ書き手の同じ印なら足さない・開いた扱いは開いた扱いの間は足さない）。
+ * next.why＝赤の文（開き直しの1行に頭 40字）。next.head＝題に数や時刻が入る束の頭（済んだ行も頭で照らす）・next.parentId＝同じ親の行だけ照らす
  */
-export async function gateClearReopened(sb: SupabaseClient, ctx: GateCtx, o: { prefix: string; redTitles: ReadonlyArray<string | null | undefined> }): Promise<number[]> {
-  if (ctx.dry || !o.prefix) return [];
-  const rows = await loadRows(sb, ctx);
-  if (!rows) return [];
-  const red = new Set(o.redTitles.map((t) => titleKeyOf(t)));
-  const done = rows.filter((r) => r.stage === "done" && (r.title ?? "").startsWith(o.prefix) && !red.has(titleKeyOf(r.title)));
-  const out: number[] = [];
-  for (let i = 0; i < done.length; i += 100) {
-    const { data, error } = await sb.from("work_items").select("id,next_step").in("id", done.slice(i, i + 100).map((r) => r.id));
-    if (error) return out;
-    for (const r of (data ?? []) as Array<{ id: number; next_step: string | null }>) {
-      if (!isReopenedDone({ stage: "done", next_step: r.next_step })) continue;
-      if (await appendLine(sb, r.id, clearNoteOf(stampOf(), ctx.tool))) { out.push(r.id); ctx.counts.clear++; }
-    }
+export async function gateAllowsInsert(sb: SupabaseClient, ctx: GateCtx, next: { title: string | null | undefined; origin?: string | null; why?: string | null; head?: string | null; parentId?: number | null }): Promise<boolean> {
+  const nowMs = ctx.nowMs ?? Date.now();
+  const all = await loadRows(sb, ctx);
+  if (!all) { ctx.counts.create++; return true; }
+  const rows = ctx.skip.size ? all.filter((r) => !ctx.skip.has(r.id)) : all;
+  const opts = { reopenOnDone: ctx.reopenOnDone, head: next.head ?? null, parentId: next.parentId ?? null };
+  let g = insertGateOf(next, rows, [], opts);
+  if ((g.kind === "stop" || g.kind === "reopen" || g.kind === "redo") && !ctx.reopenOnDone && (g.done.switch_name ?? "").trim()) {
+    const ov = await overridesOf(sb, ctx, g.done.switch_name!.trim());
+    if (!ov) { ctx.counts.create++; return true; }
+    g = insertGateOf(next, rows, ov, opts);
   }
-  return out;
+  if (g.kind === "create") { ctx.counts.create++; return true; }
+  const to = g.kind === "merge" ? g.open.id : g.done.id;
+  if (ctx.dry) { ctx.counts[g.kind]++; ctx.log.push({ kind: g.kind, to }); return false; }
+  const ts = stampOf(nowMs);
+  let kind: Exclude<InsertGateResult["kind"], "create"> = g.kind;
+  if (g.kind === "merge") {
+    await appendLine(sb, g.open.id, mergeNoteOf(ts, ctx.tool), (prev) => !lastLineHas(prev, `${REDETECT_MERGE_MARK}（${ctx.tool}`));
+  } else if (g.kind === "redo") {
+    const redHead = (next.why ?? "").split("\n")[0].trim().slice(0, 40);
+    const r = await redoDone(sb, ctx, g.done, redHead, nowMs);
+    if (r === "fail") { ctx.counts.create++; ctx.error = `#${g.done.id} を開き直せなかった＝作る`; return true; }
+    kind = r;
+  } else if (g.kind === "reopen") {
+    await appendLine(sb, g.done.id, reopenNoteOf(ts, ctx.tool, g.switchName), (prev) => !isReopenedDone({ stage: "done", next_step: prev }));
+  } else {
+    await appendLine(sb, g.done.id, stopNoteOf(ts, ctx.tool), (prev) => !lastLineHas(prev, `${REDETECT_STOP_MARK}（${ctx.tool}`));
+  }
+  ctx.counts[kind]++;
+  ctx.log.push({ kind, to });
+  return false;
 }
 
 // ───────── 自己点検の部品（純関数・字を読むだけ）: 柱の子を直に insert する所を探す ─────────
@@ -191,6 +217,6 @@ export function directChildInsertSites(src: string): Array<{ line: number; gated
 /** 書き手の1行の尾（止めた・重ねた数） */
 export function gateTail(ctx: GateCtx): string {
   const c = ctx.counts;
-  if (!c.merge && !c.stop && !c.reopen && !c.clear && !ctx.error) return "";
-  return `・入口（#2235）: 重ねた ${c.merge}・止めた ${c.stop}・開いた扱い ${c.reopen}${c.clear ? `・開いた扱いを外した ${c.clear}` : ""}${ctx.log.length ? `（→#${ctx.log.slice(0, 6).map((x) => x.to).join("・#")}）` : ""}${ctx.error ? `・${ctx.error}` : ""}`;
+  if (!c.merge && !c.stop && !c.reopen && !c.redo && !ctx.error) return "";
+  return `・入口（#2235）: 重ねた ${c.merge}・止めた ${c.stop}・開いた扱い ${c.reopen}${c.redo ? `・再発で開き直した ${c.redo}` : ""}${ctx.log.length ? `（→#${ctx.log.slice(0, 6).map((x) => x.to).join("・#")}）` : ""}${ctx.error ? `・${ctx.error}` : ""}`;
 }
