@@ -24,6 +24,9 @@ const events: FnEvent[] = [
   { item_id: 6, at: h(50), to_stage: "testing" }, // 段が違う
   { item_id: 7, at: h(40), to_stage: "built_off" },
   { item_id: 7, at: h(1), to_stage: "on" }, // 同じ行の新しい方
+  { item_id: 1, at: h(1.5), to_stage: "built_off", from_stage: "built_off", kind: "assign" }, // 持ち主の付け替えは入れない
+  { item_id: 12, at: h(7), to_stage: "built_off", from_stage: "built_off", kind: "stage" }, // 同じ段で足した
+  { item_id: 13, at: h(7), to_stage: "on", from_stage: "on", kind: "note" }, // 出来事の記録は入れない
 ];
 const items: FnItem[] = [
   item(1), item(2, { origin: "owner_request", stage: "on", switch_name: "X_ON" }), item(3, { kb_ids: ["aaaaaaaa-1234"], stage: "testing" }),
@@ -32,11 +35,15 @@ const items: FnItem[] = [
   item(9, { created_at: h(6), stage: "todo" }), // todo で作った
   item(10, { created_at: h(24 * 9), stage: "on" }), // 7日より前に作った
   item(11, { created_at: h(4), stage: "on", switch_name: "X_NONE" }),
+  item(12), item(13, { stage: "on" }),
 ];
 const rows = foundationNowOf({ events, items, kbP, switchStageOf: sw, nowMs: NOW });
 
 t("入る行: 移りの 1・2・3・7 と作った時からの 8・11（7日の外・dropped・testing への移り・todo で作った・古く作った は入れない）", () => {
-  assert.deepEqual(rows.map((r) => r.id).sort((a, b) => a - b), [1, 2, 3, 7, 8, 11]);
+  assert.deepEqual(rows.map((r) => r.id).sort((a, b) => a - b), [1, 2, 3, 7, 8, 11, 12]);
+  assert.equal(rows.find((r) => r.id === 1)!.movedAt, h(2), "持ち主の付け替え（assign）は移りにしない");
+  assert.equal(rows.find((r) => r.id === 12)!.how, "again");
+  assert.ok(foundationRowLine(rows.find((r) => r.id === 12)!).includes("作った（off）（同じ段で足した）"));
   assert.deepEqual(rows.filter((r) => r.how === "created").map((r) => r.id).sort(), [11, 8].sort());
 });
 
@@ -47,7 +54,7 @@ t("1行に1つ・一番新しい移り（7 は on）", () => {
 });
 
 t("並び: 頼み → P0/P1 の決め → 段0 → ほか・同じ印は新しい順", () => {
-  assert.deepEqual(rows.map((r) => [r.id, r.mark]), [[2, "owner_request"], [3, "decision"], [8, "decision"], [7, "p0"], [1, "other"], [11, "other"]]);
+  assert.deepEqual(rows.map((r) => [r.id, r.mark]), [[2, "owner_request"], [3, "decision"], [8, "decision"], [7, "p0"], [1, "other"], [11, "other"], [12, "other"]]);
 });
 
 t("印の決まり: 頼みが先・KB の P0/P1 は決め・P2 だけは決めにしない", () => {
@@ -69,10 +76,10 @@ t("スイッチの段の出どころと行の形（今の段が移りと違え�
 
 t("頭の1行の数・max で切る・空の時の1行", () => {
   const ls = foundationNowLines(rows, { max: 2 });
-  assert.ok(ls[0].includes("作った・出した 6本＝作った（off） 2・出した（on） 3・試験を通った 1・頼み 1・決め 2・段0 1"), ls[0]);
-  assert.ok(ls[0].includes("移り work_item_events の to_stage 4・最初からその段で作った行 2"), ls[0]);
+  assert.ok(ls[0].includes("作った・出した 7本＝作った（off） 3・出した（on） 3・試験を通った 1・頼み 1・決め 2・段0 1"), ls[0]);
+  assert.ok(ls[0].includes("移り work_item_events の to_stage 4・同じ段で足した 1・最初からその段で作った行 2"), ls[0]);
   assert.equal(ls.length, 4);
-  assert.ok(ls[3].includes("ほか 4本"));
+  assert.ok(ls[3].includes("ほか 5本"));
   const empty = foundationNowLines([]);
   assert.equal(empty.length, 2);
   assert.ok(empty[1].includes("行なし"));

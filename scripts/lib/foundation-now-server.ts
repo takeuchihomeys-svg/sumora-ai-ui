@@ -45,7 +45,7 @@ export async function foundationNowFromDb(sb: SupabaseClient, o: { nowMs?: numbe
   const nowMs = o.nowMs ?? Date.now();
   const days = o.days ?? FOUNDATION_NOW_DAYS;
   const since = new Date(nowMs - days * 86_400_000).toISOString();
-  const ev = await sb.from("work_item_events").select("item_id,at,to_stage").gte("at", since).in("to_stage", [...FOUNDATION_NOW_STAGES]).order("at", { ascending: false }).limit(1000);
+  const ev = await sb.from("work_item_events").select("item_id,at,to_stage,from_stage,kind").gte("at", since).in("to_stage", [...FOUNDATION_NOW_STAGES]).order("at", { ascending: false }).limit(1000);
   if (ev.error) throw new Error(`work_item_events: ${ev.error.message}`);
   const events = (ev.data ?? []) as FnEvent[];
   const items = new Map<number, FnItem>();
