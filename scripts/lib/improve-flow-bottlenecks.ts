@@ -2425,7 +2425,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "輪の効き: 全部 on の組で効きを確かめたスイッチが候補の半分以上（効きあり・効きの外れ）",
     must: "朝の audit-night-results の判定の控え（exam-cache/switch-effect-verdict.json・36時間以内）で 確かめた本数／全部 on の候補の本数 ≧ 50%",
     owner: "作業員W2",
-    next: "印なしが多い: 候補に印（SWITCH_TARGET_MARK・書き手の表・SWITCH_REACH）を足す（audit-switch-marks）。届いていない: #1695 の届きの点検。寄せられない: 1本ずつの組か --bisect。まだ少ない: 晩を重ねる（1晩は揺れか本物か分からない）。控えが無い・古い: 朝の audit-night-results の出力（係の置き場 night-out の audit-night-results-morning）と EXAM_SWITCH_EFFECT",
+    next: "印なしが多い: 候補に印（SWITCH_TARGET_MARK・書き手の表・SWITCH_REACH）を足す（audit-switch-marks）。届いていない: #1695 の届きの点検。寄せられない: 1本ずつの組か --bisect。まだ少ない: 晩を重ねる（1晩は揺れか本物か分からない）。測れない（効きなしに数えない・候補の一覧の measured=false の晩だけ）: 親を on にする組か、コードの既定の読み方を直す（#2265・#2267）。控えが無い・古い: 朝の audit-night-results の出力（係の置き場 night-out の audit-night-results-morning）と EXAM_SWITCH_EFFECT",
     kb: ["a42e7458"],
     ledgerItem: 1704,
     judge: (f) => switchEffectFlowVerdict(f.switchEffect, f.nowMs),
