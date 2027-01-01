@@ -78,6 +78,8 @@ export const REACH_PLACE_NOT_TARGET: Readonly<Record<string, string>> = {
   PREF_MAP_ARBITER_PATHS: "条件の書き込みの関所（Webhook がお客様の条件を書く道・AIX の文と出口ではない・確かめは30日の再生 audit-pref-map-a --target=arbiter と見張り watch-pref-map-a）",
   CONDITION_RENT_NO_MAN: "条件の読み（共通の読み・理由の「書き手」は条件の書き込みの事・AIX の文と出口ではない・効きは30日の監査）",
   VIEWING_LAPSE_DONE_CHECK: "台帳だけ（内覧の予定の done／lapsed の決め・文は変えない・AIX は手がかりに読むだけ・効きは viewing_history の done／lapsed の数）",
+  // 2027-01-02 W1: 理由に「AIX」の字（「AIX は変えない」）があるが、台帳の柱の列の並べだけの1本（#2242・pillar-rank-run.ts）
+  IMPORTANCE_FLOOR: "台帳だけ（柱の列の並べ＝竹内さんが答えた問いが指す行を床の帯へ・ブレインの材料・文・AIX の出口は変えない・効きは3時間ごとの流れの点検 --ledger の並べ）",
 };
 /** 表の抜け（純関数）: 理由の頭ではなく理由の中の字で拾う（2026-12-07 統括役: 頭だけ見ると「場面の行（…AIX の推し…）」の AIX_CHECK_DIRECT_NOW を見逃した）。
  *  拾った直しが REACH_PLACES にも REACH_PLACE_NOT_TARGET にも無ければ抜け。逆に表の行が MARK_EXEMPT に無い物も抜け（off に戻った等） */
