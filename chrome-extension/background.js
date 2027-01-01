@@ -742,9 +742,12 @@ function _announceResetGrasp(phase) {
       }
       g.currentAction = "リセットを押す最中";
       var _t2Ann = !!g.nextIsTier2;
+      // ★ 2.8.401: 最終客（次客なし）は「次のお客さんへ」と書かず「一括完了」を残す。
+      //   旧は nextName を見ずに「空を確かめてから次のお客さんへ」で上書きし、送付完了の合図が書いた
+      //   「一括完了」を潰してパネルが「全員完了」にならなかった（自動2客の実測 2027-01-01）。
       g.nextMove = phase === "pre_fill_reset"
         ? (_t2Ann ? "空を確かめてから第2希望の条件を読み直して入れる" : "空を確かめてから条件を入れる")
-        : (_t2Ann ? "空を確かめてから第2希望へ" : "空を確かめてから次のお客さんへ");
+        : (_t2Ann ? "空を確かめてから第2希望へ" : (g.nextName ? "空を確かめてから次のお客さんへ" : "一括完了"));
       g.waitingFor = "リセット";
       g.taskNow = "";
       try { _publishBulkGrasp(g); } catch (_) {}

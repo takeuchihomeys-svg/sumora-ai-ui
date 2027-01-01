@@ -2593,7 +2593,8 @@
         // ★ 2.8.360: 0件のあと「次客へ」だけ先に出さない。いま＝リセットを押す最中まで落とす
         //   旧は「検索結果0件→客完了→リセットへ」＋つぎ＝次客で、リセット押す／空確認が独立把握にならず詰まった（櫻井 0棟0戸）
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
+        // ★ 2.8.401: 最終客（nextName なし）は「次へ」でなく「一括完了」を残す（全員完了の表示を潰さない）
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : (_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了");
         _bulkGraspState.taskNow = "";
         _bulkGraspState.waitingFor = "リセット";
         _bulkGraspState.lastDone = "検索結果0件・物件なし";
@@ -4036,7 +4037,8 @@
       // 客完了の言葉（客完了→リセットへ）ではリセット押す最中を戻さない
       if (k === "done") {
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
+        // ★ 2.8.401: 最終客（nextName なし）は「次へ」でなく「一括完了」を残す（全員完了の表示を潰さない）
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : (_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了");
         _bulkGraspState.taskNow = "";
         _bulkGraspState.waitingFor = "リセット";
         _applyBulkGrasp(_bulkGraspState);
@@ -4119,7 +4121,8 @@
       if (_bulkGraspState && Number(_bulkGraspState.total) > 0) {
         // ★ 2.8.360: 「客完了→リセットへ」だと次客把握だけ先に見えて、押す最中が欠ける。いま＝リセットを押す最中に揃える
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
+        // ★ 2.8.401: 最終客（nextName なし）は「次へ」でなく「一括完了」を残す（全員完了の表示を潰さない）
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : (_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了");
         _bulkGraspState.waitingFor = "リセット";
         _bulkGraspState.taskNow = "";
         _applyBulkGrasp(_bulkGraspState);
