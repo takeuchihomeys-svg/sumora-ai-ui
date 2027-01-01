@@ -1,7 +1,7 @@
 // npx tsx scripts/lib/__tests__/switch-life.test.ts
 // 2026-11-27 作業員L（台帳 #816 スイッチの一生の台帳）
 import assert from "node:assert/strict";
-import { lifeStateOf, lifeRowOf, lifeMorningLine, lifeLedgerTitle, ownerPurposeFromCode, lifeLine, STALE_DAYS, type LifeIn } from "../switch-life";
+import { codeUnreadWhyOf, lifeStateOf, lifeRowOf, lifeMorningLine, lifeLedgerTitle, ownerPurposeFromCode, lifeLine, STALE_DAYS, type LifeIn } from "../switch-life";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 
 const now = "2026-11-27T12:00:00.000Z";
@@ -49,4 +49,11 @@ assert.deepEqual(ownerPurposeFromCode(src, "X_LINE"), { owner: "作業員A", pur
 assert.deepEqual(ownerPurposeFromCode("if (x) {}", "X_LINE"), { owner: null, purpose: null });
 
 assert.ok(nightZeroCostSteps("x.json").some((x) => x.args[0] === "scripts/switch-life.ts" && x.args.includes("--write")), "晩の費用0の仕事");
+// 2027-01-02 作業員W1（#2265）: コードの既定を決まった形で読めない名前の訳（無理に読めると言わない）
+assert.match(codeUnreadWhyOf({ seen: "none", envRead: false, stagedRead: false }), /コードに名前が無い/);
+assert.match(codeUnreadWhyOf({ seen: "scripts", envRead: false, stagedRead: false }), /scripts だけ/);
+assert.match(codeUnreadWhyOf({ seen: "app", envRead: true, stagedRead: false }), /多値の口/);
+assert.match(codeUnreadWhyOf({ seen: "app", envRead: true, stagedRead: true }), /段階で読む口はあるが/, "段階の口があれば env の読みより先");
+assert.match(codeUnreadWhyOf({ seen: "app", envRead: false, stagedRead: false }), /名前だけ出る/);
+assert.equal(lifeRowOf({ ...base, code: null, codeWhy: "名前だけ出る" }, now).codeWhy, "名前だけ出る", "訳は行に残る（スイッチの一生の表→本物の外れの表の候補）");
 console.log("switch-life: ok");

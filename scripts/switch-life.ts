@@ -20,7 +20,7 @@ import { stageText } from "../app/lib/rollout";
 import { scanStageReach, tableReaches } from "./lib/stage-coverage";
 import type { ExamDictionary } from "./lib/exam-dictionary";
 import { readRunsWithMarks } from "./build-exam-dictionary";
-import { lifeLedgerTitle, lifeLine, lifeMorningLine, lifeRowOf, ownerPurposeFromCode, type LifeLedger, type LifeRow } from "./lib/switch-life";
+import { codeUnreadWhyOf, lifeLedgerTitle, lifeLine, lifeMorningLine, lifeRowOf, ownerPurposeFromCode, type LifeLedger, type LifeRow } from "./lib/switch-life";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -38,10 +38,10 @@ async function main() {
   // 2026-12-11 作業員D（統括役の頼み・記録だけ）: staged の列は名簿の既定だけで rollout_overrides を読んでいなかった＝表が all・pct の物を off と数えた
   //   （12/11 朝の「台帳 on・本番 off 30」のうち 18行がこの数え違い）。表の段を重ねる（表が優先＝rollout.stageOf と同じ）。
   //   ただしコードが段階で読む名前だけ（env だけ・空の表で読む物は表が届かない＝重ねない・self-improve の「段の表にあるのに env だけで読む」に出る）
+  const reach = scanStageReach(["app/lib", "app/api"]); // 2027-01-02 作業員W1（#2265）: 既定が読めない名前の訳にも使う（codeWhy）
   {
     const { data: ovr, error: ovErr } = await sb.from("rollout_overrides").select("switch_name, stage");
     if (ovErr) throw new Error(`rollout_overrides: ${ovErr.message}`);
-    const reach = scanStageReach(["app/lib", "app/api"]);
     for (const o of (ovr ?? []) as Array<{ switch_name: string; stage: string }>) if (tableReaches(o.switch_name, reach)) staged.set(o.switch_name, String(o.stage).trim().toLowerCase());
   }
   // 台帳（switch_name のある行・数百行）
@@ -112,6 +112,7 @@ async function main() {
     return lifeRowOf({
       sw, code: code.defaults.get(sw) ?? null, where, prod: prodEnv[sw] ?? null, staged: staged.get(sw) ?? null, revert: code.revert.has(sw),
       cron: cronOnly || (where.length > 0 && where.every((w) => w.includes("app/api/cron/"))), notExam: def?.notExam ?? null, seen, madeAt,
+      codeWhy: code.defaults.has(sw) ? null : codeUnreadWhyOf({ seen, envRead: reach.envRead.has(sw), stagedRead: reach.stagedRead.has(sw) }),
       ledger, codeOwner: op.owner, codePurpose: op.purpose,
       mark: SWITCH_TARGET_MARK[sw] ?? def?.mark ?? null, dictN: dict?.switches[sw]?.withMaterial?.length ?? 0, effN: def?.eff?.length ?? 0, ragN: ragSet.size,
       lastExam: lastExam.get(sw) ?? null, reachedN: reachedOf.has(sw) ? reachedOf.get(sw)!.size : null,

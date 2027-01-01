@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { switchNamesInText, switchDefaultsInCode, ruleCodeDrift, writtenAsSwitch, idLinkedSwitchesInCode, idLinkDrift, driftLedgerTitle, type KbRow } from "../rule-code-drift";
+import { switchNamesInText, switchDefaultsInCode, scanCodeDefaults, ruleCodeDrift, writtenAsSwitch, idLinkedSwitchesInCode, idLinkDrift, driftLedgerTitle, type KbRow } from "../rule-code-drift";
+import { scanStageReach } from "../stage-coverage";
+import { codeUnreadWhyOf } from "../switch-life";
 
 assert.deepEqual(switchNamesInText("戻す TWO_STAGE_ANSWERABLE_DIRECT=off・JST_ISO と A_B は拾わない・NEXT_PUBLIC_SUPABASE_URL も"), ["TWO_STAGE_ANSWERABLE_DIRECT"]);
 const d = switchDefaultsInCode('(env.A_SW_ON ?? "").trim().toLowerCase() !== "off"; env.B_SW_OFF === "on"; stagedOn("C_SW_ALL", env, STAGE_ALL); stageOnNow("D_SW_ST", c)');
@@ -10,6 +12,51 @@ assert.deepEqual([d.get("A_SW_ON"), d.get("B_SW_OFF"), d.get("C_SW_ALL"), d.get(
 // 2026-12-24 W1: 既定が三項（override-demote の形）は on と数えない＝段の名簿の既定で決まる（全部 on から抜けた元）
 const d3 = switchDefaultsInCode('if (f === "x") return stagedOn("E_SW_TERN", env, DEFAULT_ON[f] ? STAGE_ALL : STAGE_OFF); stagedOn("F_SW_KIND", env, on ? { kind: "all" } : { kind: "off" })');
 assert.deepEqual([d3.get("E_SW_TERN"), d3.get("F_SW_KIND")], ["staged", "staged"], "三項の既定は staged");
+{ // 2027-01-02 作業員W1（#2265）: stagedOnGlobal・clientStagedOnFor・同じファイルの定数・名前の表の形も段階で読む（既定の字 all は on・三項は staged）
+  const g = switchDefaultsInCode([
+    'export const xOn = (env: Env) => stagedOnGlobal("G_SW_LIT", env);',
+    'export const yOn = (env: Env) => stagedOnGlobal("G_SW_ALL", env, { kind: "all" });',
+    'export const K_SWITCH = "G_SW_CONST"; export function kOn(env: Env) { return stagedOnGlobal(K_SWITCH, env); }',
+    'const T_SWITCH: string = "G_SW_TYPED"; const tOn = (env: Env) => stagedOn(T_SWITCH, env, STAGE_ALL);',
+    'const C2 = "G_SW_TERN2"; stagedOnGlobal(C2, env, c ? STAGE_ALL : STAGE_OFF);',
+    'function f(name: string, env: Env) { return stagedOnGlobal(name, env); }',
+    'clientStagedOnFor("G_SW_CLIENT", conv);',
+  ].join("\n"));
+  assert.deepEqual(["G_SW_LIT", "G_SW_ALL", "G_SW_CONST", "G_SW_TYPED", "G_SW_TERN2", "G_SW_CLIENT"].map((n) => g.get(n)), ["staged", "on", "staged", "on", "staged", "staged"], "段階の口の形");
+  assert.equal(g.size, 6, "引数の変数（name）は読まない＝定数の無い形で名前を作らない");
+  const tb = switchDefaultsInCode('export const TBL = { a: { name: "G_SW_TBL_A", mark: "a" }, b: { name: "G_SW_TBL_B", mark: "b" } };\nexport const on = (p: P, env: Env) => stagedOn(TBL[p].name, env);');
+  assert.deepEqual([tb.get("G_SW_TBL_A"), tb.get("G_SW_TBL_B")], ["staged", "staged"], "名前の表を通して読む形（relation-wire）");
+  const reg = switchDefaultsInCode('export const STAGED_SWITCHES = [{ name: "G_SW_REG", defaultStage: { kind: "off" } }];\nfor (const s of STAGED_SWITCHES) stagedOn(STAGED_SWITCHES[i].name, env);');
+  assert.equal(reg.get("G_SW_REG"), undefined, "名簿のファイル（switch-stage.ts）は名前が並ぶだけ＝読まない");
+  assert.equal(switchDefaultsInCode('const K = someName(); stagedOnGlobal(K, env);').size, 0, "定数が名前の字でなければ読まない");
+}
+{ // 実物（名前だけ）: 01/01 の夜の候補で「コードの既定の読み方が分からない」61本。55本は段階か on で読める・6本は決まった形で読めない＝訳を付けて残す
+  const READ55 = [
+    "ABOUT_MOVE_IN", "AIX_BRAIN_CONTRACT_TEMPLATE", "AIX_CATALOG_DECIDED", "AIX_FLOW_OLD_MAP_DROP", "AIX_SECOND_APPEAL_POINTS", "AIX_SECOND_KNOWLEDGE",
+    "AIX_SECOND_LEAN", "AIX_SECOND_LINK", "AIX_SECOND_REREAD", "APPEAL_POSITIVE_VIEWING_OPTIONAL", "AREA_PLAN_LINE", "BRAIN_AIX_PICKER_MAP", "BRAIN_DIR_FULL",
+    "BRAIN_OWNER_BOOK_ONLY_BASE", "BRAIN_PET_FALSE_WORDING", "BRAIN_READ_CANDIDATES", "BRAIN_SCREENSHOT_SPEAKER", "BRAIN_SEARCH_COND_EXTRA", "BRIEF_CARRY_TO_WRITER",
+    "BRIEF_FILL_FROM_TYPE", "BROUGHT_SCREENING_NO_PROMISE", "COMPOSE_PHRASE_CATALOG", "COMPOSE_PLAN_ROWS_V2", "CONDITION_SHAPE_KEEP_FIRST_ONLY",
+    "CONDUCTOR_INTAKE_DS_COMPARE", "COST_Q_OTHER_UNSENT", "ESTIMATE_REPORT_NOT_PROMISE", "FC_VERIFY_KEEP_OTHERS", "HOLD_BRAIN_MOVE_FIRST", "HOLD_NEW_ARRIVAL_PIERCE",
+    "LATENT_FIVE", "LINE_WATCH_MONEY_SAME", "MAP_TREE_LINE", "MATERIAL_PRIORITY", "PAIR_BRAIN_FIRST", "PICKER_SUGGEST_PROMISE", "PROMPT_TIME_WORDS_LEDGER",
+    "PROPERTY_REF_ANCHOR_HINT", "PROPERTY_STAGE_LINE", "PROPERTY_THREAD_SAME_BUILDING_FOCUS", "RELATION_EFFECT_LINE", "RENT_MAX_MGMT_FLAG_STORE",
+    "REPLY_NO_UNASKED_MUST_INCLUDE", "REPLY_NO_UNASKED_PROMISE_GAPS", "SEARCH_NEXT_STEP", "SITUATION_WRITER_TIMELINE_PROMISES", "STATION_EXPECT_LINE",
+    "TIMELINE_VIEWING_HOLD", "TURN_ELAPSED_TWO_CHOICE", "TURN_READ", "TWO_STAGE_ACK_NO_CHECK", "TWO_STAGE_STAMP_ACK", "VIEWING_CHECK_OTHER_APPLICATION",
+    "VIEWING_CONFIRMED_ONLY", "VIEWING_MEETING_AGREED_WIDE",
+  ];
+  const LEFT6 = ["AIX_SUGGEST_TOP3", "BRAIN_MATERIAL_CLASH", "BUDGET_FORECAST_ADVICE", "CUSTOMER_FACT_LEDGER", "PROMISE_DROP_WATCH", "REPLY_MATCH_BURST_ROUTE"];
+  const code = scanCodeDefaults(["app/lib", "app/api"]);
+  const reach = scanStageReach(["app/lib", "app/api"]);
+  // コードから名前が消えた物は飛ばす（消した部品＝読み方の試験の外）
+  const bad = READ55.filter((n) => code.seen.has(n) && !["staged", "on"].includes(code.defaults.get(n) ?? ""));
+  assert.deepEqual(bad, [], `段階か on で読めるはずの実物: ${bad.join("・")}`);
+  assert.ok(READ55.filter((n) => code.seen.has(n)).length >= 50, "実物の 55本の大半がまだコードにある（試験が空回りしていない）");
+  for (const n of LEFT6) {
+    if (code.defaults.has(n)) continue; // 読めるようになった物は訳が要らない
+    const why = codeUnreadWhyOf({ seen: code.seen.has(n) ? "app" : "none", envRead: reach.envRead.has(n), stagedRead: reach.stagedRead.has(n) });
+    assert.ok(why.length > 0 && !/段階で読む口はある/.test(why), `${n} の訳: ${why}`);
+  }
+  if (!code.defaults.has("CUSTOMER_FACT_LEDGER")) assert.match(codeUnreadWhyOf({ seen: "app", envRead: reach.envRead.has("CUSTOMER_FACT_LEDGER"), stagedRead: false }), /多値の口/, "多値の口（off／shadow／on）");
+}
 { // 本物の override-demote.ts: 8本とも on と読まない
   const real = switchDefaultsInCode(readFileSync(join(process.cwd(), "app/lib/override-demote.ts"), "utf8"));
   for (const n of ["BRAIN_DEMOTE_SIGNAL_DATE_WISH_S3", "BRAIN_DEMOTE_SEARCH_EXHAUSTED", "BRAIN_DEMOTE_ANSWERABLE_DIRECT"]) assert.equal(real.get(n), "staged", `${n} は三項の既定＝staged`);
