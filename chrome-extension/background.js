@@ -6748,7 +6748,11 @@ function _auditCloseLostBulkRuns(why, site) {
       var lastAt = last ? Number(last.to || last.at || 0) : 0;
       var gap = lastAt ? ((Date.now() - lastAt) / 60000).toFixed(1) + "分" : "?";
       // ★ 2.8.385: 送付の結果がもう付いている回は、ループが途切れても送付は済んでいる。loop_lost にしない
-      var sentDone = !!(r.result && (r.result.sent_count != null || r.result.property_count != null));
+      // ★ 2.8.399 竹内さん「送付したってことを把握できてない・すごく完了してた方」:
+      //   ensureResultCounts が sent_count を必ず数値化（0 以上）するため、旧の `sent_count != null` は送付0件でも常に true。
+      //   送付0件なのに「送付済み」と誤判定し、SW（裏）が送付の途中で落ちた止まり（loop_lost）を検知できなかった。
+      //   → 送付完了の合図（axlx-batch-customer-done）を受け取った印 `batch_done` だけを正本にする。
+      var sentDone = !!(r.result && r.result.batch_done);
       if (sentDone) {
         _auditStep(r.run_id, "kick_advance_finished", ("送付済みのあと一括ループが途切れていた→" + String(why).slice(0, 40) + "・結果は残して回を閉じる").slice(0, 160));
         _auditFinish(r.run_id, {});
@@ -6980,6 +6984,9 @@ function _auditOnBatchDone(customerId, propertyCount, audit, opt) {
     if (!run) return;
     var res = Object.assign({}, audit || {});
     delete res.site;
+    // ★ 2.8.399 竹内さん「送付したってことを把握できてない・すごく完了してた方」:
+    //   送付完了の合図（axlx-batch-customer-done）を受け取った印。送付0件でも「送付済み」と誤判定しないための正本。
+    res.batch_done = true;
     if (propertyCount != null) res.property_count = propertyCount;
     // 2026-12-09 H: batch-done 時点でも件数欄を必ず数にする（あとで finish でも再正規化）
     try {

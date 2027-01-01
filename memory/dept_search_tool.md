@@ -6,6 +6,15 @@
 
 ---
 
+## 2027-01-01 拡張 2.8.399（送付0件でも「送付済み」と誤判定するのを修正＝送付の把握の正本を batch_done に）
+- **症状**: 竹内さん「さっきまでできてたのに、できなくなってしまった。今とこもりょういちさんってひとでとまってしまって、二人目のお客さんに行かへんようになってる。一人目のお客さんのところ終わって、リセットしたってところもちゃんと把握の部分入ってないし、次のお客さんに進めれるようになってない」「てかこれちゃんと送付したってこと把握してるんかな？送付したっていうところ。そこの部分も多分弱いんかもしれん。物件送付中とかって分かってないような気がする。送付してるとかって。すごく完了してた方」。
+- **本番DBの実データ**: run 1819（2.8.398・りょういち=1/2・13:46）。`bulk_pos 1/2`→リセット→条件入力→273秒で検索クリック→347秒で `sw_restart_restored`（SWが落ちた）→`sw_lost_inflight 最後の心拍 21秒前・段=wait_fill_done`→350秒 `kick_advance_finished「送付済みのあと一括ループが途切れていた→sw_restart_before_search・結果は残して回を閉じる」`→finish ok。result は `count=大阪289棟447戸 / sent_count=0 / property_count=289`。**289件見つかったのに送付0件**なのに「送付済み」として回が閉じられ、次客（優海）へ進まなかった。
+- **根本原因**: `background.js` `_auditCloseLostBulkRuns` の `sentDone` 判定が `r.result.sent_count != null || r.result.property_count != null` だった。しかし `search-audit.js` の `ensureResultCounts` が `sent_count` を必ず数値化（`toN(r.sent_count, 0)`）するため、`sent_count != null` は**送付0件でも常に true**。さらに `property_count` は送付0件の時 `count_number`（見つかった件数289）で埋まる（`bulk-dl.js` の `_auditResult` の `if (r.property_count === 0 && ct.number != null) r.property_count = ct.number;`）。よって `sentDone` は常に true になり、SW（裏）が送付の途中で落ちた止まり（`loop_lost`）が一切検知されず、全部「送付済み」と誤記録されていた。
+- **直し**: 送付完了の合図（`axlx-batch-customer-done`）を受け取った時だけ付く印を正本にする。`_auditOnBatchDone` に `res.batch_done = true;` を追加し、`sentDone` を `!!(r.result && r.result.batch_done)` に変更。`sent_count` や `property_count`（見つかった件数で汚れる）は送付済みの判定に使わない。`batch_done` は `exportOpen`/`adopt` で result ごと保持されるので SW 再起動後も残る。
+- **試験**: `tests/chrome-extension/loop-lost-v28379.test.js` に⑤を追加（合図あり `batch_done:true` は送付0件でも loop_lost にしない／合図なし・送付0件・件数ありは loop_lost で止まりを検知）。`tests/chrome-extension/bulk-handoff-reset-repeat-v28385.test.js` の正規表現を `batch_done` 正本に更新。いずれも全緑。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.399 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「送付0件の途中で裏が落ちても `loop_lost` で止まりが検知される／送付が済んだ回は『送付済み』のまま」を確かめる）。
+
 ## 2027-01-01 拡張 2.8.398（1人目完了→2人目昇格で「全員完了」と誤表示するのを修正）
 - **症状**: 竹内さん「ちゃんとさ、二人連続で検索できてるんやからいいんやけど、なんか一人目のお客さんのやつ完了した時さ、一括二人分全員完了で出るんよね。そうじゃなくて一人目のお客さんが今のところ把握のところさ、把握というか今の部分、一人目のお客さんが終わったってことやから次のお客さんに行くってことは、の部分、次の今のところが誰を入れてるんかっていうところをやる必要があるさ。実際検索はちゃんとできてる。ここの今の部分、表示のズレが起きてて。二人目のお客さんまだ検索中やねん。ここちゃんと二人目のお客さん検索中っていう条件入れてるってことを、今のところ分かればいいんやけど」。
 - **根本原因**: `background.js` で、1人目完了後の送付後リセット空確認（`_psResetOkD`）が確認されると、2人目が即座に `currentName` に昇格し `_gD.index` が `_bi + 2`（2人一括なら 2）に進む。すると `index(2) >= total(2)` が成立。さらに `doneTier = "第1希望"`（1人目の完了した希望）が残り、`nextIsTier2` は false だった。`bulk-panel-grasp` の完了条件 `index >= total && doneKnown && !nextIsTier2` が true になり、2人目がまだ検索中なのに「一括2人 全員完了」と誤表示された（`index=total` は「いま最後の客を処理中」でも成り立ち、`doneTier` は「直前に完了した希望（別の客の物）」が残る、という取り違え）。

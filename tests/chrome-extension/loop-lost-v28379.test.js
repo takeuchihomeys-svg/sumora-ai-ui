@@ -133,6 +133,36 @@ function fnSrc(src, name) {
   ok("sw_wd_wait を1回目と5回ごと", /if \(_swTry === 0 \|\| _swTry % 5 === 4\)/.test(bg) && /"sw_wd_wait"/.test(bg));
   ok("新しい段の名前は点検で切られない（KEEP_STEP）", /\|bulk_loop_lost\|sw_lost_inflight\|sw_wd_wait[|)]/.test(audit));
 
+  console.log("\n■ ⑤ 送付完了の合図（batch_done）だけを「送付済み」の正本にする（2.8.399）");
+  {
+    const now = Date.now();
+    const steps = [];
+    const fins = [];
+    const open = [
+      // 送付完了の合図を受け取った → 送付0件でも「送付済み（回を閉じる）」＝loop_lost にしない
+      { run_id: "e", trigger: "bulk_manual", site: "realpro", steps: [{ k: "dl:send_bar_show", at: now - 1000 }], result: { batch_done: true, sent_count: 0, count_number: 289 } },
+      // 合図が無く、件数は読めた（289）が送付0件 → 送付の途中で裏が落ちた止まり（loop_lost）
+      { run_id: "f", trigger: "bulk_manual", site: "realpro", steps: [{ k: "dl:send_bar_show", at: now - 1000 }], result: { sent_count: 0, count_number: 289 } },
+    ];
+    const ctx = {
+      Date, Math, Number, String, Array, RegExp,
+      self: { AxlxSearchAudit: { siteKey: (s) => (s === "realnetpro" ? "realpro" : s) } },
+      _auditTracker: { listOpen: () => open.slice() },
+      _auditStep: (rid, k, d) => steps.push({ rid, k, d }),
+      _auditFinish: (rid, x) => fins.push({ rid, x }),
+    };
+    vm.createContext(ctx);
+    const m = /var BULK_RESUME_MARK_STEP = [^\n]+\n/.exec(bg);
+    vm.runInContext(m[0] + fnSrc(bg, "_auditCloseLostBulkRuns"), ctx);
+    vm.runInContext('_auditCloseLostBulkRuns("sw_restart", "realnetpro")', ctx);
+    ok("合図あり（batch_done）は loop_lost にしない（送付0件でも）",
+      fins.find((f) => f.rid === "e") && !fins.find((f) => f.rid === "e").x.error_kind
+      && steps.some((s) => s.rid === "e" && s.k === "kick_advance_finished"));
+    ok("合図なし・送付0件・件数ありは loop_lost で止まりを検知する",
+      fins.find((f) => f.rid === "f") && fins.find((f) => f.rid === "f").x.error_kind === "loop_lost"
+      && steps.some((s) => s.rid === "f" && s.k === "bulk_loop_lost"));
+  }
+
   console.log(failed ? "\n❌ " + failed + " 件失敗" : "\n✅ 全部通った");
   process.exit(failed ? 1 : 0);
 })();

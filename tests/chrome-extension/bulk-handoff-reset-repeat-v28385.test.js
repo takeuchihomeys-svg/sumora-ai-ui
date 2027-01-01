@@ -52,9 +52,10 @@ const batchFn = bg.slice(bg.indexOf("function _auditOnBatchDone"), bg.indexOf("f
 ok("一括の送付完了では回をすぐ閉じない",
   /if \(run\.trigger === "bulk_manual"\) return;/.test(batchFn)
   && batchFn.indexOf('if (run.trigger === "bulk_manual") return;') < batchFn.indexOf('if (run.trigger === "single" || run.restored'));
-ok("送付済みの回は loop_lost にしない",
+ok("送付済みの回は loop_lost にしない（送付完了の合図 batch_done が正本）",
   /送付済みのあと一括ループが途切れていた/.test(bg)
-  && /var sentDone = !!\(r\.result && \(r\.result\.sent_count != null \|\| r\.result\.property_count != null\)\)/.test(bg));
+  && /var sentDone = !!\(r\.result && r\.result\.batch_done\)/.test(bg)
+  && /res\.batch_done = true;/.test(batchFn));
 
 ok("1人目の再開でも、この客のリセット済みなら入れる前に押さない",
   /_thisResetOkPre = await _thisCidResetOk/.test(bg)
