@@ -13,7 +13,15 @@ export type Prereq = Readonly<Record<string, { needs: Readonly<Record<string, st
 export type RetiredLiveKind = "組の子が効かない" | "開いた行の題に名前" | "次の手にだけ名前" | "閉じた行だけ";
 export const RETIRED_LIVE_KINDS: readonly RetiredLiveKind[] = ["組の子が効かない", "開いた行の題に名前", "次の手にだけ名前", "閉じた行だけ"];
 /** 題に名前が出た開いた行の種類: 部品の行（switch_name が空で題に出るスイッチの名前が2つまで）／表の行（3つ以上を並べた行）／別の部品の行（他の switch_name を持つ＝子や後継） */
-export type TitleRowKind = "部品の行" | "表の行" | "別の部品の行";
+//   見張りの行＝見張り・点検の口が自動で作る行（題の頭が AUTO_ROW_TITLE_HEADS）＝1つの名前の効きや連携の切れを知らせる行で、部品の行ではない
+export type TitleRowKind = "部品の行" | "表の行" | "別の部品の行" | "見張りの行";
+/**
+ * 見張り・点検の口が自動で作る行の題の頭（名前を付け替えない）。字は scripts/lib/switch-effect.ts の EFFECT_MISS_TITLE_HEAD と
+ * scripts/lib/link-map-ledger.ts の OWN_HEAD と同じ（試験が止める）。
+ * 2027-01-02 作業員W1（#2267 の3回目）: 7本を移した後の数え直しで ACK_PICKUP_AIX_PATH→#2269（連携の地図の上位の行）が付け替えの候補に、
+ *   --pick=open-part で ACK_SOFT_NEXT→#1795（効きの外れの行）が一生の行に読まれた＝題に名前が1つだけの見張りの行を部品の行と取り違えていた
+ */
+export const AUTO_ROW_TITLE_HEADS: readonly string[] = ["効きの外れ: ", "連携の地図の上位: "];
 export type Mention = { title: number[]; next: number[]; /** 題の行のうち部品の行（switch_name の付け替えの候補） */ rename: number[] };
 export type RetiredLiveRow = { sw: string; ledgerId: number | null; listed: boolean; kind: RetiredLiveKind; openTitle: number[]; openNext: number[]; rename: number[]; children: string[] };
 export type DeadChild = { child: string; parent: string };
@@ -33,6 +41,7 @@ const SWITCH_TOKEN_RE = /(?:^|[^A-Z0-9_])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?=[^A-Z
 /** 題に名前が出た開いた行の種類（純関数） */
 export function titleRowKind(w: Pick<OpenRow, "switch_name" | "title">): TitleRowKind {
   if ((w.switch_name ?? "").trim()) return "別の部品の行";
+  if (AUTO_ROW_TITLE_HEADS.some((h) => String(w.title ?? "").startsWith(h))) return "見張りの行";
   return new Set([...(w.title ?? "").matchAll(SWITCH_TOKEN_RE)].map((m) => m[1])).size >= 3 ? "表の行" : "部品の行";
 }
 

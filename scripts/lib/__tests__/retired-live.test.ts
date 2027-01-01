@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { classifyRetiredLive, groupDeadChildren, offInProd, openMentionsOf, retiredLiveFix, retiredLiveLine, retiredLiveOf, RETIRED_LIVE_KINDS, swNameRe, titleRowKind, type OpenRow, type RetiredLiveLife } from "../retired-live";
+import { EFFECT_MISS_TITLE_HEAD } from "../switch-effect";
+import { OWN_HEAD as LINK_MAP_OWN_HEAD } from "../link-map-ledger";
+import { AUTO_ROW_TITLE_HEADS, classifyRetiredLive, groupDeadChildren, offInProd, openMentionsOf, retiredLiveFix, retiredLiveLine, retiredLiveOf, RETIRED_LIVE_KINDS, swNameRe, titleRowKind, type OpenRow, type RetiredLiveLife } from "../retired-live";
 import { missingPrereqs, SWITCH_PREREQ } from "../exam-env-check";
 
 const L = (sw: string, o: Partial<RetiredLiveLife> = {}): RetiredLiveLife => ({ sw, state: "退役", code: "off", prod: null, staged: null, ledger: { id: 10, stage: "dropped" }, ...o });
@@ -47,6 +49,12 @@ assert.equal(swNameRe("X_LINE").test("NEW_X_LINE"), false);
 assert.equal(titleRowKind({ switch_name: "KID_LINE", title: "KID_LINE: PAR_LINE=on の時だけ" }), "別の部品の行");
 assert.equal(titleRowKind({ switch_name: null, title: "off のスイッチを確かめる（A_LINE・B_LINE・C_LINE）" }), "表の行");
 assert.equal(titleRowKind({ switch_name: "", title: "A_LINE を本番で記録だけ on（B_LINE と並べる）" }), "部品の行");
+// 2027-01-02 W1（#2267 の3回目）: 見張り・点検の口が自動で作る行（効きの外れ・連携の地図の上位）は名前が1つでも部品の行にしない
+assert.equal(titleRowKind({ switch_name: null, title: "効きの外れ: A_LINE（全部 on の組 悪 3・良 0）" }), "見張りの行");
+assert.equal(titleRowKind({ switch_name: null, title: "連携の地図の上位: sw:A_LINE（off・A_LINE）A_LINE" }), "見張りの行");
+assert.equal(titleRowKind({ switch_name: null, title: "A_LINE の効きの外れ: 直す" }), "部品の行", "頭でなければ今まで通り");
+assert.deepEqual([...AUTO_ROW_TITLE_HEADS].sort(), [EFFECT_MISS_TITLE_HEAD, LINK_MAP_OWN_HEAD].sort(), "頭の字は作る口の定数と同じ");
+assert.deepEqual(openMentionsOf(["A_LINE"], [W(1, { title: "効きの外れ: A_LINE（悪 3）" }), W(2, { title: "A_LINE を直す" })]).get("A_LINE"), { title: [1, 2], next: [], rename: [2] }, "見張りの行は題に数えるが付け替えの候補にしない");
 {
   const m = openMentionsOf(["A_LINE"], [W(1, { title: "A_LINE・B_LINE・C_LINE を確かめる" }), W(2, { switch_name: "KID_LINE", title: "KID_LINE（A_LINE=on の時だけ）" }), W(3, { title: "A_LINE の外れ" })]);
   assert.deepEqual(m.get("A_LINE"), { title: [1, 2, 3], next: [], rename: [3] });
