@@ -80,6 +80,9 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   //   quality-chain-health の読み口 readChainInputs が朝の鎖の GRASP_HIT_MORNING_STEP（grasp:substate・grasp:hit:*）と MAP_TWO_STEP_MORNING_STEP（map:promise:kept_true:two_step）を読む＝NIGHT_JOBS の名簿
   { head: "grasp", writer: "scripts/grasp-hit-daily.ts", chain: "morning", note: "grasp:substate・grasp:hit:*（#2081・#1965 ①・nightResultsMorningSteps の GRASP_HIT_MORNING_STEP・--write --hit）" },
   { head: "map", writer: "scripts/map-two-step-daily.ts", chain: "morning", note: "map:promise:kept_true:two_step（#2068・nightResultsMorningSteps の MAP_TWO_STEP_MORNING_STEP・--write）" },
+  // 2027-01-01 作業員W2（#2225・#2184・一番下に足す・並べ替えない）: quality-chain-health の読み口が朝の鎖の2本（NIGHT_JOBS の名簿に足した行）を読む
+  { head: "exam_shadow_agree", writer: "scripts/exam-shadow-agree.ts", chain: "morning", note: "exam_shadow_agree（#2184・nightResultsMorningSteps の EXAM_SHADOW_AGREE_MORNING_STEP・--write）" },
+  { head: "exam_takeuchi", writer: "scripts/audit-exam-takeuchi.ts", chain: "morning", note: "exam_takeuchi:coverage・fresh_days・record_reach（#2225・nightResultsMorningSteps の EXAM_TAKEUCHI_MORNING_STEP・--write）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */

@@ -411,6 +411,8 @@ t("上書きの欄の門: accept が空・kb が id 頭8字でない・kb が無
   t("台本: --roll は rollWindowOf で窓を決める", /flag\("roll"\) \? rollWindowOf\(/.test(src));
   t("台本: --roll と --since・--until は一緒に使わない", /flag\("roll"\) && \(arg\("since"\) \|\| arg\("until"\)\)\) throw/.test(src));
   t("台本: 足す窓が無ければ何もせずに終わる（return）", /if \(rolled && rolled\.since === null\) \{[^\n]*return; \}/.test(src));
-  t("台本: --roll の守りの数は外れの候補と同じ（--guards が無い時）", /const guardsN = guardsArg \|\| \(rw \? Math\.max\(missOut\.length, 5\) : 100\);/.test(src));
+  // 2027-01-01 作業員W2（#2225）: 竹内さんの窓（--writer=takeuchi）の守りの既定 60 を先に足した（--roll の形は同じ）
+  t("台本: --roll の守りの数は外れの候補と同じ（--guards が無い時）", /const guardsN = guardsArg \|\| \(writerMode \? TAKEUCHI_WINDOW_CAP : rw \? Math\.max\(missOut\.length, 5\) : 100\);/.test(src));
+  t("台本: --roll は竹内さんの窓を除いて次の窓を決める（rollWindowsOnly）", /flag\("roll"\) \? rollWindowOf\(rollWindowsOnly\(/.test(src));
 }
 console.log(`realmiss-table ok ${n}`);

@@ -39,11 +39,12 @@ import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare
 import { REALMISS_GATE_HOLD_CODE, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
-import { groupCapOfPlan, lastIncludedOf, onCostRatioOf, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced, type RatioNightIn } from "./lib/realmiss-plan";
+import { FIXED_TAG } from "./lib/realmiss-table"; // 2027-01-01 W2（#2225）: 直した印の外れは回さず先に流す
+import { groupCapOfPlan, lastIncludedOf, missCycleText, onCostRatioOf, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced, type RatioNightIn } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
-import { hasCompareLine, nightKeyOfLabel, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
+import { hasCompareLine, nightKeyOfLabel, nightMissRotOf, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -248,13 +249,13 @@ function planProblems(): PlanProblem[] {
   const specs = specMap();
   const rows: PlanProblem[] = [];
   const listed = new Set(Object.keys(readJson<{ ids?: Record<string, string> }>(ADDED_FILE)?.ids ?? {}));
-  for (const r of tableRaw()) { const s = specs.get(r.id); if (!s) throw new Error(`spec に無い問題: ${r.id}`); const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, { ai: r.ai, staff: r.staff }); rows.push({ id: r.id, part: r.kind, scene: r.scene, draft: w.draft, why: w.why, ...(r.kind === "guard" && listed.has(r.id) ? { keep: true } : {}) }); }
+  for (const r of tableRaw()) { const s = specs.get(r.id); if (!s) throw new Error(`spec に無い問題: ${r.id}`); const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, { ai: r.ai, staff: r.staff }); rows.push({ id: r.id, part: r.kind, scene: r.scene, draft: w.draft, why: w.why, ...(r.kind === "guard" && listed.has(r.id) ? { keep: true } : {}), ...(r.kind === "miss" && (r.tags ?? []).includes(FIXED_TAG) ? { fixed: true } : {}) }); }
   // 表の外の見張りの番は名簿の meta に本番の AI とスタッフの符号がある＝表の行と同じに段を決める（無い問題は本番の道が分からない＝null）
   const meta = readJson<AddedFile>(ADDED_FILE)?.meta ?? {};
   for (const r of addedRows()) { const s = specs.get(r.id)!; const m = meta[r.id]; const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, m?.ai || m?.staff ? { ai: m.ai, staff: m.staff } : null); rows.push({ id: r.id, part: "added", scene: r.scene, draft: w.draft, why: w.why }); }
   return rows;
 }
-function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[] }; addedDeferred?: Array<{ id: string }> }> {
+function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[]; miss?: string[] }; addedDeferred?: Array<{ id: string }> }> {
   if (!existsSync(planDir())) return [];
   const me = `${day.replace(/-/g, "")}-plan.json`;
   return readdirSync(planDir()).filter((f) => /^\d{8}-plan\.json$/.test(f) && f < me).map((f) => readJson<PlanFile>(join(planDir(), f))).filter((p): p is PlanFile => !!p?.night);
@@ -279,7 +280,8 @@ function buildPlan(): PlanFile {
   const before = earlierPlans();
   // 2026-12-30 W2（#1918 (b)）: 上限は main 1 : 全部 on 比（前の3晩の外れの回の1問あたりの額の比の中ほど・無ければ 1.3）で分ける
   const onRatio = onCostRatioOf(ratioNights(), nightDay());
-  const p = planNight({ problems: planProblems(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before), onRatio });
+  // 2027-01-01 W2（#2225・統括役 01/01 18時台 ア）: 外れも場面ごとに回す（前の晩の外れの部で「入った最後の晩」・直した印と新しい外れは先に流す）
+  const p = planNight({ problems: planProblems(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before), onRatio, lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay() });
   return { ...p, night: nightDay(), at: new Date().toISOString(), head: head(), args: planArgsText(a) };
 }
 /**
@@ -300,6 +302,7 @@ function printPlan(p: PlanFile, path: string, written: boolean) {
   const per = (k: PlanPart) => p.est.byPart[k].draftRuns / Math.max(1, p.reps[k]);
   console.log(`  下書きの問題 ${p.draftIds.length}（外れ ${per("miss")}・足した ${per("added")}・守り ${per("guard")}）`);
   if (p.guards.deferred.length) console.log(`  明晩に回す守り: ${p.guards.deferred.map((x) => x.id).join(",")}`);
+  if (p.missRot?.deferred.length) console.log(`  次の晩に回す外れ（#2225）: ${p.missRot.deferred.map((x) => x.id).join(",")}`);
   if (p.addedDeferred?.length) console.log(`  次の晩に回す足した問題（--defer-added）: ${p.addedDeferred.map((x) => x.id).join(",")}`);
   console.log(`  組み方のファイル: ${path}${written ? "（今夜の物）" : "（書いていない＝--write で今夜の物にする）"}・${p.args}`);
 }
@@ -670,6 +673,8 @@ function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[]
       parts: { main: mn?.parts ?? [], on: on2?.parts ?? [] },
       marksOf: (g, label) => { const t = logs[g]; return t ? partMarksOfLog(t, label) : null; },
       doneOf: (label) => partDoneCount(label), unitBrainUsd: PLAN_UNIT.brain, std,
+      // 2027-01-01 W2（#2225）: 組み方の回す外れと一回り（流れの点検の1行に出す・前の版の組み方は無い）
+      missRot: nightMissRotOf((mn?.plan ? readJson<PlanFile>(mn.plan) : null)?.missRot),
     });
     console.log(`  晩の控え（#1918）: ${realmissNightLine(rec)} → ${writeRealmissNight(examCacheRoot(), rec)}`);
     return rec;
@@ -782,9 +787,11 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   }
   const plan = mn?.plan ? readJson<PlanFile>(mn.plan) : null;
   if (plan?.guards.deferred.length) console.log(`  明晩に回した守り ${plan.guards.deferred.length}（${plan.guards.byScene.filter((s) => s.deferred).map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・")}）`);
+  // 2027-01-01 W2（#2225）: 次の晩へ回した外れ（今夜は流していない＝比べに入らない・「流れなかった」に数えない）と一回りの晩数
+  if (plan?.missRot?.total) console.log(`  次の晩へ回した外れ ${plan.missRot.deferred.length}/${plan.missRot.total}（${plan.missRot.byScene.filter((s) => s.deferred).map((s) => `${s.scene} ${s.deferred}/${s.total}`).join("・") || "なし"}）・${missCycleText(plan.missRot)}`);
   // 2026-12-27 W2（#1707）: --defer-added で次の晩に回した足した問題（今夜は流していない＝比べに入らない。続けて回した物は ⚠）
   if (plan?.addedDeferred?.length) console.log(`  次の晩に回した足した問題（--defer-added）${plan.addedDeferred.length}${plan.addedDeferredAgain?.ids.length ? `（⚠ 前の組み方の晩 ${plan.addedDeferredAgain.night} にも回した ${plan.addedDeferredAgain.ids.length}）` : ""}`);
-  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], deferredAdded: plan?.addedDeferred ?? [], planNotes: { main: mn?.planNote ?? null, on: on2?.planNote ?? null }, spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
+  writeFileSync(compareFile(onLabel), JSON.stringify({ main: mainLabel, on: onLabel, at: new Date().toISOString(), groupsOk: mm.ok, groupNotes: mm.notes, deferredGuards: plan?.guards.deferred ?? [], deferredAdded: plan?.addedDeferred ?? [], deferredMisses: plan?.missRot?.deferred ?? [], planNotes: { main: mn?.planNote ?? null, on: on2?.planNote ?? null }, spare: mn?.spare ? { ids: spareIds, skipped: mn.spare.skipped } : null, ...rep }, null, 1));
   // 2026-12-25 作業員W2（#1698 ⑤・KB c0d680dc）: 比べられない数と訳（材料の欠け・段の違い・結果が無い）を朝の1枚の一番上の段へ（exam-cache/${UNCOMPARABLE_FILE}・
   //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
   // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（比べの1問ごとに両脚の結果の行の有る無し・比べに使えたか）

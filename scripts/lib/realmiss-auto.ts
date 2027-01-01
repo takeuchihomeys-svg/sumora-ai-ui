@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { nightKeyOf } from "./exam-night-jobs";
 import type { QueueJobLite } from "./exam-cost-gate"; // 2026-12-31 W2（#1918 ①）: --add の関所が数える形（型だけ）
 // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（exam-cache/realmiss-night/<晩>.json）と3つの状態（比べた 0＝赤・一部落ち＝黄・流れた＝緑）
-import { missCostText, readRealmissNight, realmissNightStateOf, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW, type RealmissNightRecord } from "./realmiss-night";
+import { missCostText, nightMissRotText, readRealmissNight, realmissNightStateOf, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW, type RealmissNightRecord } from "./realmiss-night";
 
 type Env = Record<string, string | undefined>;
 const H = 3_600_000, D = 24 * H;
@@ -367,6 +367,8 @@ const tallyText = (t: RealmissTally) => `直近${t.nights}晩: 流れた ${t.ok}
 /** 朝の1行に並べる main の外れの1問の額の晩の数（毎朝の1行を長くしない・流れの点検は7晩） */
 const MORNING_COST_NIGHTS = 3;
 const costTail = (f: RealmissNightsFact, key: string, n?: number) => { const c = missCostText(f.runs.filter((r) => r.key <= key).map((r) => r.night), n); return c ? `・${c}` : ""; };
+/** 2027-01-01 W2（#2225・統括役 01/01 18時台「一回りの晩数を流れの点検か朝の1行に」）: 判定した晩の外れの一回り（控えに missRot がある晩だけ） */
+const rotTail = (r: NightRun) => { const t = nightMissRotText(r.night?.missRot); return t ? `・${t}` : ""; };
 const mmddJa = (key: string) => `${key.slice(5, 7)}/${key.slice(8, 10)}`;
 
 /** 判定する晩（純関数）: 一番新しい晩が途中（流れている・まだ）ならその前の晩。since より前は無し */
@@ -413,16 +415,16 @@ export function realmissFlowVerdict(f: RealmissNightsFact | null | undefined, no
   if (!j) return { state: "unknown", why: `判定できる晩がまだ無い（${f.since} から数える）・${t}` };
   const head = `${mmddJa(j.run.key)} の晩: `;
   const cost = costTail(f, j.run.key);
-  if (j.state === "ok") return { state: "ok", why: `${head}流れた（${j.why}）${nw(j)}・${t}${cost}` };
+  if (j.state === "ok") return { state: "ok", why: `${head}流れた（${j.why}）${nw(j)}・${t}${cost}${rotTail(j.run)}` };
   // 2026-12-30 W2（#1918 (c)・統括役 12/30 13時台「一部落ち＝黄・7晩で3回以上は赤」「読めない（流れたに数えない）」）
   if (j.state === "partial") {
     const k = partialNightsOf(f, nowMs, j.run.key);
     return k >= REALMISS_PARTIAL_RED
-      ? { state: "bad", why: `${head}一部落ちが7晩で ${k}回（${REALMISS_PARTIAL_RED}回で赤・${j.why}）${nw(j)}・${t}${cost}` }
-      : { state: "ok", why: `${head}黄・一部落ち（${j.why}）・7晩で ${k}回（${REALMISS_PARTIAL_RED}回で赤）${nw(j)}・${t}${cost}` };
+      ? { state: "bad", why: `${head}一部落ちが7晩で ${k}回（${REALMISS_PARTIAL_RED}回で赤・${j.why}）${nw(j)}・${t}${cost}${rotTail(j.run)}` }
+      : { state: "ok", why: `${head}黄・一部落ち（${j.why}）・7晩で ${k}回（${REALMISS_PARTIAL_RED}回で赤）${nw(j)}・${t}${cost}${rotTail(j.run)}` };
   }
   // 2026-12-30 W2（#1649）: 数える問題が少ない晩は黄（流れてはいる＝赤にしない・数を出す）
-  if (j.state === "thin") return { state: "ok", why: `${head}黄・数える問題が少ない（${j.why}）${nw(j)}・${t}${cost}` };
+  if (j.state === "thin") return { state: "ok", why: `${head}黄・数える問題が少ない（${j.why}）${nw(j)}・${t}${cost}${rotTail(j.run)}` };
   if (j.state === "unreadable") return { state: "unknown", why: `${head}読めない（${j.why}）${nw(j)}・${t}` };
   return { state: "bad", why: `${head}${j.state === "broken" ? "壊れた" : "積まれなかった"}（${j.why}）${nw(j)}・${t}${j.state === "broken" ? cost : ""}` };
 }

@@ -343,6 +343,17 @@ t("一部落ちの数: 7晩で3回以上は流れの点検で赤・2回までは
   assert.match(realmissFlowVerdict(ok28, morning).why, /^12\/28 の晩: 流れた（main rt-main-1228・全部 on rt-on-1228・比べた 2\/2（歯止めだけ.*・直近8晩: 流れた 8・積まれなかった 0・壊れた 0・main の外れの1問の額: 12\/28 \$0\.042・12\/27 \$0\.030・12\/26 \$0\.030・12\/25 \$0\.030・12\/24 \$0\.030・12\/23 \$0\.030・12\/22 \$0\.030（見込みの単価 \$0\.037）$/, "流れの点検は7晩");
 });
 
+t("外れの一回り（#2225）: 控えに回す外れがある晩は流れの点検の末に一回りの晩数・無い晩（前の版）は今まで通り", () => {
+  const morning = jst("2026-12-29T07:00:00");
+  const withRot = { ...recOf("2026-12-28", flowedRows), missRot: { total: 8, kept: 5, deferred: 3, estNights: 2, ranGapMax: 4, waitMax: 3 } };
+  const v = realmissFlowVerdict(fact([runRec("2026-12-28", withRot)], "2026-12-01"), morning);
+  assert.equal(v.state, "ok"); assert.ok(v.why.endsWith("（見込みの単価 $0.037）・外れの一回り 見込み 2晩（回す 8問を1晩 5問・次の晩へ 3）・前に入ってから最長 4晩・待ち最長 3晩"), v.why);
+  const pr = realmissFlowVerdict(fact([runRec("2026-12-28", { ...recOf("2026-12-28", partialRows), missRot: withRot.missRot })], "2026-12-01"), morning);
+  assert.match(pr.why, /^12\/28 の晩: 黄・一部落ち（.*・外れの一回り 見込み 2晩/);
+  assert.ok(!realmissFlowVerdict(fact([runRec("2026-12-28", recOf("2026-12-28", flowedRows))], "2026-12-01"), morning).why.includes("外れの一回り"));
+  assert.ok(!realmissFlowVerdict(fact([runRec("2026-12-28", { ...recOf("2026-12-28", flowedRows), missRot: { total: 0, kept: 0, deferred: 0, estNights: null, ranGapMax: null, waitMax: null } })], "2026-12-01"), morning).why.includes("外れの一回り"), "回す外れの無い晩は出さない");
+});
+
 t("読めない晩: 流れたに数えない（直近の数は別に出す）・流れの点検は ？・比べた 0 の晩は朝の1行に main の外れの1問の額", () => {
   const morning = jst("2026-12-29T07:00:00");
   const un = fact([runRec("2026-12-28", recOf("2026-12-28", flowedRows, { unreadable: "比べの行が rt-on-1228.out.log に無い" })), runRec("2026-12-27", recOf("2026-12-27", flowedRows))]);

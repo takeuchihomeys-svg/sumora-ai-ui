@@ -75,6 +75,13 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2026-12-31 統括役（#2068・同じ気づきの型＝朝の鎖の2段目の段 MAP_TWO_STEP_MORNING_STEP も名簿に無かった）: 地図の2段の一手の後の2段目の AIX（scripts/map-two-step-daily.ts --write・
   //   朝の鎖の MAP_TWO_STEP_MORNING_STEP・毎回2行 scope takeuchi と all）。入るのは 12/31 昼の束の後＝12/31 の晩から数える
   { name: "地図の2段の一手の後の2段目の AIX", owner: "W2", re: /^map:promise:kept_true:two_step$/, from: "2026-12-31" },
+  // 2027-01-01 作業員W2（#2225・#2184・同じ気づきの型＝朝の鎖の段が名簿に無い・試験 exam-night-jobs.test の「朝の段の書く物差しは名簿に」が次を止める）:
+  //   試験の判定と本番の影の向きが合う率（scripts/exam-shadow-agree.ts --write・朝の鎖の EXAM_SHADOW_AGREE_MORNING_STEP・毎回 scope all の1行）。01/01 16:20 の束で入った＝
+  //   最初の朝は 01/02（晩の鍵 01/01）＝01/01 の晩から数える。
+  //   竹内さんの番を試験の正解に分けたか（scripts/audit-exam-takeuchi.ts --write・朝の鎖の EXAM_TAKEUCHI_MORNING_STEP・書いたかの印は exam_takeuchi:coverage の all）。
+  //   入るのは 01/02 の昼の束の後＝最初の朝は 01/03（晩の鍵 01/02）＝01/02 の晩から数える（束がずれたら from もずらす）
+  { name: "試験の判定と本番の影の向きが合う率", owner: "W2", re: /^exam_shadow_agree$/, from: "2027-01-01" },
+  { name: "竹内さんの番を試験の正解に分けたか", owner: "W2", re: /^exam_takeuchi:coverage$/, from: "2027-01-02" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -284,6 +291,9 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("grasp_substate", (q) => q.eq("metric", "grasp:substate"), recent),
     lite("grasp_hit", (q) => q.like("metric", "grasp:hit:%").eq("scope", "takeuchi"), recent),
     lite("map_two_step", (q) => q.eq("metric", "map:promise:kept_true:two_step"), recent),
+    // 2027-01-01 作業員W2（#2225・#2184）: 名簿に足した朝の鎖の2本も読む（影の向きの合う率の1行・竹内さんの番の分けの all の1行だけ＝場面ごとの行は読まない・⑨ の試験が見本で止める）
+    lite("exam_shadow_agree", (q) => q.eq("metric", "exam_shadow_agree").eq("scope", "all"), recent),
+    lite("exam_takeuchi", (q) => q.eq("metric", "exam_takeuchi:coverage").eq("scope", "all"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),

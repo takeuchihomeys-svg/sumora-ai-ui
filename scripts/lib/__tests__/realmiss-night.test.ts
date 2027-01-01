@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  dropScenesText, hasCompareLine, missCostText, nightKeyOfLabel, nightPartRecOf, partMarksOfLog, partStopOf, planNightOf, readRealmissNight, realmissNightFile, realmissNightLine,
+  dropScenesText, hasCompareLine, missCostText, nightKeyOfLabel, nightMissRotOf, nightMissRotText, nightPartRecOf, partMarksOfLog, partStopOf, planNightOf, readRealmissNight, realmissNightFile, realmissNightLine,
   realmissNightRecordOf, realmissNightStateOf, stopsText, writeRealmissNight, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW,
   type NightRowIn, type PartRunLite, type RealmissNightRecord,
 } from "../realmiss-night";
@@ -203,6 +203,27 @@ t("表の台本のつなぎ（文言でなく置き所）: 比べの2つの口�
   assert.match(bf, /const rows = unreadable \? \[\] : /, "読めない晩は問題を数えない（流れたに数えない）");
   assert.match(bf, /\$\{write \? ` → \$\{writeRealmissNight\(examCacheRoot\(\), rec\)\}` : /, "--write の時だけ書く");
   assert.ok(src.indexOf('if (arg("night-backfill"))') > src.indexOf('if (flag("compare"))'), "入口は --compare の後");
+});
+
+// ── 2027-01-01 W2（#2225・統括役 01/01 18時台「同じ問題が何晩で一回りしたかを数える（一回りの晩数を流れの点検か朝の1行に）」）: 晩の控えに回す外れの数と一回り ──
+t("回す外れ: 組み方の missRot から数だけ（次の晩へは数・id は持たない）・前の版の組み方（missRot 無し）と形の違う物は null・控えと読む1行に一回り", () => {
+  const rot = nightMissRotOf({ total: 8, kept: 5, deferred: [{ id: "r5", scene: "X" }, { id: "r6", scene: "X" }, { id: "r8", scene: "Y" }], cycle: { estNights: 2, ranGapMax: 4, waitMax: 3 } });
+  assert.deepEqual(rot, { total: 8, kept: 5, deferred: 3, estNights: 2, ranGapMax: 4, waitMax: 3 });
+  assert.equal(nightMissRotOf(undefined), null);
+  assert.equal(nightMissRotOf({ total: 8, kept: 5 }), null, "次の晩への欄が無い");
+  assert.equal(nightMissRotOf({ total: "8", kept: 5, deferred: [] } as never), null, "数でない");
+  assert.deepEqual(nightMissRotOf({ total: 3, kept: 3, deferred: [], cycle: null }), { total: 3, kept: 3, deferred: 0, estNights: null, ranGapMax: null, waitMax: null }, "一回りの欄が無い＝null");
+  assert.equal(nightMissRotText(rot), "外れの一回り 見込み 2晩（回す 8問を1晩 5問・次の晩へ 3）・前に入ってから最長 4晩・待ち最長 3晩");
+  assert.equal(nightMissRotText({ total: 8, kept: 0, deferred: 8, estNights: null, ranGapMax: null, waitMax: 2 }), "外れの一回り 回らない（回す 8問のうち 0問）・待ち最長 2晩");
+  assert.equal(nightMissRotText({ total: 0, kept: 0, deferred: 0, estNights: null, ranGapMax: null, waitMax: null }), null, "回す外れが無い晩（最初の晩）は出さない");
+  assert.equal(nightMissRotText(null), null);
+  const r = mk({ missRot: rot! });
+  assert.deepEqual(r.missRot, rot, "控えに残す");
+  assert.ok(!("missRot" in rec28), "渡さない晩（前の版）は鍵を作らない");
+  assert.ok(realmissNightLine(r).endsWith("・外れの一回り 見込み 2晩（回す 8問を1晩 5問・次の晩へ 3）・前に入ってから最長 4晩・待ち最長 3晩"));
+  assert.ok(!realmissNightLine(rec28).includes("外れの一回り"));
+  const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8");
+  assert.ok(/missRot: nightMissRotOf\(/.test(run), "比べの口が組み方の missRot を控えに渡す");
 });
 
 console.log(`realmiss-night ok ${ok}`);
