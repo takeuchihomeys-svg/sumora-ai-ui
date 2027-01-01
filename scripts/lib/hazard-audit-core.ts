@@ -160,8 +160,10 @@ export const DS_GATE_ALLOW: Readonly<Record<string, string>> = {
   // 2026-12-25 W1（統括役の頼み・main で落ちていた）: DeepSeek の URL はスタブの fetch に渡すだけ（本番の fetch の包みが宛先に届ける本文を写して見る）。
   //   setupLlmTest は本物の LLM を呼ぶ試験の入口なので当てない（呼んでいないのに試験の印が付く）
   "scripts/audit-alt-birthdate.ts": "作り物の値だけ・fetch はスタブで宛先に出ない・DB を読まない（ALT_BIRTHDATE_MASK の伏せの監査・2026-12-24 W1）",
-  // 2026-12-29 作業員W2（台帳 #2037）: 宛先は残高の口（GET https://api.deepseek.com/user/balance）だけ＝LLM の呼び出しでない。会話・個人情報は送らない
-  "scripts/cost-record-watch.ts": "DeepSeek の残高の口（GET /user/balance）だけ読む・トークンも会話の材料も送らない・DB は読むだけ（#2037 費用の記録の見張り・2026-12-29 W2）",
+  // 2027-01-01 作業員W2（台帳 #2199・統括役 01/01「残高の口を読む作りは lib に1つだけ置き、係と cost-record-watch の両方がそれを使う。その lib を DS_GATE_ALLOW に
+  //   理由つきで足す」）: 宛先は残高の口（GET /user/balance）だけ＝LLM の呼び出しでない。12/29 の scripts/cost-record-watch.ts の許可は、口を lib に移したので外した
+  //   （台本は口を持たない＝許可の一覧に残すと、台本に後から DeepSeek の呼び出しを足しても見張りが見ない）
+  "scripts/lib/ds-balance-read.ts": "残高の口だけ・トークンも会話の材料も送らない（DeepSeek の GET /user/balance を10分に1回まで読む・係の関所と費用の見張り cost-record-watch が使う・#2199 2027-01-01 W2）",
 };
 export function deepseekWithoutCutoff(src: string, file?: string): boolean {
   if (file && DS_GATE_ALLOW[file.replace(/\\/g, "/")]) return false;

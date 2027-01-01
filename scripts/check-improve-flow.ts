@@ -35,6 +35,10 @@ import { nightBaseOnceOf } from "./lib/stall-detectors"; // 12/27 統括役（#1
 import { examRunSpans, reflogMoves, movesDuringRuns } from "./lib/stall-detectors"; // 2026-12-27 統括役（#1939）: 試験の最中の作業ツリーの動き・別の1行
 import { conductorWaits, type ConductorWait } from "./lib/stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
+import { queueHeadOrderOf, queueLongWaitsOf, type QueueWaitJob } from "./lib/stall-detectors"; // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し・対の後ろの版・長く待つ依頼・別の1行
+import { timeGatesOpenAt } from "./lib/exam-conductor-core"; // 2027-01-01 作業員W2（#2196）: 長く待つは係の時刻の関所が開いていた時間だけ数える
+import { balanceLowLineUsd, balanceReadingOfLine, COST_WATCH_BALANCE_FILE, COST_WATCH_DIR, COST_WATCH_STALE_HOURS, COST_WATCH_SUMMARY_FILE } from "./lib/cost-record-watch"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の線・別の1行
+import { dsBalanceLastOf, DS_BALANCE_LAST_FILE } from "./lib/ds-balance-read"; // 2027-01-01 作業員W2（#2199）: 係の関所の残高の控え（読むだけ・口は叩かない）
 import { parseCronFixNotes } from "./lib/stall-types"; // 2026-12-26 統括役（#1888・KB ec2da13e）: 台帳の「直し済み」の印
 import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; // 2026-12-26 統括役（#1838・#1770）: 4つの数の行
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 2026-12-27 統括役: 試験の輪で数えるのはお客様の番の考えだけ（働き方の work の考えを数えない・second-takeuchi-thoughts.test の構造の点検）
@@ -243,6 +247,46 @@ export function localNightBaseOnceFacts(nowMs = Date.now(), days = 3, cacheRoot 
   const log = tailText(join(cacheRoot, "exam-queue", "conductor.log"), 4_000_000);
   if (!log) return null;
   return { nights: nightBaseOnceOf(log.split("\n"), nowMs, days), days };
+}
+
+/** 2027-01-01 作業員W2（#2196・統括役 01/01 7時台「W2 の枝に別のコミットで」）: 係の conductor.log の末尾（約4MB）と exam-queue の列（*.json）から、
+ *  対の後ろの組が追い越されたか・版を失ったか（queueHeadOrderOf）と、tries 0 のまま時刻の関所が開いて6時間を越えた依頼（queueLongWaitsOf）を数える（読むだけ・DB を読まない）。読めなければ null */
+export function localQueueHeadOrderFacts(nowMs = Date.now(), days = 3, cacheRoot = examCacheRoot()): FlowFacts["queueHeadOrder"] {
+  const root = join(cacheRoot, "exam-queue");
+  const log = tailText(join(root, "conductor.log"), 4_000_000);
+  if (!log) return null;
+  let jobs: QueueWaitJob[];
+  try {
+    jobs = readdirSync(root).filter((f) => f.endsWith(".json")).map((f) => { try { return JSON.parse(readFileSync(join(root, f), "utf8")) as QueueWaitJob; } catch { return null; } })
+      .filter((j): j is QueueWaitJob => !!j && typeof j.label === "string"); // 列でない config・scene-map・tsc-daily 等は label が無い（queueLongWaitsOf も createdAt の無い物を外す）
+  } catch { return null; }
+  return { ...queueHeadOrderOf(log.split("\n"), nowMs, days), longWaits: queueLongWaitsOf(jobs, nowMs, (j, d) => timeGatesOpenAt(j, d, process.env)), days };
+}
+
+/** 2027-01-01 作業員W2（#2199・統括役 01/01 7時台「残高の線（既定 $10）の🔴は、cost-record-watch と流れの点検に出す」）: <exam-cache>/cost-watch の
+ *  一番新しい読めた残高（係の関所の控え ds-balance-last.json の readable と、費用の見張りの控え ds-balance.jsonl の読めた最後の行の新しい方）と線
+ *  （COST_WATCH_BALANCE_LOW_USD・既定 $10）・その日の確認事項の答え（summary.json の ask・30時間より古い要約の答えは使わない）。
+ *  読むだけ（残高の口を叩かない・DB を読まない）。置き場が無ければ null（判定は ？） */
+export function localDsBalanceFacts(nowMs = Date.now(), cacheRoot = examCacheRoot(), env: Record<string, string | undefined> = process.env): FlowFacts["dsBalance"] {
+  const dir = join(cacheRoot, COST_WATCH_DIR);
+  if (!existsSync(dir)) return null;
+  const cands: Array<{ at: string; usd: number; source: string }> = [];
+  try {
+    const l = dsBalanceLastOf(readFileSync(join(dir, DS_BALANCE_LAST_FILE), "utf8"));
+    if (l?.readable && l.readable.usd != null) cands.push({ at: l.readable.at, usd: l.readable.usd, source: `係の関所の控え（${DS_BALANCE_LAST_FILE}）` });
+  } catch { /* まだ無い（係が初めて残高の口を読む前） */ }
+  const lines = tailText(join(dir, COST_WATCH_BALANCE_FILE), 200_000).split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const r = balanceReadingOfLine(lines[i]);
+    if (r && r.usd != null) { cands.push({ at: r.at, usd: r.usd, source: `費用の見張りの控え（${COST_WATCH_BALANCE_FILE}）` }); break; }
+  }
+  const best = cands.filter((c) => Number.isFinite(Date.parse(c.at))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0] ?? null;
+  let ask: string | null = null;
+  try {
+    const s = JSON.parse(readFileSync(join(dir, COST_WATCH_SUMMARY_FILE), "utf8")) as { at?: unknown; ask?: unknown } | null;
+    if (s && typeof s.ask === "string" && typeof s.at === "string" && nowMs - Date.parse(s.at) <= COST_WATCH_STALE_HOURS * 3_600_000) ask = s.ask;
+  } catch { /* 要約が無い・形が違う */ }
+  return { usd: best ? best.usd : null, at: best ? best.at : null, lineUsd: balanceLowLineUsd(env), source: best ? best.source : "読めた控えが無い", ask };
 }
 
 /** 試験の結果の行（<名>.jsonl）を置く所: 係の作業ツリー（EXAM_SYNC_WORKTREES・既定 exam-night）と今の作業ツリー。倉庫の根は exam-cache（<倉庫>/.claude/exam-cache）から出す */
@@ -1433,6 +1477,8 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     examReviewGaps: examReviewGapsFacts(nowMs), // 2026-12-30 統括役（#2079 の線）: 係が終えた対で振り返りの1枚が無い対（exam_review_every_pair）
     examWorktreeMoves: localExamWorktreeMoveFacts(), // 2026-12-27 統括役（#1939）: 試験の最中に exam-night が動いた回
     nightBaseOnce: localNightBaseOnceFacts(), // 2026-12-27 統括役（#1951）: 夜の基準と2つ目の目の二重
+    queueHeadOrder: localQueueHeadOrderFacts(), // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し・対の後ろの版・長く待つ依頼（queue_head_order）
+    dsBalance: localDsBalanceFacts(nowMs), // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の線（deepseek_balance・読むだけ）
     tscDaily: localTscDailyFacts(),
   };
 }

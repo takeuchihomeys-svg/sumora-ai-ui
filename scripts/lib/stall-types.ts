@@ -105,6 +105,11 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   //   竹内さんの決めを設計知見に入れて12時間を超えても台帳の行（kb_ids）にも札「決まりだけ」にも無い＝決めを記録した持ち主（統括役）の手が止まっている。
   //   作る物の無い決めは札「決まりだけ」・作る物のある決めは行の kb_ids に id を足す（作った行があるのに欄に id が無いだけの時も同じ赤になる）
   decision_ledger_row: "owner_stalled",
+  // 01/01 作業員W2（#2196・統括役 01/01 5時台の「列の頭の追い越し」の型）: 対の後ろが追い越された・版を失った・時刻の関所が開いて6時間 tries 0＝取りの輪と早送りの守り
+  //   （exam-queue-flow の pickJob・exam-worktree-sync の queuePairPin）が係に届いていない（束が main に入っていない・exam-night を早送りしていない・係を起動し直していない・スイッチが off）
+  queue_head_order: "not_shipped",
+  // 2027-01-01 作業員W2（#2199）: DeepSeek の残高が線の下＝入金（持ち主＝竹内さん）の手で止まっている（費用の見張りがその日に確認事項へ1行）
+  deepseek_balance: "owner_stalled",
   //   owner_window_ahead は id の表に入れない＝理由の文で決める（12/26 20:40 は「夜の回がまだ一度も回っていない」＝次の回待ち・
   //   12/27 09:38 は「文の番が 30 に足りない」＝番の数が線に届かない（下の below_line の「数 に足りない」）。id で1つに決めると前の型を上書きする）
 };

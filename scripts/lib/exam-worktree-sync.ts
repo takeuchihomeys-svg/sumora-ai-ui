@@ -76,7 +76,7 @@ export function pairPartnerLabels(label: string): string[] {
 export type PairPartnerRun = { label: string; at: string | null; runHead: string | null };
 /** 対の後ろの組を前の組と同じ版のまま流すか（純）。partners＝相手の結果（流れた時刻 at と流した版 runHead）・head＝今の作業ツリーの HEAD。
  *  相手が windowMs（既定 18時間）以内に流れていて、その版が今の HEAD と同じなら pin（早送りしない）。版が違えば pin しないで ⚠ の行を返す */
-export function decidePairPin(i: { partners: ReadonlyArray<PairPartnerRun>; head: string | null; nowMs: number; enabled: boolean; windowMs?: number }): { pin: boolean; line: string } {
+export function decidePairPin(i: { partners: ReadonlyArray<PairPartnerRun>; head: string | null; nowMs: number; enabled: boolean; windowMs?: number }): { pin: boolean; line: string; partner?: string } {
   if (!i.enabled) return { pin: false, line: "" };
   const win = i.windowMs ?? 18 * 3_600_000;
   const ms = (s: string | null) => (s ? Date.parse(s) : NaN);
@@ -85,8 +85,26 @@ export function decidePairPin(i: { partners: ReadonlyArray<PairPartnerRun>; head
     .sort((a, b) => ms(b.at) - ms(a.at));
   const p = recent[0];
   if (!p || !p.runHead) return { pin: false, line: "" };
-  if (i.head && p.runHead === i.head) return { pin: true, line: `対の後ろ: 前の組 ${p.label} と同じ版 ${i.head.slice(0, 9)} のまま流す（早送りしない・2つの組を同じ版で比べる・止める EXAM_PAIR_PIN=off）` };
+  if (i.head && p.runHead === i.head) return { pin: true, partner: p.label, line: `対の後ろ: 前の組 ${p.label} と同じ版 ${i.head.slice(0, 9)} のまま流す（早送りしない・2つの組を同じ版で比べる・止める EXAM_PAIR_PIN=off）` };
   return { pin: false, line: `⚠ 対の前の組 ${p.label} は版 ${p.runHead.slice(0, 9)}・今の作業ツリーは ${i.head ? i.head.slice(0, 9) : "?"}＝同じ版に戻せない（今まで通り合わせる・比べは版の違いを ⚠ で出す）` };
+}
+
+const sameDirPath = (a: string, b: string) => { const n = (s: string) => String(s ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(); return n(a) === n(b); };
+/**
+ * 2027-01-01 作業員W2（台帳 #2196・#2117 の子・統括役 01/01 5時台「穴ア」）: 依頼でない早送り（毎朝の1枚・本物の外れの表の関所の前）の守り（純）。
+ *   12/29・12/30 は rt-main と rt-on が続けて流れて同じ版で比べられた（依頼の前の decidePairPin）が、rt-main の後・rt-on の前に毎朝の1枚（JST 6:30〜）が入ると、
+ *   その前の早送りは対の守りを見ずに exam-night を進めていた。→ 並び（waiting）に同じ作業ツリーの対の後ろが待っていて、相手が流れた版が今の HEAD と同じなら早送りしない。
+ *   判定は decidePairPin をそのまま使う（同じ判定を2つに書かない）。保留の依頼はすぐ流れないので見ない。止める EXAM_PAIR_PIN=off（enabled=false）。
+ *   依頼の前の早送り（runJob）は今まで通りその依頼が自分の対だけを見る（他の対のために止めると、待つ半分が昼・上限で待つ間ずっと main に追いつけない）＝流れの点検が数える
+ */
+export function queuePairPin(i: { waiting: ReadonlyArray<{ label: string; cwd?: string; hold?: unknown }>; cwd: string; partnersOf: (label: string) => ReadonlyArray<PairPartnerRun>; head: string | null; nowMs: number; enabled: boolean; windowMs?: number }): { pin: boolean; line: string; label: string } {
+  if (!i.enabled) return { pin: false, line: "", label: "" };
+  for (const w of i.waiting) {
+    if (!w || !w.cwd || w.hold || !sameDirPath(w.cwd, i.cwd)) continue;
+    const d = decidePairPin({ partners: i.partnersOf(w.label), head: i.head, nowMs: i.nowMs, enabled: true, windowMs: i.windowMs });
+    if (d.pin) return { pin: true, line: `対の後ろ ${w.label} が並びで待つ（前の組 ${d.partner ?? "?"} と同じ版 ${String(i.head ?? "").slice(0, 9)}）＝早送りしない（2つの組を同じ版で比べる・止める EXAM_PAIR_PIN=off）`, label: w.label };
+  }
+  return { pin: false, line: "", label: "" };
 }
 
 /** 作業ツリーの HEAD（全部の sha・読めなければ null） */
