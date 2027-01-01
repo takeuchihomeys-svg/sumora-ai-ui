@@ -117,7 +117,7 @@ async function main() {
     if (!win) return HOLDOUT_SKIP.noCustomer;
     const al = await sb.from("aix_usage_logs").select("aix_type").eq("conversation_id", c.conv).gte("created_at", win.from).lte("created_at", win.to).order("created_at").limit(20);
     if (al.error) throw new Error(al.error.message);
-    const b = await buildProblem({ id: `h-${c.sendId}`, type: "st2-holdout", source: "st2-holdout", conv: c.conv, at: custIso, accept: [], why: "取っておいた竹内さんの番（#1639 ②・試験に足さない）" } as never);
+    const b = await buildProblem({ id: `h-${c.sendId}`, type: "st2-holdout", source: "st2-holdout", conv: c.conv, at: custIso, accept: [], why: "取っておいた竹内さんの番（#1639 ②・試験に足さない）" } as never, { goldAt: sendIso }); // 2027-01-02 W2（#2254）: 正解＝竹内さんの送信（間のこちらの通は上で外している＝ずれの関所は同じ定義で見るだけ・既定 off）
     if (typeof b === "string") return b.startsWith("申込の門") ? "申込の門" : b.slice(0, 24);
     // 審査の事情はここでは外さない（統括役 01/01 3時台 イ）＝DeepSeek 行きは送る時の関所で外す
     const cv = await sb.from("conversations").select("customer_name").eq("id", c.conv).maybeSingle(); // 伏せの確かめだけ（出さない）

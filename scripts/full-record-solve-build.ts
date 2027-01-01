@@ -148,7 +148,7 @@ async function main() {
       const bad = solveSpecProblemOf(s, p.at);
       if (bad) { skipped.push(bad); continue; }
       const id = solveProblemIdOf(night, idOffset + plan.picks.indexOf(p));
-      const b = await buildProblem({ ...s, id } as never);
+      const b = await buildProblem({ ...s, id } as never, { goldAt: p.at }); // 2027-01-02 W2（#2254）: 正解＝竹内さんの番の送信の時刻（ずれの関所・既定 off＝何もしない）
       if (typeof b === "string") { skipped.push(b.startsWith("申込の門") ? "申込の門" : b.slice(0, 24)); continue; }
       const screen = provider === "openai" ? null : solveScreeningSkipOf(b as SolveScreenIn, screeningSignalOfMaterial); // 審査の事情の材料（伏せた後）＝DeepSeek の回だけ外す（回全体が OpenAI の回は竹内さんの答え 2415b490 で外さない・#2097）・DB を読む前に
       if (screen) { skipped.push(screen); continue; }
