@@ -9,7 +9,8 @@
 //     2晩続けて 0 → 本番の数つきで閉じる（作業員が直したと言うだけでは閉じない）
 //     1晩だけ出た型は揺れとして待つ。晩が2つ無い時は何もしない（waiting）
 //   止まった行: 開いたまま todo／blocked で作ってから STALE_DAYS 日を越えた行（流れの点検の赤）。動いている行: building／testing
-//   スイッチ REACH_GAP_FOUNDATION（既定 off）: on の時だけ晩の仕事が計画して書き、点検が赤にする（off は #1879 の今の動きと1文字も変わらない）
+//   スイッチ REACH_GAP_FOUNDATION（既定 on・統括役 01/01 答え 5＝ア「竹内さんの決め 99b8b6b5 に合い、2晩の決まりと自分で閉じる決まりがある」）:
+//     on の間は晩の仕事が計画して書き、点検が赤にする。止める時は REACH_GAP_FOUNDATION=off（#1879 の今の動きと1文字も変わらない形に戻る）
 import { FOUNDATION_GAP_METRIC, FOUNDATION_GAP_SUMMARY_METRIC, type FoundationGapType } from "../../app/lib/foundation-gap";
 import { MISS_LAYER_OWNER } from "../../app/lib/miss-layer";
 
@@ -17,7 +18,7 @@ export const FOUNDATION_LEDGER_PREFIX = "土台の穴: ";
 export const FOUNDATION_AUTO_HEAD = "土台の穴の輪";
 export const FOUNDATION_PERSIST_NIGHTS = 2;
 export const FOUNDATION_STALE_DAYS = 7;
-export const reachGapFoundationOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.REACH_GAP_FOUNDATION ?? "").trim().toLowerCase() === "on";
+export const reachGapFoundationOn = (env: Record<string, string | undefined> = process.env): boolean => String(env.REACH_GAP_FOUNDATION ?? "").trim().toLowerCase() !== "off";
 
 export type GapQualityRow = { day: string; metric: string; value?: unknown; detail?: unknown };
 /** sources＝その晩に数えた出す所（行が無い出す所は「測っていない」＝その出す所の型を 0 と読まない・閉じない） */
@@ -144,7 +145,7 @@ export function foundationGapVerdict(p: FoundationGapPlan | null | undefined): F
   if (p.waiting) return { state: "unknown", why: `土台の穴の型の晩が ${p.nights.length}（${p.nights.map(md).join("・") || "なし"}）＝${FOUNDATION_PERSIST_NIGHTS}晩目の後に台帳へ写す` };
   const head = `土台の穴の型 ${p.latest.length}（2晩続いた ${p.persistent.length}・台帳の行 ${p.owned.length}・動いている ${p.moving.length}）`;
   const pending = [p.create.length ? `作る ${p.create.length}` : "", p.update.length ? `数の書き足し ${p.update.length}` : "", p.close.length ? `閉じる ${p.close.length}` : ""].filter(Boolean);
-  if (pending.length) return { state: "bad", why: `${head}｜台帳へ写していない: ${pending.join("・")}＝晩の仕事「連携の切れを台帳へ」（reach-gap-ledger.ts --apply・REACH_GAP_FOUNDATION=on）が回っていない` };
+  if (pending.length) return { state: "bad", why: `${head}｜台帳へ写していない: ${pending.join("・")}＝晩の仕事「土台の穴を台帳へ」（foundation-gap-ledger.ts --apply）が回っていない` };
   if (p.stale.length) return { state: "bad", why: `${head}｜止まった行 ${p.stale.length}（${p.stale.map((x) => `#${x}`).join("・")}・todo のまま ${FOUNDATION_STALE_DAYS}日を越えた）` };
   return { state: "ok", why: `${head}＝どれも台帳の行にある` };
 }

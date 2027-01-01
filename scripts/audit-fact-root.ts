@@ -107,7 +107,7 @@ async function main() {
   for (const l of factRootLinesOf(tDiff, { label: "fact_diff の番（食い違いが金額・日時・物件）" })) console.log(l);
   for (const l of factRootLinesOf(tAll, { label: "事実の種類がある番の全部（片側・名前も）" })) console.log(l);
   for (const l of factRootLinesOf(tTk, { label: "竹内さんの番" })) console.log(l);
-  // 2027-01-01 #2221 問3: 土台の穴の型（土台が無い・取り切れていない・材料に載らない × 種類・会話 id8）＝#1879 の晩の仕事が台帳へ写す（REACH_GAP_FOUNDATION=on の時）
+  // 2027-01-01 #2221 問3: 土台の穴の型（土台が無い・取り切れていない・材料に載らない × 種類・会話 id8）＝晩の仕事 foundation-gap-ledger.ts が台帳へ写す（既定 on・止める時は REACH_GAP_FOUNDATION=off）
   const gapTypes = factRootGapTypesOf(outs);
   for (const l of foundationGapLinesOf(gapTypes, { label: "本番の土台の穴（事実の根）" })) console.log(l);
   for (const l of causeLines(causeAll, "全員")) console.log(l);

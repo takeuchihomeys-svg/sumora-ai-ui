@@ -16,7 +16,7 @@
 //     12/26 の晩の「遠のいた 17」は、比べる番が片側 3〜8番の物が多く、どれも z > −1.96（揺れの幅の中）だった（統括役が本番の数で確かめた）。
 //     揺れの幅の中の物まで行にすると、作業員が揺れを追う（数の読み違いを直しの行にしない）。
 import type { StallType } from "./stall-types";
-import { foundationGapVerdict, type FoundationGapPlan } from "./foundation-gap-rows"; // 2027-01-01 作業員W1（#2221・統括役 問3＝ア）: 土台の穴の型の計画（REACH_GAP_FOUNDATION=on の時だけ facts に入る）
+import { foundationGapVerdict, type FoundationGapPlan } from "./foundation-gap-rows"; // 2027-01-01 作業員W1（#2221・統括役 問3＝ア）: 土台の穴の型の計画（既定 on の時に facts に入る・REACH_GAP_FOUNDATION=off で入らない）
 
 export const REACH_STAGES = ["deliver", "measure", "use", "reflect"] as const;
 export type ReachStage = (typeof REACH_STAGES)[number];
@@ -289,7 +289,7 @@ export function appendReachLine(old: string | null | undefined, line: string, ma
   return s.length > max ? s.slice(s.length - max) : s;
 }
 
-/** foundation: 土台の穴の型の計画（REACH_GAP_FOUNDATION=on の時だけ入る・無い時は今までと1文字も変わらない判定） */
+/** foundation: 土台の穴の型の計画（既定で入る・REACH_GAP_FOUNDATION=off で入らない＝無い時は今までと1文字も変わらない判定） */
 export type ReachGapFacts = { plan: ReachGapPlan; foundation?: FoundationGapPlan | null } | null | undefined;
 export type ReachGapVerdict = { state: "ok" | "bad" | "unknown"; why: string; stall?: StallType };
 

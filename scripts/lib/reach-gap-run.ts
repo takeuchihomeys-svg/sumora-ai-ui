@@ -36,13 +36,13 @@ export async function reachGapFacts(sb: SupabaseClient, nowMs = Date.now()): Pro
   const x = await readReachGapInputs(sb, nowMs);
   if ("error" in x) return null;
   const plan = planReachGapLedger(x.nights, x.ledger, { names: partNames(), linkTo: REACH_LINK_TO });
-  // 2027-01-01 作業員W1（#2221・問3）: 土台の穴の型は REACH_GAP_FOUNDATION=on の時だけ（off は今までと同じ facts＝判定も同じ）
+  // 2027-01-01 作業員W1（#2221・問3）: 土台の穴の型は既定 on（REACH_GAP_FOUNDATION=off で今までと同じ facts＝判定も同じ）
   if (!reachGapFoundationOn()) return { plan };
   const g = await readFoundationGapInputs(sb, nowMs);
   return { plan, foundation: "error" in g ? null : planFoundationGapLedger(g.nights, g.ledger, { nowMs }) };
 }
 
-// ── 土台の穴の型（2027-01-01 作業員W1・#2221・統括役 問3＝ア・REACH_GAP_FOUNDATION=on の時だけ呼ぶ） ──
+// ── 土台の穴の型（2027-01-01 作業員W1・#2221・統括役 問3＝ア・既定 on・REACH_GAP_FOUNDATION=off で呼ばない） ──
 const FOUNDATION_KB_IDS = ["99b8b6b5-1477-4df1-86ca-0bf54769b54c", "178b3086-6c7b-4075-bbac-3f4444f15ee7", ...KB_IDS];
 export type FoundationGapInputs = { nights: GapNight[]; ledger: GapLedgerRow[] };
 /** 読む物: quality_daily の foundation_gap:*（scope all・直近 READ_DAYS 日）と題が「土台の穴: 」の台帳の行 */
@@ -55,7 +55,7 @@ export async function readFoundationGapInputs(sb: SupabaseClient, nowMs = Date.n
   return { nights: gapNightsOf(q.data), ledger: (l.data ?? []) as GapLedgerRow[] };
 }
 export type FoundationApplied = { created: Array<{ id: number; key: string; owner: string }>; updated: number[]; closed: number[]; errors: string[] };
-/** 計画を台帳に書く（--apply・REACH_GAP_FOUNDATION=on の時だけ）。作る行は層の持ち主の柱の子（柱が読めなければ親なし）・forecast_leaf＝型の鍵 */
+/** 計画を台帳に書く（--apply の時・REACH_GAP_FOUNDATION=off では呼ばない）。作る行は層の持ち主の柱の子（柱が読めなければ親なし）・forecast_leaf＝型の鍵 */
 export async function applyFoundationGapPlan(sb: SupabaseClient, plan: FoundationGapPlan, inputs: FoundationGapInputs, nowMs = Date.now()): Promise<FoundationApplied> {
   const out: FoundationApplied = { created: [], updated: [], closed: [], errors: [] };
   const iso = new Date(nowMs).toISOString();
@@ -88,7 +88,7 @@ export async function applyFoundationGapPlan(sb: SupabaseClient, plan: Foundatio
   return out;
 }
 
-/** 土台の穴の輪を1回（計画を出す・REACH_GAP_FOUNDATION=on と apply の両方の時だけ台帳と quality_daily foundation_gap:summary に書く）。
+/** 土台の穴の輪を1回（計画を出す・apply の時に台帳と quality_daily foundation_gap:summary に書く・REACH_GAP_FOUNDATION=off の時は書かない）。
  *  入口は scripts/foundation-gap-ledger.ts（晩の鎖）と scripts/reach-gap-ledger.ts --foundation-preview（見るだけ） */
 export async function runFoundationGapLedger(sb: SupabaseClient, o: { apply: boolean; nowMs?: number; env?: Record<string, string | undefined>; log?: (s: string) => void }): Promise<{ plan: FoundationGapPlan | null; wrote: boolean; errors: string[] }> {
   const log = o.log ?? ((x: string) => console.log(x));
@@ -97,13 +97,13 @@ export async function runFoundationGapLedger(sb: SupabaseClient, o: { apply: boo
   const fIn = await readFoundationGapInputs(sb, nowMs);
   if ("error" in fIn) return { plan: null, wrote: false, errors: [`土台の穴の輪: ${fIn.error}`] };
   const p = planFoundationGapLedger(fIn.nights, fIn.ledger, { nowMs });
-  log(`## 土台の穴の輪（#2221${on ? "" : "・REACH_GAP_FOUNDATION が off＝見るだけ"}）: 晩 ${p.nights.join("・") || "なし"}${p.waiting ? "（2晩目待ち＝書かない）" : ""}・新しい晩の型 ${p.latest.length}・2晩続いた ${p.persistent.length}・台帳の行 ${p.owned.length}`);
+  log(`## 土台の穴の輪（#2221${on ? "" : "・REACH_GAP_FOUNDATION=off＝見るだけ"}）: 晩 ${p.nights.join("・") || "なし"}${p.waiting ? "（2晩目待ち＝書かない）" : ""}・新しい晩の型 ${p.latest.length}・2晩続いた ${p.persistent.length}・台帳の行 ${p.owned.length}`);
   for (const t of p.latest.slice(0, 12)) log(`  型: ${t.ja}（${t.key}）${t.n}番`);
   for (const c of p.create) log(`  作る: ${c.title}（${c.key}・${c.n}番・持ち主 ${c.owner}・${c.pillar} の子）`);
   for (const u of p.update) log(`  数の書き足し: #${u.ledgerId}（${u.key}・${u.before ?? "?"}→${u.n}番）`);
   for (const c of p.close) log(`  数つきで閉じる: #${c.ledgerId}（${c.key}・${c.before ?? "?"}→0番）`);
   log(`  点検の見え方: ${foundationGapVerdict(p).why}`);
-  if (!o.apply || !on) { log(`（土台の穴は書いていない${on ? "・--apply で書く" : "・REACH_GAP_FOUNDATION=on と --apply で書く"}）`); return { plan: p, wrote: false, errors: [] }; }
+  if (!o.apply || !on) { log(`（土台の穴は書いていない${on ? "・--apply で書く" : "・REACH_GAP_FOUNDATION=off を外して --apply で書く"}）`); return { plan: p, wrote: false, errors: [] }; }
   const fr = await applyFoundationGapPlan(sb, p, fIn, nowMs);
   log(`土台の穴: 作った ${fr.created.map((c) => `#${c.id}（${c.key}・${c.owner}）`).join("・") || "0"}｜数 ${fr.updated.map((x) => `#${x}`).join("・") || "0"}｜閉じた ${fr.closed.map((x) => `#${x}`).join("・") || "0"}${fr.errors.length ? `｜落ち ${fr.errors.length}: ${fr.errors.join("／")}` : ""}`);
   // 朝の1行（型の数・台帳の行がある型・動いている行・止まった行）。書いた後の行を読み直して数える

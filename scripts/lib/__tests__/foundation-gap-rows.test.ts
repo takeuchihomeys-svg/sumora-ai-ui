@@ -82,7 +82,7 @@ const row = (o: Partial<GapLedgerRow> & { id: number }): GapLedgerRow => ({ titl
 
 // ── スイッチと #1879 の点検（off は今までと1文字も変わらない）──
 {
-  ok("スイッチ: 既定 off・on の字だけ on", !reachGapFoundationOn({}) && !reachGapFoundationOn({ REACH_GAP_FOUNDATION: "1" }) && reachGapFoundationOn({ REACH_GAP_FOUNDATION: " ON " }));
+  ok("スイッチ: 既定 on（統括役 答え 5）・off の字だけ止める", reachGapFoundationOn({}) && reachGapFoundationOn({ REACH_GAP_FOUNDATION: "on" }) && reachGapFoundationOn({ REACH_GAP_FOUNDATION: "" }) && !reachGapFoundationOn({ REACH_GAP_FOUNDATION: " OFF " }) && !reachGapFoundationOn({ REACH_GAP_FOUNDATION: "off" }));
   const base = planReachGapLedger([], [], { names: new Map(), linkTo: { measure: 1770 } });
   const v0 = reachGapVerdict({ plan: base });
   ok("#1879 の点検: foundation が無い＝今までと同じ判定", JSON.stringify(reachGapVerdict({ plan: base, foundation: undefined })) === JSON.stringify(v0), v0);

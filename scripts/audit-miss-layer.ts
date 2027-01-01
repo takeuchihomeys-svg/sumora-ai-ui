@@ -133,7 +133,7 @@ async function main() {
       ...missLayerQdRows(tp, { day: mainDay, scope: "takeuchi", source: SOURCE, owned: ownP, extra: { read: prod.read, from: fromDay } }),
       ...(te ? missLayerQdRows(te, { day: mainDay, scope: "exam", source: SOURCE, owned: ownE, extra: { night: examInfo.night ?? null, files: examInfo.files ?? null } }) : []),
       ...missLayerOwnedQdRows({ day: mainDay, owned: ownedAll, days: ownedDays, source: SOURCE, detail: { takeuchi: ownP?.id ?? null, exam: ownE?.id ?? null } }),
-      // 2027-01-01 作業員W1（#2221・問3）: 土台の穴の型（木・駅・部品 × 持つ／届く・本番の外れの番・会話 id8）＝#1879 の晩の仕事が台帳へ写す（REACH_GAP_FOUNDATION=on の時）
+      // 2027-01-01 作業員W1（#2221・問3）: 土台の穴の型（木・駅・部品 × 持つ／届く・本番の外れの番・会話 id8）＝晩の仕事 foundation-gap-ledger.ts が台帳へ写す（既定 on・止める時は REACH_GAP_FOUNDATION=off）
       foundationGapQdRow({ day: foundationGapNightOf(now), source: "miss_layer", types: gapTypes, script: SOURCE, extra: { mainDay } }),
     ];
     const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
