@@ -107,6 +107,17 @@ console.log("■ 足りない場面・迷い・薄さ・分からない欄（gap
   ok("分からない欄が gaps に出る", u.gaps.some((g) => /欄の名前が分からないもの（千林）/.test(g)), u.gaps.join(" / "));
 }
 
+console.log("■ 順番の型の数（variant_types）: 値の違いだけで型が同じなら抜けに数えない");
+{
+  const base = { scene: "area", runs: 6, ops: 81, steps: ["所在地絞り込み＋", "city_code[]", "確定してリストへ"], variants: 4 };
+  const many = buildPlaybook({ scene_flows: [{ ...base, variant_types: 3 }] });
+  ok("型が複数なら本当の揺れを出す", many.gaps.some((g) => /順番4通り・値の違いを除くと3通り/.test(g)), many.gaps.join(" / "));
+  const one = buildPlaybook({ scene_flows: [{ ...base, variant_types: 1 }] });
+  ok("型が1つなら順番の抜けに出さない（値の違いだけ）", !one.gaps.some((g) => /順番4通り/.test(g)), one.gaps.join(" / "));
+  const oldB = buildPlaybook({ scene_flows: [{ ...base }] });
+  ok("型の数が無い旧い束は従来どおり未確定と書く", oldB.gaps.some((g) => /順番4通り（区名・間取りなど値の違いを含む数/.test(g)), oldB.gaps.join(" / "));
+}
+
 console.log("■ 手順の長さの上限");
 {
   const long = [{ scene: "list", runs: 4, ops: 30, steps: Array.from({ length: 40 }, (_, i) => `s${i}`), gap_ms: 10, variants: 1 }];

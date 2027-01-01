@@ -182,6 +182,17 @@ assert(PLAYBOOK_BUILD_V >= 37, "build_v は 37 以上");
   console.log("  ✓ 録画に混ざる点検の印（_STEP_JA/_STEP_JA2）は手にしない・新しい名前は仕分けを求める");
 }
 
+// 6b. 自動検索の予告（🕒 自動検索…）は枠の注釈であり、欄の名前ではない → 手にしない・未分類に出さない（2.8.401）
+{
+  const note = "🕒自動検索:次は明日10:44ごろ（午前の便";
+  assert(PLAYBOOK_MARKER_RE.test(note), "自動検索の予告は印として仕分ける: " + note);
+  assert(PLAYBOOK_MARKER_RE.test("🕒 自動検索: 次は明日 10:44 ごろ（午前の便）"), "空白ありの予告も印として仕分ける");
+  const norm = normalizePlaybookSteps(["検索", note, "検索"]);
+  assert(norm.steps.join(" > ") === "検索を押す" && norm.steps.length === norm.fields.length, "予告を落とし、検索は1手に畳む: " + norm.steps.join(" > "));
+  assert(!norm.unknown.length, "予告は未分類（欄の名前が分からない）に出ない: " + norm.unknown.join(" / "));
+  console.log("  ✓ 自動検索の予告（🕒 自動検索…）は手にしない・未分類に出さない");
+}
+
 // 7. 分かれ道の場面（次のページ＝全部送付済みの時だけ）は回数で「薄い」と言わない。分かれ道でない場面は今まで通り言う
 {
   const br = branchOnlyScenes();

@@ -63,9 +63,11 @@ console.log("\n■ ② 手本が無い場面を議題にする（学べていな
 
 console.log("\n■ ③ 順番が毎回違う場面を議題にする（迷い）");
 {
-  // 4回とも違う順番（実際に迷っている形）。所在地の3つの手を並べ替える
+  // 4回とも違う順番（実際に迷っている形）。所在地の3つの欄（手）を並べ替える
+  //   ⚠ 値（大阪市西区）ではなく欄（所在地絞り込み＋/city_code[]/town_code[]）を並べ替える。
+  //     値の位置が違うだけなら「型」は同じ＝迷いではない（2.8.401 で値と欄を分けた）
   const mk = (order: string[]) => order.map((k, i) => H(k, 1000 + i * 500));
-  const T = ["change:city_code[]", "change:town_code[]", "click:大阪市西区"];
+  const T = ["change:city_code[]", "change:town_code[]", "click:所在地絞り込み＋"];
   const flows = learnSceneFlows([
     mk([T[0], T[1], T[2]]),
     mk([T[1], T[0], T[2]]),

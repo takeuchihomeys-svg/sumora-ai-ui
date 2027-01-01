@@ -166,8 +166,14 @@ export type SceneFlow = {
   raw_ops: number;
   /** 一番よく出る順番（欄の名前の並び・重複は畳む） */
   steps: string[];
-  /** 何通りあったか（ばらつき＝迷いの目安） */
+  /** 何通りあったか（ばらつき＝迷いの目安。区名・駅名などの値の違いも数える） */
   variants: number;
+  /**
+   * 値（区名・駅名・沿線名・間取り・数字）を除いた「型」の数。
+   *   variants はお客様ごとの値の違いで増えるので「迷い」と読み違える。
+   *   型が1通りなら値が違うだけで順番は決まっている＝迷いではない（2026-01-01 竹内さん「土台強化」）。
+   */
+  variant_types?: number;
   /** 操作の間の中央値（ms） */
   gap_ms: number | null;
 };
@@ -390,6 +396,36 @@ function med(a: number[]): number | null {
 }
 
 /**
+ * 値（お客様の検索の中身）かどうか。手順の「型」を数える時に値の手を除くための判定（純関数）。
+ *   区・市・郡・町・村の名前（大阪市西区・千林町）／駅名（中津駅）／沿線名（大阪メトロ谷町線）／
+ *   間取り（2K・3LDK・ワンルーム）／数字・単位・金額。
+ *   ⚠ 判定は `action-playbook.ts` の `isPlaybookValue` と同じ考え方＋駅名（〜駅）を足した物。
+ *     ここは束の生の並び（`filled.ops`）から型を数える場面なので、欄の名前一覧（PLAYBOOK_FIELD_JA）に頼らず
+ *     形だけで値かどうかを決める（欄の名前は「絞り込み」「設定」「確定」「[]」等の形なので当たらない）。
+ */
+export function isVariantValue(raw: string): boolean {
+  const n = String(raw ?? "")
+    .replace(/^(左の|右の|上の|下の|中央の)/, "")
+    .replace(/｜[^｜]*$/, "")
+    .replace(/🧠\d+通す$/u, "")
+    .trim();
+  if (!n) return false;
+  // 間取り（ワンルーム・メゾネット・2K・3LDK など）
+  if (/^(ワンルーム|メゾネット|\d+[KDRSL]+)$/i.test(n)) return true;
+  // 数字・単位（賃料・徒歩・面積など）
+  if (/^\d+(\.\d+)?(万円|万|分|㎡|年)?$/.test(n)) return true;
+  // 金額・割合（「…初回総賃料50％月額1.5％」など）
+  if (/[％%]|円|万/.test(n) && /[0-9０-９]/.test(n)) return true;
+  // 区・市・郡・町・村の名前（「確定してリストへ」「沿線・駅絞り込み＋」のような欄の語を含む物は当てない）
+  if (n.length <= 14 && /[区市郡町村]$/.test(n) && !/[＋]|検索|設定|リスト|絞り込み|一覧/.test(n)) return true;
+  // 沿線名（「〜線」で終わる・実測: station 場面の label.one_line）
+  if (/線$/.test(n) && !/[＋]|検索|設定|リスト|絞り込み|一覧|へ進む|へ戻る/.test(n)) return true;
+  // 駅名（「〜駅」で終わる・実測: station 場面の label.one_station）。「駅の設定へ進む」など欄の語は当てない
+  if (/駅$/.test(n) && !/[＋]|検索|設定|リスト|絞り込み|一覧|へ進む|へ戻る|進む|戻る/.test(n)) return true;
+  return false;
+}
+
+/**
  * 何回分かの押した並びから、場面ごとの手順を作る（純関数）。
  *
  * @param runs 1回の検索ぶんの操作の並び（`search_audits.filled.ops` を1行ずつ）
@@ -400,7 +436,7 @@ export function learnSceneFlows(
   opt: { by?: string | null } = {},
 ): SceneFlow[] {
   const wantBy = opt.by === undefined ? "human" : opt.by;
-  const acc = new Map<FlowScene, { runs: number; ops: number; raw: number; seqs: Map<string, number>; gaps: number[] }>();
+  const acc = new Map<FlowScene, { runs: number; ops: number; raw: number; seqs: Map<string, number>; typeSeqs: Map<string, number>; gaps: number[] }>();
 
   for (const ops of Array.isArray(runs) ? runs : []) {
     if (!Array.isArray(ops) || !ops.length) continue;
@@ -440,7 +476,7 @@ export function learnSceneFlows(
        *   ⚠ 原因は推測。直した後の手順書で area の中央値が 0.6〜0.8 秒に寄るかを確かめる。
        */
       if (prev != null && t > prev && t - prev < 120_000 && t - prev >= MIN_REAL_GAP_MS) {
-        const a = acc.get(sc) ?? { runs: 0, ops: 0, raw: 0, seqs: new Map<string, number>(), gaps: [] };
+        const a = acc.get(sc) ?? { runs: 0, ops: 0, raw: 0, seqs: new Map<string, number>(), typeSeqs: new Map<string, number>(), gaps: [] };
         a.gaps.push(t - prev);
         acc.set(sc, a);
       }
@@ -449,12 +485,15 @@ export function learnSceneFlows(
 
     for (const [sc, steps] of perScene) {
       if (!steps.length) continue;
-      const a = acc.get(sc) ?? { runs: 0, ops: 0, raw: 0, seqs: new Map<string, number>(), gaps: [] };
+      const a = acc.get(sc) ?? { runs: 0, ops: 0, raw: 0, seqs: new Map<string, number>(), typeSeqs: new Map<string, number>(), gaps: [] };
       a.runs++;
       a.ops += steps.length;
       a.raw += rawByScene.get(sc) ?? steps.length;
       const key = steps.join(" → ");
       a.seqs.set(key, (a.seqs.get(key) ?? 0) + 1);
+      // 値（区名・駅名など）を除いた「型」。値の違いだけで順番は同じなら 1 通りに畳まれる
+      const typeKey = steps.filter((s) => !isVariantValue(String(s))).join(" → ");
+      a.typeSeqs.set(typeKey, (a.typeSeqs.get(typeKey) ?? 0) + 1);
       acc.set(sc, a);
     }
   }
@@ -469,6 +508,7 @@ export function learnSceneFlows(
       raw_ops: a.raw,
       steps: sorted.length ? sorted[0][0].split(" → ") : [],
       variants: a.seqs.size,
+      variant_types: a.typeSeqs.size,
       gap_ms: med(a.gaps),
     });
   }
@@ -510,13 +550,15 @@ export function findWeakScenes(
      * ② **ばらつきが多い**（順番が毎回違う＝迷っている・学ぶと安定する）。
      *   ⚠ 1回しか無い場面は比べられないので言わない（推測になる）。
      */
-    if (f.runs >= minRuns && f.variants > 1 && f.ops >= minOps) {
-      const ratio = Math.round((f.variants / f.runs) * 100);
+    // 「迷い」は型（値の違いを除いた欄の並び）で見る。値の違いだけなら順番は決まっている（2026-01-01 土台強化）
+    const typeVariants = typeof f.variant_types === "number" ? f.variant_types : f.variants;
+    if (f.runs >= minRuns && typeVariants > 1 && f.ops >= minOps) {
+      const ratio = Math.round((typeVariants / f.runs) * 100);
       if (ratio >= 60) {
         out.push({
           scene: f.scene,
           kind: "unstable",
-          why: `${SCENE_JA[f.scene]}の順番が毎回違います（${f.runs}回で${f.variants}通り・${ratio}%）`,
+          why: `${SCENE_JA[f.scene]}の順番（型）が毎回違います（${f.runs}回で${typeVariants}通り・${ratio}%）`,
           next: `一番多い順番（${f.steps.slice(0, 3).join(" → ")}…）を決まりにして、そこから外れた時だけ人に聞く`,
         });
       }

@@ -53,7 +53,7 @@ export const PLAYBOOK_MAX_STEPS = 12;
 // 32（2026-11-27 竹内さん「押して空になったことを確実に確かめる。1で完了／2は保険（通知が来ない時だけ・60〜90秒後・確かめ→押し直し1回）／空とみなして次へは無くす」）
 // 37（2026-11-27 竹内さん「手ごとに押したことの把握を流れの地図から付ける・町と構造も手に足す（入れ物を先に直す）」）: リアプロの録画の手に、地図の押す物（playbookStep）と結んで grasp／when を持たせ、手の文に載せる。町・構造は客に要る時だけの手（when）で、録画に無ければ地図から足す（from: "map"）。ITANDI には付けない。
 // 38（2026-11-28 竹内さん「沿線までせんたくすると駅までちゃんと選択するように手順書にいれる ここ(中津～本町)とでているので中津駅から本町駅までの間の駅をすべてせんたくする」）: 地図の入力の手に「駅（沿線の次に駅まで選ぶ）」を足し、駅の場面の手（station_id[]）に区間の駅を全部選ぶ把握を載せる（録画に無ければ駅の設定へ進むの後ろに足す）。
-export const PLAYBOOK_BUILD_V = 46; // 2.8.400: 沿線名（〜線）を値として手順から外す（未分類の警告を止める）
+export const PLAYBOOK_BUILD_V = 47; // 2.8.401: 自動検索の予告（🕒 自動検索…）を手にしない＋順番を型の数（variant_types）で読む
 // 45 2.8.388: 第1希望・第2希望の完了を把握してから、つぎの行動へ
 // 41 2.8.332: リセット後は settle 30〜34秒→empty_check 20〜30秒（待つだけ＝空とみなすを廃す・LOOP_WAITS 正本）
 // 40（2.8.331）: 第2希望は客完了→リセット→読み直し→入れ（次客と同じ流れ・地図 b_tier2）
@@ -468,6 +468,8 @@ export type PlaybookScene = {
   gap_ms: number | null;
   /** 順番の数（束の数え方のまま＝区名などの値の違いも含む） */
   variants: number;
+  /** 値（区名・駅名など）を除いた「型」の数。旧い束は無い（undefined） */
+  variant_types?: number;
   /** 手順から外した値の数（区名・間取り・数字など）＝検査用 */
   values_dropped: number;
   /** 分からない欄の名前（未分類・地名か欄か人が確かめる候補） */
@@ -568,6 +570,8 @@ type SceneFlowLike = {
   steps?: unknown[];
   gap_ms?: number | null;
   variants?: number;
+  /** 値（区名・駅名など）を除いた「型」の数（learn-flow-steps が埋める。旧い束は無い） */
+  variant_types?: number;
 };
 
 type BundleLike = {
@@ -632,7 +636,7 @@ export function isPlaybookValue(raw: string): boolean {
  *   実測（2026-11-27 束 2868）: 一覧の場面の並びが ["次タスクAPI結果"] だけになり、手順書に「未分類（次タスクAPI結果）」が出た。
  *   _STEP_JA2 に名前を足したら playbook-step-grasp.test.ts が、印か操作かの仕分けを求める。
  */
-export const PLAYBOOK_MARKER_RE = /^(?:完了済:|未完了:|押す済:|押す失敗:|選ぶ済:|外す済:|次タスク|手順照合→|理解台帳$|流れ台帳$|全流れ地図台帳$|流れ反映|細分化|今の客$|切替把握$|学習束を温める$|束の駅|束取込ゲート$|沿線↔駅地図|沿線ごと駅|ページ脚本の版$|自動入力開始$|残駅あるが沿線未選択$|(?:駅|間取り|地域)場面$|(?:駅|所在地|間取り)の外し方$|駅・沿線を外す開始$)/;
+export const PLAYBOOK_MARKER_RE = /^(?:完了済:|未完了:|押す済:|押す失敗:|選ぶ済:|外す済:|次タスク|手順照合→|理解台帳$|流れ台帳$|全流れ地図台帳$|流れ反映|細分化|今の客$|切替把握$|学習束を温める$|束の駅|束取込ゲート$|沿線↔駅地図|沿線ごと駅|ページ脚本の版$|自動入力開始$|残駅あるが沿線未選択$|(?:駅|間取り|地域)場面$|(?:駅|所在地|間取り)の外し方$|駅・沿線を外す開始$|🕒\s*自動検索)/;
 
 export function normalizePlaybookSteps(steps: ReadonlyArray<string>): {
   steps: string[];
@@ -867,6 +871,7 @@ export function playbookSceneOf(
     steps,
     gap_ms: typeof f.gap_ms === "number" && Number.isFinite(f.gap_ms) ? f.gap_ms : null,
     variants: Number(f.variants) || 0,
+    variant_types: typeof f.variant_types === "number" ? f.variant_types : undefined,
     values_dropped: norm.values_dropped,
     unknown: norm.unknown,
     confidence: runs >= PLAYBOOK_SOLID_RUNS ? "solid" : "thin",
@@ -1140,8 +1145,16 @@ export function buildPlaybook(bundle: BundleLike, site?: string | null): Playboo
     if (s.confidence === "thin" && !branchScenes.has(s.scene)) gaps.push(`${s.label}：検索${s.runs}回だけ（3回未満・人が1回通して確かめる候補）`);
     // 順番の数が0は「数えていない」（束の欠け）。0通りとは読まない
     if (s.runs > 0 && s.variants === 0) gaps.push(`${s.label}：順番の数が束に入っていない（0と書かれている・学習側の欠けの疑い）`);
-    // 順番の数は値（区名など）の違いも数えている＝「迷い」と言い切れない
-    if (s.variants >= 2) gaps.push(`${s.label}：順番${s.variants}通り（区名・間取りなど値の違いを含む数・型の数はまだ確かめていない）`);
+    // 順番の数は値（区名など）の違いも数えている＝「迷い」と言い切れない。
+    //   型の数（variant_types）が分かれば「値の違いだけで型は1つ」＝迷いではない、を抜けに数えない（2026-01-01 土台強化）
+    if (s.variants >= 2) {
+      if (typeof s.variant_types !== "number") {
+        gaps.push(`${s.label}：順番${s.variants}通り（区名・間取りなど値の違いを含む数・型の数はまだ確かめていない）`);
+      } else if (s.variant_types >= 2) {
+        gaps.push(`${s.label}：順番${s.variants}通り・値の違いを除くと${s.variant_types}通り（本当に順番が揺れている疑い）`);
+      }
+      // variant_types <= 1 は値が違うだけで型は同じ＝迷いではないので、抜けに数えない
+    }
     if (s.unknown.length) gaps.push(`${s.label}：欄の名前が分からないもの（${s.unknown.join("・")}）・地名か欄かを人が確かめる`);
   }
   if (missing.length) gaps.push(`まだ学んでいない場面：${missing.map((k) => (SCENE_JA as Record<string, string>)[k]).join("・")}`);
