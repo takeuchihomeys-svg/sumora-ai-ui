@@ -5,6 +5,7 @@
 //   外すのは3つだけ（どれも理由を1行で出す・黙って外さない）:
 //     ① AIX の文: 読むファイルが AIX の文の入口（aix/action・aix-template-generate）の先だけで、ブレインと下書きの先に無い＝表の試験に届かない（AIX の文の試験で測る）
 //     ② 竹内さん待ち: 台帳の段が waiting_owner・止まりの欄／次の一手が人の確かめ待ち（stage-up-candidates.isHumanWaitReason と同じ言い方＋「竹内さんの答え待ち」）・竹内さんへの開いた質問に名前が出る
+//        （2027-01-02 #2264: 次の一手は今の行だけ＝頭の1行と時刻の一番新しい1行。止まりの欄は「待ち:」も待ち。古い一節の待つ言葉は数えない）
 //     ③ 試験で悪化して戻した: 名前の出る一番新しいコミットの題が revert で、悪化の印（悪化・落ち・n/m）がある／台帳の試験の結果が「悪化 1 以上」
 //   入れるが「測れない」と印を付ける物（朝の段上げに使わない）: 表の試験の道（ブレイン・下書き）に読むファイルが無い・コードの既定の読み方が分からない
 //   W2 の判断で外す物（統括役に見せる・--with-provider／--with-tool で入れられる）:
@@ -15,6 +16,7 @@
 //     main は候補も外した物も全部 =off、全部 on は候補だけ =on（外した物は =off のまま）＝2つの組の違いは候補だけ。
 //   半分ずつ（pickHalf）: 候補を名前の順に並べ、a＝前の半分・b＝後ろの半分。"ab" は a の中の後ろの半分。on にしない方は =off を明示する
 import { NON_SWITCH_ENV } from "./exam-bisect";
+import { stampedLines } from "./stall-detectors"; // 2027-01-02 作業員W1（#2264）: 時刻の印の読みは止まりの見張りと同じ1つ
 
 export type CandState = "off" | "記録だけ" | "段階" | "on" | "凍結" | "退役" | "戻し口";
 export type CandLedger = { id: number; stage: string; title?: string | null; exam_result?: string | null; blocker?: string | null; next_step?: string | null };
@@ -98,14 +100,42 @@ export function nameRe(sw: string): RegExp { return new RegExp(`(^|[^A-Z0-9_])${
 export function readsName(src: string, sw: string): boolean {
   return new RegExp(`env\\.${sw}\\b|env\\[["'\`]${sw}["'\`]\\]|["'\`]${sw}["'\`]`).test(src);
 }
-/** 竹内さん待ちの理由（無ければ null） */
-export function humanWaitWhy(i: CandIn, ownerAsk: string | undefined): string | null {
+/** 止まりの欄の待ちの印（work-items の「待ち: MM/DD HH:MM …」の形・「答え待ち:」も当たる） */
+const BLOCKER_WAIT_RE = /待ち\s*[:：]/;
+/** 台帳の next_step の頭の【線】の1行（work-items --line が入れる・close-line.parseLine の読む所） */
+const LINE_MARK_RE = /^【線】/;
+/** next_step を行に分ける（stall-detectors.stampedLines と同じく「\\n」の2字でくっついた時刻付きの行も分ける）。空の行は捨てる */
+const ledgerLinesOf = (s: string | null | undefined): string[] => String(s ?? "").split(/\r?\n|\\n(?=\s*[\[【]\d{1,2}\/\d{1,2}\s)/).map((x) => x.trim()).filter(Boolean);
+/**
+ * 2027-01-02 作業員W1（#2264・統括役の決め ア「台帳の next_step の最新の1行（【線】の行は除いて、頭の進みの1行）・blocker・段 waiting_owner の3つに絞る。
+ *   古い一節の『答えを待つ』は竹内さん待ちに数えない」）: 竹内さん待ちに読む next_step の「今の行」（純関数）。
+ *   頭の1行（【線】の行は除く）に時刻の印（[MM/DD HH:MM 誰]・【MM/DD H時 誰】）がある → 時刻の一番新しい1行だけ（並びは新しい順とは限らない
+ *   ＝#104・#1964 は 07:36→11:02→03:14。頭が古いと分かる時は頭を読まない）。頭に印が無い → 頭の1行と時刻の一番新しい1行の両方（頭の古さが
+ *   分からない＝01/01 の台帳 221行のうち 174行は頭に印が無い・--next や手で書いた「12/13 main。竹内さんの答え待ち…」の形）。時刻の印が同じなら前の行。
+ *   なぜ: 01/01 の候補で「竹内さん待ち」13本のうち7本（#440・#598・#1516・#1664・#1927・#1943・#2003）は、待つ言葉が済んだ古い行だけにあった
+ *   （例: #1943 は 12/30 の「統括役の答え待ち」＝答えは出て 01/02 に進みがある）。全文を読むと一度書いた待ちが消えず、全部 on の組から外れ続ける。
+ */
+export function ledgerNowLinesOf(nextStep: string | null | undefined, nowMs: number = Date.now()): string[] {
+  const body = ledgerLinesOf(nextStep).filter((l) => !LINE_MARK_RE.test(l));
+  if (!body.length) return [];
+  let best: { atMs: number; text: string } | null = null;
+  for (const s of stampedLines(body.join("\n"), nowMs)) if (!best || s.atMs > best.atMs) best = s;
+  if (!best) return [body[0]];
+  const newest = best.text.trim();
+  if (stampedLines(body[0], nowMs).length) return [newest];
+  return newest === body[0] ? [body[0]] : [body[0], newest];
+}
+const around = (t: string, m: RegExpMatchArray) => clip(t.slice(Math.max(0, (m.index ?? 0) - 12), (m.index ?? 0) + 24), 40);
+/** 竹内さん待ちの理由（無ければ null）。見るのは4つだけ: 段 waiting_owner・止まりの欄（人の確かめ待ちの言い方か「待ち:」）・次の一手の今の行（ledgerNowLinesOf）・竹内さんへの開いた質問 */
+export function humanWaitWhy(i: CandIn, ownerAsk: string | undefined, nowMs: number = Date.now()): string | null {
   const l = i.ledger;
   if (l?.stage === "waiting_owner") return `台帳 #${l.id} が答え待ち（waiting_owner）`;
-  for (const [k, v] of [["止まり", l?.blocker], ["次の一手", l?.next_step]] as const) {
-    const t = String(v ?? "");
+  const b = String(l?.blocker ?? "");
+  const mb = b.match(HUMAN_WAIT_RE) ?? b.match(BLOCKER_WAIT_RE);
+  if (mb) return `台帳 #${l!.id} の止まり「${around(b, mb)}」`;
+  for (const t of ledgerNowLinesOf(l?.next_step, nowMs)) {
     const m = t.match(HUMAN_WAIT_RE);
-    if (m) return `台帳 #${l!.id} の${k}「${clip(t.slice(Math.max(0, (m.index ?? 0) - 12), (m.index ?? 0) + 24), 40)}」`;
+    if (m) return `台帳 #${l!.id} の次の一手の今の行「${around(t, m)}」`;
   }
   if (ownerAsk) return `竹内さんへの開いた質問 ${ownerAsk}`;
   return null;
