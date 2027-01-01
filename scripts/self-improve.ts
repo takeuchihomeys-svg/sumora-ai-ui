@@ -189,6 +189,13 @@ async function main() {
     ? await (async () => { try { const m = await import("./off-backlog"); return { m, r: await m.runOffBacklog(sb) }; } catch (e) { console.error(`off の棚卸しは読めず: ${String(e).slice(0, 120)}`); return null; } })()
     : null;
   if (offBl) { const { offHeadline } = await import("./lib/off-backlog"); lines.push(offHeadline(offBl.r.head), ""); }
+  // 2027-01-01 作業員W1（台帳 #2248 ②・竹内さん 01/01 22時台「今のやってる土台とかはちゃんと強化していってる部分が何であるんかとかって分からんようになる…
+  //   最新のやつをちょっと引っ張ってくるなり、重要つけるなり」・KB 76e13454）: 今強化している土台（直近7日に作った・出した行・頼みと P0/P1 の決めが先・
+  //   一言・スイッチの本番の段・KB）。決まりは scripts/lib/foundation-now.ts（始めの表示の hook は写し）。読むだけ・軽い・止める SELF_IMPROVE_FOUNDATION_NOW=off
+  if (!only && (process.env.SELF_IMPROVE_FOUNDATION_NOW ?? "").trim().toLowerCase() !== "off") {
+    try { const m = await import("./lib/foundation-now-server"); lines.push(...(await m.foundationNowFromDb(sb as never, { nowMs: Date.now(), max: 15 })).lines, ""); }
+    catch (e) { lines.push(`- 🔴 今強化している土台: 読めない（${String(e instanceof Error ? e.message : e).slice(0, 100)}）`, ""); }
+  }
   if (cacheLines.top.length) lines.push(...cacheLines.top, "");
   // 2026-12-10 作業員D（統括役・竹内さん 12/10 夕「仕組みちゃんとして強化していくようにする」）: 質の仕組みが静かに止まっていないか（昨夜の書き・遡りの進み・台帳の行と段・直した型の効き目）。
   //   赤は一番上（統括役の朝の見回りが最初に拾う所）・1行は質のブロックの先頭。読むだけ・費用0（scripts/lib/quality-chain-health.ts）
