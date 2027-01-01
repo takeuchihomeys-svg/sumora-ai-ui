@@ -32,8 +32,9 @@
 //   場面ごとに回し、上限の中に入る分だけ流す。流さなかった外れは「次の晩へ」の訳で残し、同じ問題が何晩で一回りしたかを数える。直した印（fixed）の付いた外れと、
 //   新しく足した外れは先に流す（ここは減らさない）。7晩で4回「一部落ち」の赤は、これが原因の見込み」）:
 //   理解の書面 ① 形: 組み方の手の中の「外れの部」を、全部流す手から場面ごとに回す手に替える。外れごとの分かれ道は 先に流す（直した印の札 FIXED_TAG・前の組み方の
-//      外れの部にまだ入っていない外れ）／回す（ほか）。流す順（外れ→足した問題→守り）は変えない。額の順は 先に流す外れ＋足した問題＋減らさない守り → 回す外れ
-//      （場面ごとに同じ割合・入った晩が古い物から＝守りと同じ選び方）→ 守り（残りで今まで通り）。
+//      外れの部にまだ入っていない外れ）／回す（ほか）。流す順（外れ→足した問題→守り）は変えない。額の順は 先に流す外れ＋足した問題＋減らさない守り → 残りの額を
+//      回す外れと守りで同じ割合（統括役 01/01 19時台 イ・それぞれの中は場面ごとに同じ割合・入った晩が古い物から＝今までの守りと同じ選び方）。
+//      場面への端数は 次に選ぶ物が古い場面 から（1問の場面が毎晩負けて一回りが終わらないのを防ぐ・同じ晩なら今まで通り剰余の順）。
 //   ② 前提: 前の晩の組み方のファイルの parts.miss で「外れが入った最後の晩」を読む（lastIncludedOf(…, "miss")・今までの晩は全部の外れが入っている）。
 //      例外: 前の組み方が無い最初の晩＝全部新しい＝全部先に流す（今まで通り）・先に流す外れだけで上限を超える＝注（減らさない）・組み方に入っても上限で途中まで
 //      流れた外れも入った扱い（守りと同じ）。
@@ -177,15 +178,20 @@ export type NightPlan = {
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 const costOf = (ps: ReadonlyArray<PlanProblem>, reps: number, u: PlanUnit) => ps.reduce((s, p) => s + reps * (p.draft ? u.draft : u.brain), 0);
 
-/** 最大剰余で k を場面に割る（純関数・同じ割合・端数は剰余の大きい順→場面の大きい順→名前の順） */
-export function largestRemainder(sizes: ReadonlyArray<{ scene: string; n: number }>, k: number): Map<string, number> {
+/**
+ * 最大剰余で k を場面に割る（純関数・同じ割合・端数は剰余の大きい順→場面の大きい順→名前の順）。
+ *   2027-01-01 W2（#2225）: staleOf（場面 → 次に選ぶ物が前に入った晩・まだ入っていない＝""）を渡すと、端数は 古い晩の場面 を先にする（同じ晩なら今まで通り）。
+ *   回すと1問の場面は剰余がいつも小さく、毎晩負けて一回りが終わらない（12/31 の表の外れは 14場面のうち 5場面が1問）＝待った場面から端数を取る
+ */
+export function largestRemainder(sizes: ReadonlyArray<{ scene: string; n: number }>, k: number, staleOf?: ReadonlyMap<string, string>): Map<string, number> {
   const N = sizes.reduce((s, x) => s + x.n, 0);
   const out = new Map<string, number>();
   if (N === 0 || k <= 0) { for (const x of sizes) out.set(x.scene, 0); return out; }
   const kk = Math.min(k, N);
   const rows = sizes.map((x) => { const q = (x.n * kk) / N; return { ...x, base: Math.floor(q), rem: q - Math.floor(q) }; });
   let left = kk - rows.reduce((s, x) => s + x.base, 0);
-  for (const x of [...rows].sort((a, b) => b.rem - a.rem || b.n - a.n || a.scene.localeCompare(b.scene))) { if (left <= 0) break; if (x.base < x.n) { x.base++; left--; } }
+  const st = (s: string) => staleOf?.get(s) ?? "";
+  for (const x of [...rows].sort((a, b) => (staleOf ? st(a.scene).localeCompare(st(b.scene)) : 0) || b.rem - a.rem || b.n - a.n || a.scene.localeCompare(b.scene))) { if (left <= 0) break; if (x.base < x.n) { x.base++; left--; } }
   for (const x of rows) out.set(x.scene, x.base);
   return out;
 }
@@ -204,18 +210,23 @@ export function nightsBetween(from: string, to: string): number | null {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86400000) : null;
 }
 /**
- * 場面ごとに同じ割合で選ぶ（純関数・守りと回す外れで同じ選び方）: 場面の中は まだ入っていない／入った晩が古い物から（同じなら渡した順）、
- *   fits（選んだ物の額）が通る一番多い数。場面への割り方は最大剰余
+ * 場面ごとに同じ割合で選ぶ口（純関数・守りと回す外れで同じ選び方）: 場面の中は まだ入っていない／入った晩が古い物から（同じなら渡した順）。
+ *   pick(k)＝k 問を場面に最大剰余で割る（端数は次に選ぶ物が古い場面から）
  */
-function cutByScene(pool: ReadonlyArray<PlanProblem>, last: ReadonlyMap<string, string>, rep: number, u: PlanUnit, fits: (cost: number) => boolean): { chosen: Map<string, PlanProblem[]>; kept: number; cost: number; sizes: Array<{ scene: string; n: number }> } {
+function scenePicker(pool: ReadonlyArray<PlanProblem>, last: ReadonlyMap<string, string>): { pick: (k: number) => Map<string, PlanProblem[]>; sizes: Array<{ scene: string; n: number }> } {
   const scenes = new Map<string, PlanProblem[]>();
   for (const g of pool) scenes.set(g.scene, [...(scenes.get(g.scene) ?? []), g]);
   const idx = new Map(pool.map((g, i) => [g.id, i]));
   for (const [k, xs] of scenes) scenes.set(k, [...xs].sort((a, b) => (last.get(a.id) ?? "").localeCompare(last.get(b.id) ?? "") || idx.get(a.id)! - idx.get(b.id)!));
   const sizes = [...scenes.entries()].map(([scene, xs]) => ({ scene, n: xs.length }));
-  const pick = (k: number) => { const q = largestRemainder(sizes, k); return new Map([...scenes.entries()].map(([s, xs]) => [s, xs.slice(0, q.get(s) ?? 0)])); };
-  for (let k = pool.length; k >= 0; k--) { const c = pick(k); const cost = costOf([...c.values()].flat(), rep, u); if (fits(cost)) return { chosen: c, kept: k, cost, sizes }; }
-  return { chosen: pick(0), kept: 0, cost: 0, sizes };
+  const pick = (k: number) => {
+    // 端数を取る場面の次に選ぶ物（最大剰余の床の次の1問）が前に入った晩（まだ入っていない＝""・全部同じなら今まで通りの割り方）
+    const kk = Math.min(Math.max(0, k), pool.length);
+    const stale = new Map([...scenes.entries()].map(([s, xs]) => { const next = xs[Math.floor((xs.length * kk) / Math.max(1, pool.length))]; return [s, next ? (last.get(next.id) ?? "") : ""] as const; }));
+    const q = largestRemainder(sizes, k, stale);
+    return new Map([...scenes.entries()].map(([s, xs]) => [s, xs.slice(0, q.get(s) ?? 0)]));
+  };
+  return { pick, sizes };
 }
 const sceneCutsOf = (sizes: ReadonlyArray<{ scene: string; n: number }>, chosen: ReadonlyMap<string, ReadonlyArray<PlanProblem>>): SceneCut[] =>
   sizes.map(({ scene, n }) => { const k = chosen.get(scene)?.length ?? 0; return { scene, total: n, kept: k, deferred: n - k }; }).sort((a, b) => b.total - a.total || a.scene.localeCompare(b.scene));
@@ -240,15 +251,24 @@ export function planNight(o: NightPlanIn): NightPlan {
   const prevDeferred = new Set(o.prevAddedDeferred?.ids ?? []);
   const again = addedDeferred.filter((d) => prevDeferred.has(d.id)).map((d) => d.id);
   const fixed = costOf(first, o.reps.miss, u) + costOf(added, o.reps.added, u) + costOf(keepGuard, o.reps.guard, u);
-  // 回す外れ→守り の順に、残りの額で場面ごとに同じ割合で選ぶ（どちらも まだ入っていない／入った晩が古い順・同じなら表の順）
-  const rot = cutByScene(rotAll, lastMiss, o.reps.miss, u, (c) => fixed + c <= perGroupCap + 1e-9);
+  // 2027-01-01 W2（#2225・統括役 01/01 19時台「回す外れと守りの分け方はイ（残りの額を回す外れと守りで同じ割合に分ける）」・訳「守りが毎晩 0 だと段上げの関所が
+  //   悪化 0 を表の守りで確かめられない・直りも悪化も毎晩見える形を先に」）: 残りの額に入る一番多い数 k を、回す外れと守りの数で最大剰余に割り（同じ割合）、
+  //   それぞれの中は場面ごとに同じ割合（まだ入っていない／入った晩が古い順・同じなら表の順）。回す外れが無い晩（前の組み方が無い）は守りだけ＝今まで通り
   const last = o.lastIncluded ?? new Map<string, string>();
-  const g = cutByScene(guard, last, o.reps.guard, u, (c) => fixed + rot.cost + c <= perGroupCap + 1e-9);
-  const kept = g.kept, chosen = g.chosen;
+  const rp = scenePicker(rotAll, lastMiss), gp = scenePicker(guard, last);
+  const pools = [{ scene: "miss", n: rotAll.length }, { scene: "guard", n: guard.length }];
+  let rotChosen = rp.pick(0), chosen = gp.pick(0), rotKept = 0, kept = 0;
+  for (let k = rotAll.length + guard.length; k >= 0; k--) {
+    const q = largestRemainder(pools, k), km = q.get("miss") ?? 0, kg = q.get("guard") ?? 0;
+    const rc = rp.pick(km), gc = gp.pick(kg);
+    const cost = costOf([...rc.values()].flat(), o.reps.miss, u) + costOf([...gc.values()].flat(), o.reps.guard, u);
+    if (fixed + cost <= perGroupCap + 1e-9) { rotChosen = rc; chosen = gc; rotKept = km; kept = kg; break; }
+  }
   const keptIds = new Set([...chosen.values()].flat().map((x) => x.id));
   const guardOrder = interleaveChosen(chosen);
   const deferred = guard.filter((x) => !keptIds.has(x.id)).map((x) => ({ id: x.id, scene: x.scene }));
-  const byScene = sceneCutsOf(g.sizes, chosen);
+  const byScene = sceneCutsOf(gp.sizes, chosen);
+  const rot = { chosen: rotChosen, kept: rotKept, sizes: rp.sizes };
   const rotKeptIds = new Set([...rot.chosen.values()].flat().map((x) => x.id));
   // 外れの部の順: 先に流す外れ（表の順）→ 回す外れ（場面を交互）。先に流す外れだけの晩（前の組み方が無い）は表の順＝今まで通り
   const missOrder = [...first.map((p) => p.id), ...interleaveChosen(rot.chosen)];
