@@ -171,6 +171,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   TWO_STAGE_STAMP_ACK: "two_stage_stamp_ack", // 2027-01-02 作業員W2（#2253 の5歩目・#97）: two-stage のピックアップの約束の直後のお礼の分かれ道に来た番（スイッチを除いた条件・brain-core は markSink を渡すだけ）
   TWO_STAGE_ACK_NO_CHECK: "two_stage_ack_no_check", // 2027-01-02 作業員W2（#2253 の5歩目・#229）: two-stage の物件確認の約束で問いの無いお礼・了承だけの番
   TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY: "equip_answer_first", // 2027-01-02 作業員W2（#2253 の5歩目・#1336）: 送った・確かめた部屋の設備の問い（持ち込みなし・確認の約束以外）の番
+  BRAIN_SEARCH_COND_EXTRA: "search_cond_extra", // 2027-01-02 作業員W2（#2253 の5歩目・#1360）: 条件に NG か階の下限の値がある番（brain-search-cond-extra.searchCondExtraMark・brain-core は材料の印の式に足すだけ）
   GENERAL_MOVEIN_ANSWER: "general_movein_material", // 2027-01-02 作業員W2（#2253 の5歩目・#1335）: brain-core の material_marks.general_movein_material＝物件を指さない入居時期の問いの1行を足した番（部品は前から返していたが brain-core が捨てていた）
   PRORATED_TARGET_WIDE: "prorated_rent_line", // 2026-12-06 作業員A（#882 ③ の届き）: 部屋・月を広げて同じ1行が作れた番（同じ印・広げた所はログ prorated-rent:wide）
   APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）
