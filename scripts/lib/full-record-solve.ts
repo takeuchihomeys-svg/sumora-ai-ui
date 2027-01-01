@@ -128,7 +128,13 @@ export const FULL_RECORD_TURNS_FILE = (root: string) => join(root, "full-record"
 export const FULL_RECORD_SUMMARY_FILE = (root: string) => join(root, "full-record", "summary.json");
 
 // ─── 番・正解・組 ───────────────────────────────────────────────────────────────
-export type SolveTurnIn = { conv: string; at: string; n?: number | null; scope?: string | null; status?: string | null; scene?: string | null; act?: string | null; handInvite?: string | null };
+/** both: 竹内さんがこの番で返信（sent_line）と AIX（pressed_aix）の両方を送った番（2027-01-01 統括役・台帳 #2247・KB 6947f240＝返信＋AIX の組の評価で選ぶ） */
+export type SolveTurnIn = { conv: string; at: string; n?: number | null; scope?: string | null; status?: string | null; scene?: string | null; act?: string | null; handInvite?: string | null; both?: boolean };
+/** 表の行（turns.jsonl）の moves から「返信＋AIX の番」か（返信の送信と AIX の押しが両方 1 以上） */
+export function isBothMoves(moves: unknown): boolean {
+  const m = (moves ?? {}) as { sent_line?: unknown; pressed_aix?: unknown };
+  return Number(m.sent_line) > 0 && Number(m.pressed_aix) > 0;
+}
 export const solveKeyOf = (t: { conv: string; at: string }) => `${t.conv}|${t.at}`;
 /** 解かせる番: 申込より前（scope in）・作り直せる（材料そろう／一部が無い）・竹内さんの一手が分かる（aix:<種類> か reply:<型>） */
 export function solveEligible(t: SolveTurnIn): boolean {
@@ -633,7 +639,7 @@ export function readFullRecordTurns(root: string): { turns: SolveTurnIn[]; bad: 
     try {
       const o = JSON.parse(line) as Record<string, unknown>;
       if (typeof o.conv !== "string" || typeof o.at !== "string") { bad++; continue; }
-      turns.push({ conv: o.conv, at: o.at, n: typeof o.n === "number" ? o.n : null, scope: (o.scope as string) ?? null, status: (o.status as string) ?? null, scene: (o.scene as string) ?? null, act: (o.act as string) ?? null, handInvite: (o.handInvite as string) ?? null });
+      turns.push({ conv: o.conv, at: o.at, n: typeof o.n === "number" ? o.n : null, scope: (o.scope as string) ?? null, status: (o.status as string) ?? null, scene: (o.scene as string) ?? null, act: (o.act as string) ?? null, handInvite: (o.handInvite as string) ?? null, ...(isBothMoves(o.moves) ? { both: true } : {}) });
     } catch { bad++; }
   }
   return { turns, bad, at: new Date(statSync(f).mtimeMs).toISOString() };

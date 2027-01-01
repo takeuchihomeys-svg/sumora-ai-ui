@@ -845,7 +845,9 @@ function codeFromString(c: string): PathCode {
 export { planOf } from "./lib/exam-plan-keys";
 import { planOf } from "./lib/exam-plan-keys";
 import { examProfileVersions } from "../app/lib/provider-profile";
-const TRACE_KEYS = ["pickup_ready", "decision_source", "decision_source_no_aix", "two_stage", "dropped_direction", "scene_evidence", "aix_suppressed_by_accept_rate", "signal_aix_result", "checkpoint_stage", "customer_intent"];
+// 2027-01-01 統括役（台帳 #2247・KB 6947f240）: ブレインの組（返信と AIX を何通・どの順で出すか＝meta.two_message_plan_digest「three:R>A>T」の形）と統括の順番も残す（記録だけ・採点は変えない）。
+//   本番は brain_decision_logs.digest.tm に 11/18 から残るが、試験の答案には残っていなかった＝竹内さんの返信＋AIX の番を解き直しても組を比べられなかった
+const TRACE_KEYS = ["pickup_ready", "decision_source", "decision_source_no_aix", "two_stage", "dropped_direction", "scene_evidence", "aix_suppressed_by_accept_rate", "signal_aix_result", "checkpoint_stage", "customer_intent", "two_message_plan_digest", "conductor_order"];
 const AIX_JA: Record<string, string> = { property_recommendation: "物件オススメ", property_send: "物件を送る（ピックアップした）", property_pickup: "物件ピックアップ", property_search: "物件検索", viewing_invite: "内覧調整", meeting_place: "待ち合わせ場所（内覧の確定）", application_push: "申込へ", property_check_result: "物件確認した（管理会社に確認した結果）", acknowledge_check: "確認した", estimate_sheet: "見積書送る", cost_explain: "初期費用を説明", cost_breakdown: "初期費用について", condition_hearing: "条件ヒアリング（フォーム）", guarantor_info: "保証会社について", phone_call: "電話をかける", zenryoku_support: "全力サポート", followup_revive: "追客フォロー" };
 const ROUTE_JA: Record<string, string> = { reply: "返信の本文で答える", promise: "後でやると約束する返信（確認・見積・ピックアップ・撮影・交渉）", aix: "AIX（スタッフが確かめた事・検索の結果・見積・内覧の段取りを送る）", none: "答えない" };
 const PATH_CHOICES = ["返信", "2段:pickup", "2段:check", "2段:estimate", "2段:photo", "なし"];

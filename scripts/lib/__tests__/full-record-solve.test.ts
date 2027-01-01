@@ -18,6 +18,7 @@ import {
 } from "../full-record-solve";
 import { solveRowMatMissed } from "../full-record-solve"; // 2026-12-27 作業員W2（#1698）: 材料が欠けた答えの行
 import { wilson } from "../prod-yardstick";
+import { isBothMoves, readFullRecordTurns, FULL_RECORD_TURNS_FILE } from "../full-record-solve"; // 2027-01-01 統括役（#2247）: 返信＋AIX の番
 import type { BrainExamOutput } from "../brain-exam-score";
 
 let pass = 0, fail = 0;
@@ -600,6 +601,36 @@ t("材料が欠けた答えの行（送り先の比べ）: どちらかが欠け
   assert.equal(p.n, 1); assert.deepEqual(p.keys, [solveKeyOf(a)]);
   const dsMiss = solvePairOf(ds.map((r) => ({ ...r, matMiss: 2 })), oa);
   assert.equal(dsMiss.n, 0, "DeepSeek の側が欠けても比べない");
+});
+
+// ── 2027-01-01 統括役（台帳 #2247・KB 6947f240）: 返信＋AIX の番だけを選ぶ（--both）・答案に組を残す ──
+t("isBothMoves: 返信の送信と AIX の押しが両方 1 以上の番だけ", () => {
+  assert.equal(isBothMoves({ sent_line: 1, pressed_aix: 2 }), true);
+  assert.equal(isBothMoves({ sent_line: 0, pressed_aix: 2 }), false);
+  assert.equal(isBothMoves({ sent_line: 3, pressed_aix: 0 }), false);
+  assert.equal(isBothMoves(null), false);
+  assert.equal(isBothMoves({ sent_line: "2", pressed_aix: "1" }), true);
+});
+t("readFullRecordTurns: moves から both の印だけを残す（本文も moves も持たない）", () => {
+  const root = mkdtempSync(join(tmpdir(), "frs-both-"));
+  try {
+    const f = FULL_RECORD_TURNS_FILE(root);
+    mkdirSync(join(f, ".."), { recursive: true });
+    writeFileSync(f, [
+      JSON.stringify({ conv: "aaaaaaaa", at: "2026-09-01T00:00:00Z", scope: "in", moves: { sent_line: 1, pressed_aix: 1 } }),
+      JSON.stringify({ conv: "bbbbbbbb", at: "2026-09-02T00:00:00Z", scope: "in", moves: { sent_line: 0, pressed_aix: 1 } }),
+    ].join("\n"));
+    const { turns } = readFullRecordTurns(root);
+    assert.deepEqual(turns.map((x) => [x.conv, x.both === true]), [["aaaaaaaa", true], ["bbbbbbbb", false]]);
+    assert.ok(turns.every((x) => !("moves" in x)));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+t("つなぎ: --plan --both で返信＋AIX の番だけ・brain-exam の答案に組（two_message_plan_digest）と統括の順番を残す", () => {
+  const plan = readFileSync(join(__dirname, "..", "..", "full-record-solve.ts"), "utf8");
+  assert.match(plan, /const turns = bothOnly \? nbT\.turns\.filter\(\(t\) => t\.both\) : nbT\.turns;/);
+  const be = readFileSync(join(__dirname, "..", "..", "brain-exam.ts"), "utf8");
+  const keys = be.match(/const TRACE_KEYS = \[([^\]]*)\]/);
+  assert.ok(keys && /"two_message_plan_digest"/.test(keys[1]) && /"conductor_order"/.test(keys[1]), "TRACE_KEYS に組と順番");
 });
 
 console.log(`\n${pass} ok / ${fail} ng`);

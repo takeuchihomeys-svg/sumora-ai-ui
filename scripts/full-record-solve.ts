@@ -52,7 +52,10 @@ function nowButtonTurns(turns: SolveTurnIn[]): { turns: SolveTurnIn[]; line: str
 function plan(): void {
   const { turns: turnsRaw, bad, at } = readFullRecordTurns(root);
   const nbT = nowButtonTurns(turnsRaw);
-  const turns = nbT.turns;
+  // 2027-01-01 統括役（台帳 #2247・KB 6947f240）: --both＝竹内さんが返信と AIX の両方を送った番だけを選ぶ（返信＋AIX の組の評価・晩を分ける時は --part=both1 等）
+  const bothOnly = flag("both");
+  const turns = bothOnly ? nbT.turns.filter((t) => t.both) : nbT.turns;
+  if (bothOnly) console.log(`  返信＋AIX の番だけ（--both）: ${num(turns.length)}番 / 表 ${num(nbT.turns.length)}番`);
   if (!turns.length) { console.error(`全部の記録の表が無い・空（${FULL_RECORD_TURNS_FILE(root)}）。晩の費用0の仕事 full-record-turns を先に`); process.exitCode = 2; return; }
   const night = arg("night") || upcomingNightKeyOf(Date.now());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(night)) { console.error(`--night は YYYY-MM-DD（${night}）`); process.exitCode = 2; return; }
