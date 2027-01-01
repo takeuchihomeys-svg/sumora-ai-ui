@@ -251,7 +251,10 @@ export function formatBulkPanelGrasp(g: BulkPanelGraspInput | null | undefined):
 
   // ★ 2.8.397 竹内さん「全部のお客さん完了したらちゃんと完了したってことを分かるように」:
   //   最終客で、つぎが第2希望でない（＝全希望が完了）なら「いま／つぎ」を完了にする。
-  if (index >= total && index > 0 && doneKnown && !nextIsTier2) {
+  // ★ 2.8.398 竹内さん「1人目完了→2人目昇格で『全員完了』と誤表示」:
+  //   index=total は「いま最後の客を処理中」でも成り立ち、doneTier は「直前に完了した希望（別の客の物）」が残る。
+  //   → 最後の客の全希望が完了した印（nextMove=一括完了）がある時だけ「全員完了」にする。
+  if (index >= total && index > 0 && doneKnown && !nextIsTier2 && /一括完了/.test(move)) {
     now = "一括" + total + "人 全員完了";
     next = "完了";
   }

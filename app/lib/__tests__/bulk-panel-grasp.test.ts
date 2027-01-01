@@ -51,6 +51,18 @@ console.log("■ 決定表");
   console.log("  ✓ 決定表OK");
 }
 
+// ★ 2.8.398 竹内さん「1人目完了→2人目昇格で『全員完了』と誤表示」: 最後の客の全希望完了（nextMove=一括完了）だけ
+console.log("■ 全員完了は最後の客の完了の印（一括完了）の時だけ");
+{
+  const allDone = formatBulkPanelGrasp({ total: 2, index: 2, currentName: "やまだ", nextName: "", doneTier: "第1希望", doneCount: 5, nextIsTier2: false, nextMove: "一括完了" });
+  assert(!!allDone && /一括2人 全員完了/.test(allDone.now) && allDone.next === "完了", "最後の客の全希望完了 now=" + allDone?.now);
+  const promoted = formatBulkPanelGrasp({ total: 2, index: 2, currentName: "やまだ", nextName: "", doneTier: "第1希望", doneCount: 5, nextIsTier2: false, nextMove: "条件を1つずつ入れる" });
+  assert(!!promoted && !/全員完了/.test(promoted.now) && /やまださん/.test(promoted.now), "1人目完了→2人目昇格は全員完了にしない now=" + promoted?.now);
+  const tier2Next = formatBulkPanelGrasp({ total: 2, index: 2, currentName: "やまだ", nextName: "", doneTier: "第1希望", nextIsTier2: false, tierLabel: "第2希望", nextMove: "リセットで空にして第2希望の条件を入れる" });
+  assert(!!tier2Next && !/全員完了/.test(tier2Next.now), "最終客でも第2希望へ進む最中は全員完了にしない now=" + tier2Next?.now);
+  console.log("  ✓ 全員完了OK");
+}
+
 // ★ 2.8.329 竹内さん「表記にずれのない内容にする」: リセットの「つぎ」は位置で誰の条件かが変わる（構造で見る）
 console.log("■ リセットの位置で つぎ の名前が変わる");
 {
@@ -160,6 +172,8 @@ console.log("■ JS の写しが同じ文");
     { total: 2, index: 1, currentName: "てん", nextName: "やまだ", nextMove: "次の間取を外す", taskNow: "間取外:2LDK" },
     { total: 4, index: 1, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", nextIsTier2: false, tierLabel: "第2希望" },
     { total: 4, index: 1, currentName: "たなか", nextName: "すずき", currentAction: "リセットを押す最中", resetPos: "post_send", nextIsTier2: false, tierLabel: "第2希望", doneTier: "第2希望", doneCount: 3 },
+    { total: 2, index: 2, currentName: "やまだ", nextName: "", doneTier: "第1希望", doneCount: 5, nextIsTier2: false, nextMove: "一括完了" },
+    { total: 2, index: 2, currentName: "やまだ", nextName: "", doneTier: "第1希望", doneCount: 5, nextIsTier2: false, nextMove: "条件を1つずつ入れる" },
   ];
   for (const c of cases) {
     const a = JSON.stringify(formatBulkPanelGrasp(c));

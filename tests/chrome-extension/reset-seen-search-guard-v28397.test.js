@@ -37,7 +37,7 @@ function ok(name, cond) {
 
 console.log("■ reset-seen-search-guard-v28397");
 
-ok("版 ≥2.8.397", /^2\.8\.(397|[4-9]\d{2})$/.test(man.version));
+ok("版 ≥2.8.397", /^2\.8\.(39[7-9]|[4-9]\d{2})$/.test(man.version));
 ok("5か所同じ版", man.version === (page.match(/_AXLX_PAGE_VER = "([^"]+)"/) || [])[1]
   && man.version === (itandi.match(/_AXLX_ITANDI_PAGE_VER = "([^"]+)"/) || [])[1]
   && man.version === (rules.match(/AUTO_RULES_REVIEWED_UP_TO = "([^"]+)"/) || [])[1]
@@ -54,10 +54,10 @@ ok("5か所同じ版", man.version === (page.match(/_AXLX_PAGE_VER = "([^"]+)"/)
     /_skipPreFill = "前客のリセットが空と確かめ済み（そのまま入れる）"/.test(skip));
 }
 
-// ── 変更2: 最終客の全希望が完了したら「一括N人 全員完了」 ──
+// ── 変更2: 最終客の全希望が完了したら「一括N人 全員完了」（2.8.398: 最後の客の印「一括完了」の時だけ） ──
 {
-  ok("TS に全員完了", /一括" \+ total \+ "人 全員完了"/.test(graspTs) && /index >= total && index > 0 && doneKnown && !nextIsTier2/.test(graspTs));
-  ok("JS の写しに全員完了", /一括" \+ total \+ "人 全員完了"/.test(graspJs) && /index >= total && index > 0/.test(graspJs));
+  ok("TS に全員完了（一括完了の印の時だけ）", /一括" \+ total \+ "人 全員完了"/.test(graspTs) && /一括完了\/\.test\(move\)/.test(graspTs));
+  ok("JS の写しに全員完了（一括完了の印の時だけ）", /一括" \+ total \+ "人 全員完了"/.test(graspJs) && /一括完了\/\.test\(move\)/.test(graspJs));
 }
 
 // ── 次から仕組みが見る（bn・層・最新ゲート・取りこぼし型）──
