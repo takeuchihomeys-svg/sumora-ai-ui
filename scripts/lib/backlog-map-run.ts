@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BACKLOG_QUEUES, itemsOf, queueSnapshot, seriesSnapshot, type BacklogQueue, type GenericRow, type QueueSnapshot } from "./backlog-queues";
+import { examNotReflectedRows, type RefusalDay, type SwitchLedger } from "./exam-not-reflected";
 
 const PAGE = 1000;
 const D = 86_400_000;
@@ -88,6 +89,28 @@ export function gitBranchSnapshot(q: BacklogQueue, nowMs: number, root: string):
   return { id: q.id, kind: "git", open, stalled, created: null, reflected: null, dropped: null, overRun: null, oldestStalledDays: oldest };
 }
 
+/** 試験で良いと分かったのに本番に出ていない物（#2236・KB b034e57b）: 断りの14日・段の表（off 以外＝反映）・スイッチの台帳の行（開いた行を先・無ければ dropped）。読めなければ null */
+async function examNotReflectedNow(sb: SupabaseClient, nowMs: number): Promise<GenericRow[] | null> {
+  const since = new Date(nowMs + 9 * 3_600_000 - 14 * D).toISOString().slice(0, 10);
+  const { data: qd, error: e1 } = await sb.from("quality_daily").select("day,detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", since).order("day", { ascending: true }).range(0, 99);
+  if (e1) return null;
+  const { data: ov, error: e2 } = await sb.from("rollout_overrides").select("switch_name,stage");
+  if (e2) return null;
+  const wi = await pageAll(sb, "work_items", "id,stage,switch_name,progress_at");
+  if (!wi) return null;
+  const days: RefusalDay[] = ((qd ?? []) as Array<{ day: string; detail: { names?: Record<string, string[]> } | null }>).map((r) => ({ day: r.day, names: r.detail?.names ?? {} }));
+  const onNow = new Set(((ov ?? []) as Array<{ switch_name: string; stage: string | null }>).filter((r) => r.stage && r.stage !== "off").map((r) => r.switch_name));
+  const ledger = new Map<string, SwitchLedger>();
+  for (const r of wi as Array<{ id: number; stage: string; switch_name: string | null; progress_at: string | null }>) {
+    if (!r.switch_name) continue;
+    const cur = ledger.get(r.switch_name);
+    const open = (x: { stage: string }) => x.stage !== "done" && x.stage !== "dropped";
+    // 開いた行を先（同じスイッチに行が2本以上ある時は、開いていて新しく動いた行）・無ければ dropped／done の行
+    if (!cur || (open(r) && !open(cur)) || (open(r) === open(cur) && (r.progress_at ?? "") > (cur.progress_at ?? ""))) ledger.set(r.switch_name, { id: r.id, stage: r.stage, progress_at: r.progress_at });
+  }
+  return examNotReflectedRows(days, { onNow, ledger });
+}
+
 export async function backlogMapNow(sb: SupabaseClient, o: { nowMs: number; seriesNow?: Readonly<Record<string, number>>; root?: string; git?: boolean }): Promise<{ snaps: QueueSnapshot[]; failed: string[] }> {
   const snaps: QueueSnapshot[] = [];
   const failed: string[] = [];
@@ -111,7 +134,9 @@ export async function backlogMapNow(sb: SupabaseClient, o: { nowMs: number; seri
         continue;
       }
       let rows: GenericRow[] | null;
-      if (q.id === "work_log") {
+      if (q.id === "exam_not_reflected") {
+        rows = await examNotReflectedNow(sb, o.nowMs);
+      } else if (q.id === "work_log") {
         const raw = await pageAll(sb, "work_log", "id,task,status,created_at");
         rows = raw ? workLogThreads(raw as Array<{ task: unknown; status: unknown; created_at: unknown }>) : null;
       } else {

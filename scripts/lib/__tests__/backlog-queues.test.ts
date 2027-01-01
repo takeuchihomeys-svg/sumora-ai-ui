@@ -51,9 +51,9 @@ t("名簿: 竹内さんの指摘はやめる道が無い＝道を作る台帳の
   for (const x of BACKLOG_QUEUES.filter((y) => y.drop.tool)) assert.equal(x.drop.gapItem, undefined, `${x.id}`);
 });
 
-t("名簿: 並びは質への効き目の順（台帳と作ったまま off が先・誰も読まない物差しと枝は後ろ）", () => {
+t("名簿: 並びは質への効き目の順（試験で分かったのに本番に出ていない物・台帳・作ったまま off が先・誰も読まない物差しと枝は後ろ）", () => {
   const ids = BACKLOG_QUEUES.map((x) => x.id);
-  assert.deepEqual(ids.slice(0, 2), ["ledger", "off_backlog"]);
+  assert.deepEqual(ids.slice(0, 3), ["exam_not_reflected", "ledger", "off_backlog"]);
   assert.ok(ids.indexOf("metric_floating") > ids.indexOf("aix_suggestions"));
   assert.equal(ids[ids.length - 1], "branches");
 });

@@ -96,6 +96,20 @@ export const BACKLOG_GAP_ITEMS = { pointers: 2237, aix: 2238, weak: 2239, st2Tho
  */
 export const BACKLOG_QUEUES: ReadonlyArray<BacklogQueue> = [
   {
+    // 2027-01-01 20時台 統括役（竹内さん「試験のところでちゃんとできてないとか、ちゃんと本番まで反映されてないと見つかったら、ちゃんとそれ反映されるように必ずできるように」・KB b034e57b）:
+    //   状態の組は night-results の断りの理由（AUTO_ON_CODES・試験で一致を確かめる）＋ no_row（スイッチの台帳の行が無い）。理由ごとの次の手は scripts/lib/exam-not-reflected.ts の REFUSAL_NEXT
+    id: "exam_not_reflected", label: "試験で良い・直ったと分かったのに本番に出ていない物（自動の段上げの断り）", kind: "rows",
+    source: "quality_daily auto_stage_refusals（detail.names・14日）・rollout_overrides・work_items.switch_name",
+    openStates: ["ok", "not_staged", "bundle_only", "no_deepseek", "worse", "guard_worse", "no_ok", "no_effect", "guard_unseen", "no_claude", "claude_bundle_only", "claude_not_ok", "duty", "no_row"],
+    reflectStates: ["on"], dropStates: ["dropped"], waitStates: ["pending", "aix"],
+    stalledDays: 3, owner: "理由ごと（REFUSAL_NEXT の who）",
+    reflectPath: "理由ごとの次の手（REFUSAL_NEXT）→次の朝の同じ判定でそろう→自動の段上げ（audit-night-results --apply）→本番の数（auto-forecast・forecastCheck）",
+    drop: { tool: "scripts/work-items.ts", how: "要らないスイッチ→台帳の行を dropped（訳・置き換え先）にしてコードを外す" },
+    st2: { judges: "悪化・効き無しで断られた物を直すかやめるか（狙った外れの根と合っているか）", reads: ["kb", "records", "ledger"], actOn: ["keep"] },
+    quality: { metric: "watch:match_7d・reply_match_28d", order: "効いた問題の多い順（night-results の effect）＝本番に出せば一番上がる物から" },
+    watchers: ["backlog_map", "switch_effect_loop"], ledgerItem: 2236,
+  },
+  {
     id: "ledger", label: "台帳の行（作業員の列）", kind: "rows", source: "work_items",
     openStates: ["todo", "building", "built_off", "testing", "passed", "on"], reflectStates: ["done"], dropStates: ["dropped"], waitStates: ["waiting_owner", "blocked"],
     stalledDays: 14, owner: "各行の持ち主（一番多いのは統括役）",
