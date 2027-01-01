@@ -216,7 +216,8 @@ export function st2LedgerPlanRow(r: St2LedgerRow, ctx: St2Ctx, idx?: { bundles: 
   if (head && r.parent_id != null) {
     const sib = ctx.rows.filter((x) => x.parent_id === r.parent_id && WORKING_STAGES.has(x.stage) && titleHeadOf(x.title) === head).sort((a, b) => a.id - b.id);
     if (sib.length >= 2) {
-      const canon = sib[0];
+      // 束ねる先は一番古い開いた行。ただし竹内さんの頼みの行は先にしない（頼みの中身を勝手に広げない・#682 の形）。全部が頼みなら一番古い行
+      const canon = sib.find((x) => !ownerRequestOf(x)) ?? sib[0];
       if (canon.id !== r.id) picks.push({ action: "bundle", target: canon.id, reason: `同じ型「${head}」の開いた行 ${sib.length} 本（先 #${canon.id}）`, basis: "same_head", direct: true, kb: [ST2_BUNDLE_RULE_KB] });
       // 先頭の行を残すのは束ねる先だから。続けるかどうかは「同じ型は束ねる」の決めでは決まらないので段に数えない（仮説＝戻せる手だけ）
       else picks.push({ action: "keep", target: null, reason: `同じ型「${head}」の開いた行 ${sib.length} 本の先頭（ここへ束ねる）`, basis: "same_head", direct: true, kb: [] });

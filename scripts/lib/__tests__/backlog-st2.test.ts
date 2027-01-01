@@ -164,11 +164,12 @@ t("同じ柱の束へ: 柱の直の子で題の頭が束の「<型>」と柱に�
 t("同じ親・同じ型（#689〜#697「統括の受け持ち」）: ほかは一番古い #689 へ束ねる（分かる）・#689 を残すのは仮説（続けるかは束ねるの決めで決まらない）。on の行は束ねる先にしない", () => {
   const rows = [689, 690, 691].map((id) => row({ id, parent_id: 1778, title: `統括の受け持ち 作った名${id}: 反映が欠け` }));
   rows.push(row({ id: 600, stage: "on", parent_id: 1778, title: "統括の受け持ち 古い: on の行" }));
+  rows.push(row({ id: 682, origin: "owner_request", parent_id: 1778, title: "統括の受け持ち 学び: 竹内さんの頼みの行" }));
   const c = ctxOf(rows);
   const a = planOf(689, c), b = planOf(691, c);
   assert.deepEqual([a.action, a.basis, a.certainty, a.authority], ["keep", "same_head", "仮説", "reversible_only"]);
   assert.deepEqual([b.action, b.basis, b.target, b.certainty], ["bundle", "same_head", 689, "分かる"]);
-  assert.match(b.reason, /開いた行 3 本/);
+  assert.match(b.reason, /開いた行 4 本（先 #689）/, "竹内さんの頼みの #682 は古くても束ねる先にしない");
 });
 
 t("今も有効な決め（#979 は KB d2f73ddf P1）→ 残す・分かる。決めが全部退役 → やめる（上書き済み）・新しい決めの段で分かる", () => {
