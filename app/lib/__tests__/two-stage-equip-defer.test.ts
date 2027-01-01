@@ -58,5 +58,20 @@ it("planPromiseSequence を直接: on で first が立つ", () => {
   eq(p?.first?.kind, "equip_answer");
 });
 
+// 2027-01-02 作業員W2（#2253 の5歩目・#1336）: 送った・確かめた部屋の設備の問いの番の試験の印（on を除いた条件・答えは変えない）
+it("印 equip_answer_first: off でも同じ番に立ち、off の答えは入れ物を渡しても同じ", () => {
+  const m: Record<string, number> = {};
+  const withMarks = withEnv(undefined, () => resolveTwoStage({ ...base, roomsInPlay: true, marks: m }));
+  const plain = withEnv(undefined, () => resolveTwoStage({ ...base, roomsInPlay: true }));
+  eq(m.equip_answer_first, 1);
+  eq(JSON.stringify(withMarks), JSON.stringify(plain));
+  const mOn: Record<string, number> = {};
+  withEnv("on", () => resolveTwoStage({ ...base, roomsInPlay: true, marks: mOn }));
+  eq(mOn.equip_answer_first, 1, "on");
+  const mNo: Record<string, number> = {};
+  withEnv(undefined, () => resolveTwoStage({ ...base, roomsInPlay: false, marks: mNo }));
+  eq(mNo.equip_answer_first, undefined, "送った部屋が無い番には立たない");
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

@@ -168,6 +168,9 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   FIRST_CONTACT_SNS_DETAIL_CHECK: "first_contact_sns_detail", // 初回の SNS の物件の詳細の依頼で AIX を物件確認したにした番（2段を外した番は first_contact_sns_detail_two_stage・表は1つだけ持つ）
   VIEWING_ADD_SENT_DIRECT: "viewing_add_sent", // 決まった内覧に送った物件も見たいと言った番の材料の1行の字数（viewing-add-sent.viewingAddSentBrainLine）
   BRAIN_RELATIVE_DATES: "relative_dates_note", // 2027-01-02 作業員W2（#2253 の5歩目・#211）: 日付の距離の材料の1行を足した番の字数（relative-dates.relativeDatesBrainNoteFor・brain-core は入れ物を渡すだけ）
+  TWO_STAGE_STAMP_ACK: "two_stage_stamp_ack", // 2027-01-02 作業員W2（#2253 の5歩目・#97）: two-stage のピックアップの約束の直後のお礼の分かれ道に来た番（スイッチを除いた条件・brain-core は markSink を渡すだけ）
+  TWO_STAGE_ACK_NO_CHECK: "two_stage_ack_no_check", // 2027-01-02 作業員W2（#2253 の5歩目・#229）: two-stage の物件確認の約束で問いの無いお礼・了承だけの番
+  TWO_STAGE_EQUIP_DEFER_BRINGIN_ONLY: "equip_answer_first", // 2027-01-02 作業員W2（#2253 の5歩目・#1336）: 送った・確かめた部屋の設備の問い（持ち込みなし・確認の約束以外）の番
   GENERAL_MOVEIN_ANSWER: "general_movein_material", // 2027-01-02 作業員W2（#2253 の5歩目・#1335）: brain-core の material_marks.general_movein_material＝物件を指さない入居時期の問いの1行を足した番（部品は前から返していたが brain-core が捨てていた）
   PRORATED_TARGET_WIDE: "prorated_rent_line", // 2026-12-06 作業員A（#882 ③ の届き）: 部屋・月を広げて同じ1行が作れた番（同じ印・広げた所はログ prorated-rent:wide）
   APPLICATION_LINE_DOCS_ONLY: "application_line_docs_only", // 2026-11-30 作業員A（#882・brain-core の material_marks.application_line_docs_only＝書類だけの線で押下だけの会話が申込前になった番）

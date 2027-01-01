@@ -174,6 +174,24 @@ t("軸: about=vacancy は「空いて」の語が無くても募集状況の約�
   t("on: 約束が無いお礼だけは今まで通り2段", resolveTwoStage(v)?.kind === "pickup");
   t("on: お礼でない番は今まで通り2段", resolveTwoStage({ ...v, ackOnly: false, openPickupPromise: true, customerText: "もっと広い部屋ありますか" })?.kind === "pickup");
   delete process.env.TWO_STAGE_STAMP_ACK; }
+// 2027-01-02 作業員W2（#2253 の5歩目・on にする前の関所 ①）: 2段の分かれ道に来た番の試験の印。スイッチを除いた条件で off でも on でも同じ番に立ち、答えは変えない
+{ const v = { ...base, finalAix: "property_send", ackOnly: true, customerText: "[スタンプ]", openPickupPromise: true };
+  const mOff: Record<string, number> = {}; const offV = resolveTwoStage({ ...v, marks: mOff });
+  t("印 stamp_ack: off でも分かれ道に来た番に立つ", mOff.two_stage_stamp_ack === 1, JSON.stringify(mOff));
+  t("印 stamp_ack: 入れ物を渡しても off の答えは同じ", JSON.stringify(offV) === JSON.stringify(resolveTwoStage(v)));
+  process.env.TWO_STAGE_STAMP_ACK = "on";
+  const mOn: Record<string, number> = {}; t("印 stamp_ack: on も同じ番に立ち AIX のまま", resolveTwoStage({ ...v, marks: mOn }) === null && mOn.two_stage_stamp_ack === 1);
+  delete process.env.TWO_STAGE_STAMP_ACK;
+  const mNo: Record<string, number> = {}; resolveTwoStage({ ...v, openPickupPromise: false, marks: mNo });
+  t("印 stamp_ack: 約束が無いお礼だけには立たない", mNo.two_stage_stamp_ack === undefined, JSON.stringify(mNo)); }
+{ const v0 = { ...base, finalAix: "property_check_result", customerText: "かしこまりました！ありがとうございます", askAbout: "pet", ackOnly: true };
+  const mOff: Record<string, number> = {}; const offV = resolveTwoStage({ ...v0, marks: mOff });
+  t("印 ack_no_check: off でも問いの無いお礼だけの番に立ち答えは同じ", mOff.two_stage_ack_no_check === 1 && JSON.stringify(offV) === JSON.stringify(resolveTwoStage(v0)), JSON.stringify(mOff));
+  const mQ: Record<string, number> = {}; resolveTwoStage({ ...v0, customerText: "2件とも猫OKですか？", ackOnly: false, marks: mQ });
+  t("印 ack_no_check: 問いのある番には立たない", mQ.two_stage_ack_no_check === undefined, JSON.stringify(mQ));
+  process.env.TWO_STAGE_ACK_NO_CHECK = "on";
+  const mOn: Record<string, number> = {}; t("印 ack_no_check: on も同じ番に立ち AIX のまま", resolveTwoStage({ ...v0, marks: mOn }) === null && mOn.two_stage_ack_no_check === 1);
+  delete process.env.TWO_STAGE_ACK_NO_CHECK; }
 // 2026-11-05 作業員7（弱い所 349・q333）: 審査の問い（S3）でブレインが返信と決めた番は check_question で書き換えない（TWO_STAGE_SCREENING_NO_REWRITE=on の時だけ）
 { const v = { ...base, finalAix: "property_check_result", customerText: "ここって私、審査的には通りそうですかね?！", screeningBrainReply: true };
   t("off: 今まで通り check_question の2段", resolveTwoStage(v)?.source === "rule:two_stage_promise(check_question)");
