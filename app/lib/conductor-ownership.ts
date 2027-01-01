@@ -181,7 +181,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "our_parts_wide", name: "OUR_PARTS_PROMISE_WIDE", owner: "作業員A", mark: "our_parts_wide" },
   { key: "pickup_fit_now", name: "PICKUP_FIT_NOW_LINE", owner: "作業員A", mark: "pickup_fit_now" },
   { key: "pickup_why_pending", name: "PICKUP_WHY_PENDING_MATCH", owner: "作業員A", mark: "pickup_why_pending" },
-  { key: "pickup_why_sip", name: "SIP_JUDGE", owner: "作業員A", mark: "pickup_why_sip" },
+  { key: "pickup_why_sip", name: "SIP_WHY_TO_BRAIN", owner: "作業員W1", mark: "pickup_why_sip" }, // 2027-01-02 作業員W1（#2266）: ブレインの道は SIP_JUDGE から SIP_WHY_TO_BRAIN（段階・選んだ channel だけ）へ
   { key: "residential_only", name: "COMPANY_FACT_RESIDENTIAL_ONLY", owner: "作業員A", mark: "residential_only" },
   { key: "where_agency", name: "COMPANY_FACT_WHERE_AGENCY（どこの不動産に行けば・どこで申込すればの網）", owner: "作業員A", mark: "company_fact:other_company_viewing" }, // 2026-12-02 D の A-3
   { key: "viewing_area", name: "COMPANY_FACT_VIEWING_AREA（会社の事実 内覧の対象エリア）", owner: "作業員A", mark: "company_fact:viewing_area" }, // 2026-12-02 竹内さんの決め 12/01
