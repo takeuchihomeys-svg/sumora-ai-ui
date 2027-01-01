@@ -5,7 +5,7 @@
 //   外すのは3つだけ（どれも理由を1行で出す・黙って外さない）:
 //     ① AIX の文: 読むファイルが AIX の文の入口（aix/action・aix-template-generate）の先だけで、ブレインと下書きの先に無い＝表の試験に届かない（AIX の文の試験で測る）
 //     ② 竹内さん待ち: 台帳の段が waiting_owner・止まりの欄／次の一手が人の確かめ待ち（stage-up-candidates.isHumanWaitReason と同じ言い方＋「竹内さんの答え待ち」）・竹内さんへの開いた質問に名前が出る
-//        （2027-01-02 #2264: 次の一手は今の行だけ＝頭の1行と時刻の一番新しい1行。止まりの欄は「待ち:」も待ち。古い一節の待つ言葉は数えない）
+//        （2027-01-02 #2264: 次の一手は今の行だけ＝頭の1行と時刻の一番新しい1行。止まりの欄は「竹内さん」の字か人の確かめの言い方がある時だけ・時刻だけの「待ち:」は待ちにしない。古い一節の待つ言葉は数えない）
 //     ③ 試験で悪化して戻した: 名前の出る一番新しいコミットの題が revert で、悪化の印（悪化・落ち・n/m）がある／台帳の試験の結果が「悪化 1 以上」
 //   入れるが「測れない」と印を付ける物（朝の段上げに使わない）: 表の試験の道（ブレイン・下書き）に読むファイルが無い・コードの既定の読み方が分からない
 //   W2 の判断で外す物（統括役に見せる・--with-provider／--with-tool で入れられる）:
@@ -100,8 +100,13 @@ export function nameRe(sw: string): RegExp { return new RegExp(`(^|[^A-Z0-9_])${
 export function readsName(src: string, sw: string): boolean {
   return new RegExp(`env\\.${sw}\\b|env\\[["'\`]${sw}["'\`]\\]|["'\`]${sw}["'\`]`).test(src);
 }
-/** 止まりの欄の待ちの印（work-items の「待ち: MM/DD HH:MM …」の形・「答え待ち:」も当たる） */
-const BLOCKER_WAIT_RE = /待ち\s*[:：]/;
+/**
+ * 止まりの欄で竹内さんを待つ印: 「竹内さん」の字（竹内さんの答え・確かめ・問い）。人の確かめの言い方（HUMAN_WAIT_RE）はこれと別に見る。
+ * 2027-01-02 作業員W1（#2264 の続き・統括役の決め イ「blocker に『待ち:』→待ち は私の指示の誤り」）: 時刻だけの「待ち: MM/DD HH:MM …」は
+ *   試験の時刻を待つ決まった形（柱の見張りの赤を止める印）で、竹内さんの待ちとは限らない＝待ちにしない。
+ *   実例: #2003 の「待ち: 01/03 08:00 rt-on-0102 の答案の route_fit の印」で MAP_TREE_ROUTES_LINE が全部 on の組から外れ、待っている答案そのものが測れなくなる所だった
+ */
+const BLOCKER_OWNER_RE = /竹内さん/;
 /** 台帳の next_step の頭の【線】の1行（work-items --line が入れる・close-line.parseLine の読む所） */
 const LINE_MARK_RE = /^【線】/;
 /** next_step を行に分ける（stall-detectors.stampedLines と同じく「\\n」の2字でくっついた時刻付きの行も分ける）。空の行は捨てる */
@@ -126,12 +131,12 @@ export function ledgerNowLinesOf(nextStep: string | null | undefined, nowMs: num
   return newest === body[0] ? [body[0]] : [body[0], newest];
 }
 const around = (t: string, m: RegExpMatchArray) => clip(t.slice(Math.max(0, (m.index ?? 0) - 12), (m.index ?? 0) + 24), 40);
-/** 竹内さん待ちの理由（無ければ null）。見るのは4つだけ: 段 waiting_owner・止まりの欄（人の確かめ待ちの言い方か「待ち:」）・次の一手の今の行（ledgerNowLinesOf）・竹内さんへの開いた質問 */
+/** 竹内さん待ちの理由（無ければ null）。見るのは4つだけ: 段 waiting_owner・止まりの欄（「竹内さん」の字か人の確かめの言い方・時刻だけの「待ち:」は数えない）・次の一手の今の行（ledgerNowLinesOf）・竹内さんへの開いた質問 */
 export function humanWaitWhy(i: CandIn, ownerAsk: string | undefined, nowMs: number = Date.now()): string | null {
   const l = i.ledger;
   if (l?.stage === "waiting_owner") return `台帳 #${l.id} が答え待ち（waiting_owner）`;
   const b = String(l?.blocker ?? "");
-  const mb = b.match(HUMAN_WAIT_RE) ?? b.match(BLOCKER_WAIT_RE);
+  const mb = b.match(HUMAN_WAIT_RE) ?? b.match(BLOCKER_OWNER_RE);
   if (mb) return `台帳 #${l!.id} の止まり「${around(b, mb)}」`;
   for (const t of ledgerNowLinesOf(l?.next_step, nowMs)) {
     const m = t.match(HUMAN_WAIT_RE);
