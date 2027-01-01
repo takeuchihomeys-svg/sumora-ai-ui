@@ -60,6 +60,8 @@ export type St2LedgerRow = {
   id: number; title: string | null; stage: string; origin: string | null; owner: string | null; parent_id: number | null;
   switch_name?: string | null; kb_ids?: ReadonlyArray<string> | null; created_at: string; done_at?: string | null; updated_at?: string | null;
   progress_at?: string | null; next_step?: string | null; blocker?: string | null;
+  /** その行の根の鍵（work_items.root_keys・scripts/lib/root-keys.ts の形）。列が入るまでは読まない＝題の語で当てる（#2235 問1） */
+  root_keys?: ReadonlyArray<string> | null;
 };
 export type St2Kb = { id8: string; priority: number | null; current: boolean; retiredBy?: string | null };
 export type St2Record = { id: string; kind: string; quote: string; kb_ids?: ReadonlyArray<string> | null };

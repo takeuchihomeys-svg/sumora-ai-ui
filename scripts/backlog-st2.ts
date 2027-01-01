@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { st2LedgerPlan, id8Of, ST2_UNTOUCHED_DAYS, type St2Kb, type St2LedgerRow, type St2Record, type St2Thought, type St2Track, type St2PlanRow } from "./lib/backlog-st2";
 import { thoughtEmbedText } from "./lib/second-takeuchi-thoughts";
 import { rankScore, rankCtxOf } from "./lib/pillar-rank";
+import { rootCountsOf, missOfRow } from "./lib/root-keys";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const QUEUE = arg("queue", "ledger");
@@ -81,24 +82,13 @@ async function main() {
   const lastDay = await sb.from("quality_daily").select("day").like("metric", "root_layer:%").order("day", { ascending: false }).limit(1);
   if (lastDay.error) throw new Error(`quality_daily: ${lastDay.error.message}`);
   const rootRows = lastDay.data?.[0]?.day
-    ? ((await sb.from("quality_daily").select("metric, value, detail").eq("day", lastDay.data[0].day).like("metric", "root_layer:%").limit(1000)).data ?? [])
+    ? ((await sb.from("quality_daily").select("metric, value, detail").eq("day", lastDay.data[0].day).eq("scope", "all").like("metric", "root_layer:%").limit(1000)).data ?? [])
     : [];
-  // 外れの根の鍵（detail.ledger＝B21・X02 など検出器の鍵）→ 件数。台帳の id ではないので、題か次の一手に鍵が語として出る行だけに当てる
-  const rootByKey = new Map<string, number>();
-  for (const r of rootRows as Array<{ value: number | string | null; detail: { ledger?: string | null } | null }>) {
-    const k = r.detail?.ledger;
-    if (k && /^[A-Z][A-Z0-9]{1,5}$/.test(k)) rootByKey.set(k, (rootByKey.get(k) ?? 0) + Number(r.value ?? 0));
-  }
-  const weakByKey = new Map<string, number>();
-  for (const w of weak) if (w.key && w.key.length >= 6) weakByKey.set(w.key, (weakByKey.get(w.key) ?? 0) + Number(w.occurrences ?? 0));
-  const missOf = (r: St2LedgerRow) => {
-    const text = `${r.title ?? ""} ${r.next_step ?? ""}`;
-    const refs: string[] = [];
-    let n = 0;
-    for (const [k, v] of rootByKey) if (new RegExp(`(^|[^A-Za-z0-9])${k}([^A-Za-z0-9]|$)`).test(text)) { n += v; refs.push(`根 ${k}`); }
-    for (const [k, v] of weakByKey) if (text.includes(k)) { n += v; refs.push(`弱い所 ${k.slice(0, 40)}`); }
-    return { n, refs };
-  };
+  // 外れの根の鍵ごとの件数（scripts/lib/root-keys.ts＝行を作る道具が書く鍵と同じ形: det:<検出器>・root:<層>:<型>・weak:<弱い所の key>）。
+  // 2027-01-01 作業員W1（#2235 問1）: work_items.root_keys の列が入るまでは、題と次の一手の語で当てる（missOfRow が列を先に読む）。
+  //   scope=all だけを数える（takeuchi の行を足すと同じ外れを二重に数える）
+  const rootCounts = rootCountsOf(rootRows as Array<{ metric: string; value: number | string | null; detail: { ledger?: string | null } | null }>, weak);
+  const missOf = (r: St2LedgerRow) => { const m = missOfRow(r, rootCounts); return { n: m.n, refs: m.refs }; };
   const rankCtx = rankCtxOf(wi, kbRows.map((k) => ({ id: k.id, priority: k.priority, title: k.title })));
   const rankOf = (r: St2LedgerRow) => rankScore({ title: r.title ?? "", origin: r.origin, created_at: r.created_at, stage: r.stage, kb_ids: r.kb_ids ?? [] }, nowMs, rankCtx);
 
@@ -131,7 +121,7 @@ async function main() {
   const slim = (r: St2PlanRow) => ({ id: r.id, parent_id: r.parent_id, ageDays: r.ageDays, order: r.order, rank: r.rank, miss: r.miss, action: r.action, target: r.target, basis: r.basis, reason: r.reason, certainty: r.certainty, confidence: r.confidence, authority: r.authority, already: r.already ?? false, held: r.held ?? false, ownerRequest: r.ownerRequest, evidence: r.evidence });
   const withMiss = plan.rows.filter((r) => r.miss > 0).length;
   gaps.push(`質への効き目の順: 外れの件数（弱い所の表・外れの根）につながる行 ${withMiss}/${plan.rows.length} 本（台帳の行に弱い所や外れの根への印の欄が無く、題の語でしか当てられない）`);
-  const out = { generatedAt: new Date(nowMs).toISOString(), queue: QUEUE, days: DAYS, readRows: { work_items: wi.length, kb: kbRows.length, records: records.length, thoughts: thoughts.length, track: track.length, weaknesses: weak.length, rootKeys: rootByKey.size }, ownerRequestExcluded: plan.ownerRequestExcluded, counts: plan.counts, rows: plan.rows.map(slim), questions: plan.questions, gaps };
+  const out = { generatedAt: new Date(nowMs).toISOString(), queue: QUEUE, days: DAYS, readRows: { work_items: wi.length, kb: kbRows.length, records: records.length, thoughts: thoughts.length, track: track.length, weaknesses: weak.length, rootKeys: rootCounts.size }, ownerRequestExcluded: plan.ownerRequestExcluded, counts: plan.counts, rows: plan.rows.map(slim), questions: plan.questions, gaps };
   if (OUT) writeFileSync(OUT, JSON.stringify(out, null, 2), "utf8");
 
   console.log(`台帳の止まった行（一度も進まない未着手 ${DAYS}日・竹内さんの頼み ${plan.ownerRequestExcluded} 本を除く）: ${plan.counts.total} 本`);
