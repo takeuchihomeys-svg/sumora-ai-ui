@@ -11,7 +11,8 @@
 //   売上サポを通らず AIX の画面で画像をセットして送る形になった（送った資料の読み vision/pickup 16〜22/週 → 52〜154/週・aix:property_send 93〜106/週 → 2〜21/週・
 //   送った印 39〜52/週 → 0〜4/週・最後 12/16）。選んだ物と送った物もほぼ別（45日の pending 699行のうち AIX の物件名と合う 6・送った資料の読みと合う 34）。
 //   一方、送った資料の読み（facts）は送った AIX の 244/259（30日）にある＝判定に通せば送った物件の合う点・気になる点が作れる。
-//   SIP_JUDGE は同じ道を持つが ①env だけで名簿（switch-stage）の外＝全部 on の晩に入らない ②AIX の2通目（aix-template-generate）と同じ名前
+//   SIP_JUDGE は同じ道を持つが ①全部 on の晩に入らない（01/02 直し: env だけが訳ではない＝組は env で NAME=on にする。スイッチの一生が閉じた別件の台帳の行 #648 を見て
+//   「退役」と読み、組に入れない＝scripts/lib/retired-live.ts の型・#2267）②AIX の2通目（aix-template-generate）と同じ名前
 //   ③物件確認（check）・見積書（estimate）の画像も「選んだ理由」に混ぜる、の3つで本番で一度も効いていない（digest の pickup_why 3/1,283 番・30日）。
 //   ブレインの道は SIP_WHY_TO_BRAIN で段階に載せ、選んだ channel（SIP_WHY_CHANNELS）だけに絞る。SIP_JUDGE=on は今まで通りこの道も開ける（AIX の2通目は SIP_JUDGE だけ）。
 // テスト: app/lib/__tests__/sip-judge.test.ts
