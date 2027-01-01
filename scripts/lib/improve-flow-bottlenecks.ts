@@ -32,7 +32,7 @@ import { hasKbMark, kbMarkTally } from "./owner-question-principles"; // 2027-01
 import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
-import { answerMoveVerdict, type AnswerItemFact } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
+import { answerMoveVerdict, staleBlockerVerdict, type AnswerItemFact, type StaleBlockerRow } from "./owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えたのに動かない台帳の行 // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型・直し済みの cron の次の回待ち
 import { st2CoverageVerdict } from "../../app/lib/second-takeuchi-coverage"; // 2026-12-24 夜 作業員W1（#1635）: 第2の竹内の種類ごとの「元の数＝入った数」
 import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"; // 2026-12-24 夜 作業員W1（#1649）: 試験の問題の書き手の札
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
@@ -105,6 +105,8 @@ export type FlowFacts = {
   ownerQuestions: { open: Array<{ id8: string; touchedAt: string; aiVerdict?: string | null }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
   /** 7日に答えた確認事項 × source_ref の台帳の行（2026-12-26 統括役 #1888）。読めなければ null */
   ownerAnswers?: AnswerItemFact[] | null;
+  /** 2027-01-02 統括役（#2026 の続き）: 閉じていない行の blocker が答えの出た（か閉じた）問いだけを待ったままの行。読めなければ null */
+  questionBlockers?: { rows: StaleBlockerRow[] } | null;
   /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
   fourCounts?: { row: FourCountsFact | null } | null;
   /** 2026-12-27 統括役（#1879）: 連携の切れの輪の計画（scripts/lib/reach-gap-run.ts の reachGapFacts・読めない時は null） */
@@ -1332,6 +1334,18 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["79dca53b", "4b0a6d3c"],
     next: "止まっている行の持ち主に答え（answer・owner_verdict）を渡し（作業員は SendMessage）、台帳の next_step に「[MM/DD HH:MM 統括役] 竹内さんの答え（問いの id）→ 次の一手」を1行。答えが出たのに答え待ち（waiting_owner）の行は todo か building に戻す。答えで閉じる行は竹内さんの答えを書いて閉じる（KB e5927f92）",
     judge: (f) => answerMoveVerdict(f.ownerAnswers, f.nowMs),
+  },
+  {
+    // 2027-01-02 統括役（#2026 の続き・作業員W1 の #2264 の下見・KB 79dca53b・9e0ef8e5）: 答えが出たのに blocker が古い待ちのまま（段を問わず）。
+    //   01/02 04時台の本番で14本（e78ef770 の8本・#1445 の5問・#1464・#1640・#1771・#1899・#2131）。owner_answer_moves は source_ref の行が動けば緑で、
+    //   blocker の字は見ない＝古い blocker が残ると「竹内さん待ち」に数えられ（#2264）全部 on の組から外れる・人も待ちと読み違える
+    id: "blocker_question_closed",
+    label: "台帳の行の blocker が、答えの出た（か閉じた）問いだけを待ったまま残っていない（段を問わず）",
+    must: "閉じていない行の blocker に書いた問いの頭8字が全部 answered／obsolete で、答えから24時間を過ぎた行が 0（開いた問いも書いていれば待ちは続いているので数えない）",
+    owner: "統括役",
+    kb: ["79dca53b", "9e0ef8e5"],
+    next: "行ごとに問いの答えを読み、blocker を外すか今の待ち（時刻つきの「待ち: MM/DD HH:MM …」）に替える。進みではないので時刻の印・progress_at・updated_at は動かさず、〔MM/DD 統括役・blocker の整理（進みではない）〕の注で next_step に1行。答えで次の一手が決まる行は持ち主に渡す",
+    judge: (f) => staleBlockerVerdict(f.questionBlockers),
   },
   {
     // 12/23 昼 竹内さん「俺から指摘あったことが結果となったら、結構その理由わかると思うから、そこから頻発してるミスの根本的な原因を探して、

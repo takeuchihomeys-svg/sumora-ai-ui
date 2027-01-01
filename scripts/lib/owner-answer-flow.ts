@@ -84,6 +84,46 @@ export function blockerQuestionPairs(
   return out;
 }
 
+/**
+ * 2027-01-02 統括役（#2026 の続き・作業員W1 の #2264 の下見・KB 79dca53b・9e0ef8e5）: 段を問わず、閉じていない行の blocker が、答えの出た（answered）か
+ *   閉じた（obsolete）問いの頭8字だけを待ったまま残っている行。開いた問いも書いていれば待ちは続いているので数えない。答えから ANSWER_MOVE_GRACE_H 時間は待つ
+ *   （答えを行に移す間）。頭8字は確認事項にある id だけ数える（設計知見の id やコミットの字は数えない）。
+ *   01/02 04時台の本番: 14本（#7・#313・#479・#675・#790・#799・#803・#880＝e78ef770 は 12/28 に答え済み・#1445 は5問とも答え済み・#1464・#1640・#1771・#1899・#2131）。
+ *   #1445・#1464 は古い blocker の「竹内さん」の字のせいで、#2264 の読みで全部 on の組から外れる所だった。
+ */
+export type QuestionStatusFact = { q8: string; status: string; answeredAt: string | null };
+export type StaleBlockerRow = { id: number; stage: string; owner: string | null; q8s: string[] };
+export function staleQuestionBlockers(
+  rows: ReadonlyArray<{ id: number; stage: string; owner: string | null; blocker: string | null }>,
+  qs: ReadonlyArray<QuestionStatusFact>,
+  nowMs: number,
+): StaleBlockerRow[] {
+  const by = new Map(qs.map((q) => [String(q.q8 ?? "").toLowerCase(), q] as const));
+  const out: StaleBlockerRow[] = [];
+  for (const r of rows) {
+    if (CLOSED.has(r.stage)) continue;
+    const b = String(r.blocker ?? "").toLowerCase();
+    if (!b) continue;
+    const named = [...new Set([...b.matchAll(/(?<![0-9a-f])([0-9a-f]{8})(?![0-9a-f])/g)].map((m) => m[1]).filter((q) => by.has(q)))];
+    if (!named.length) continue;
+    if (named.some((q) => by.get(q)?.status === "open")) continue;
+    const closed = named.filter((q) => {
+      const x = by.get(q);
+      if (!x || (x.status !== "answered" && x.status !== "obsolete")) return false;
+      return !x.answeredAt || nowMs - Date.parse(x.answeredAt) > ANSWER_MOVE_GRACE_H * H;
+    });
+    if (closed.length === named.length) out.push({ id: r.id, stage: r.stage, owner: r.owner, q8s: closed });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+/** 流れの点検の判定: blocker が答えの出た（か閉じた）問いだけを待ったままの行があれば赤 */
+export function staleBlockerVerdict(f: { rows: ReadonlyArray<StaleBlockerRow> } | null | undefined): AnswerMoveVerdict {
+  if (!f) return { state: "unknown", why: "台帳の blocker か確認事項を読めなかった" };
+  if (!f.rows.length) return { state: "ok", why: "閉じていない行の blocker に、答えの出た（か閉じた）問いだけを待ったままの物は無い" };
+  const list = f.rows.slice(0, 8).map((r) => `#${r.id} ${r.stage}（${r.q8s.join("・")}）`).join("・");
+  return { state: "bad", why: `blocker が答えの出た（か閉じた）問いだけを待ったままの行 ${f.rows.length}: ${list}${f.rows.length > 8 ? ` ほか${f.rows.length - 8}` : ""}`, stall: "owner_stalled" };
+}
+
 /** 答えの後に動いたか */
 export function movedAfterAnswer(f: AnswerItemFact): boolean {
   const ans = Date.parse(f.answeredAt);

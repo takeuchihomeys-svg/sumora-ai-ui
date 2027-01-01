@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/owner-answer-flow.test.ts — 答えたのに動かない台帳の行（KB 79dca53b・4b0a6d3c ③・台帳 #1888）
 // 実行: npx tsx scripts/lib/__tests__/owner-answer-flow.test.ts
 import assert from "node:assert/strict";
-import { answerMoveVerdict, blockerQuestionPairs, ledgerIdsOfRef, latestStampOf, movedAfterAnswer, stampNotesOf, type AnswerItemFact } from "../owner-answer-flow";
+import { answerMoveVerdict, blockerQuestionPairs, ledgerIdsOfRef, latestStampOf, movedAfterAnswer, staleBlockerVerdict, staleQuestionBlockers, stampNotesOf, type AnswerItemFact } from "../owner-answer-flow";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -130,6 +130,39 @@ t("blocker の問いの頭8字: 大文字も同じに見る・同じ行に2つ�
   // 型に next_step の欄が無い＝読めない（#2264 と同じ教え・古い一節の問いの id で拾わない）
   const withNext = [{ id: 5, stage: "waiting_owner", blocker: "実機の確かめ", next_step: "[12/20 10:00] 問い 6c91bf92 の答え待ち" }];
   assert.deepEqual(blockerQuestionPairs(withNext, ["6c91bf92"]), []);
+});
+
+// 2027-01-02 統括役（#2026 の続き）: 段を問わず、blocker が答えの出た（か閉じた）問いだけを待ったままの行（01/02 04時台の本番の実物の形・id だけ）
+t("古い blocker: 答え済み・閉じた問いだけを待つ行は赤／開いた問いも書けば数えない／答えから24時間以内は待つ／閉じた段は見ない／確認事項に無い8字は数えない", () => {
+  const now = Date.parse("2027-01-02T04:40:00+09:00");
+  const iso = (s: string) => new Date(Date.parse(s)).toISOString();
+  const qs = [
+    { q8: "e78ef770", status: "answered", answeredAt: iso("2026-12-28T00:41:00+09:00") },
+    { q8: "75e07b09", status: "answered", answeredAt: iso("2026-12-23T19:31:00+09:00") },
+    { q8: "72a522ea", status: "answered", answeredAt: iso("2026-12-26T14:28:00+09:00") },
+    { q8: "8b4c7260", status: "answered", answeredAt: iso("2026-12-28T14:16:00+09:00") },
+    { q8: "41210539", status: "open", answeredAt: null },
+    { q8: "524d96f7", status: "obsolete", answeredAt: null },
+    { q8: "aaaa0001", status: "answered", answeredAt: iso("2027-01-02T01:00:00+09:00") }, // 答えから4時間＝まだ待つ
+  ];
+  const rows = [
+    { id: 7, stage: "todo", owner: "作業員W1", blocker: "確認事項 e78ef770 で竹内さんに確認する（KB e5927f92）: 棚卸しの done は…" }, // 赤（KB の id8 e5927f92 は確認事項に無い＝数えない）
+    { id: 1445, stage: "built_off", owner: "作業員W2", blocker: "竹内さんの答え待ち: owner_questions 8b4c7260（DDL）・72a522ea（どれも 12/23 open）" }, // 赤（2問とも答え済み）
+    { id: 1464, stage: "built_off", owner: "統括役", blocker: "竹内さんの答え待ち: owner_questions 75e07b09（dedupe …・見張り 25581）" }, // 赤
+    { id: 973, stage: "waiting_owner", owner: "統括役", blocker: "待っていた問い 524d96f7 は obsolete" }, // 赤（閉じた問い・時刻なし＝古い）
+    { id: 2254, stage: "testing", owner: "統括役", blocker: "問い 41210539 と e78ef770 の答え" }, // 開いた問いも書く＝待ちは続く
+    { id: 2300, stage: "todo", owner: "統括役", blocker: "問い aaaa0001 の答えを移す" }, // 答えから24時間以内
+    { id: 1899, stage: "done", owner: "統括役", blocker: "問い e78ef770" }, // 閉じた段
+    { id: 2168, stage: "testing", owner: "作業員W1", blocker: "待ち: 01/02 14:00 ③ の off/on の対（e37389a68 の上）" }, // 問いの id が無い（コミットの字は9字・確認事項に無い）
+  ];
+  const got = staleQuestionBlockers(rows, qs, now);
+  assert.deepEqual(got.map((r) => r.id), [7, 973, 1445, 1464]);
+  assert.deepEqual(got.find((r) => r.id === 1445)?.q8s, ["8b4c7260", "72a522ea"]);
+  const v = staleBlockerVerdict({ rows: got });
+  assert.equal(v.state, "bad");
+  assert.match(v.why, /待ったままの行 4: #7 todo（e78ef770）・#973 waiting_owner（524d96f7）・#1445 built_off（8b4c7260・72a522ea）・#1464 built_off（75e07b09）/);
+  assert.equal(staleBlockerVerdict({ rows: [] }).state, "ok");
+  assert.equal(staleBlockerVerdict(null).state, "unknown");
 });
 
 console.log(`owner-answer-flow ok ${ok}`);

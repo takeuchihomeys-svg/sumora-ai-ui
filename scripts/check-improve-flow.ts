@@ -45,7 +45,7 @@ import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; /
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 2026-12-27 統括役: 試験の輪で数えるのはお客様の番の考えだけ（働き方の work の考えを数えない・second-takeuchi-thoughts.test の構造の点検）
 import { reachGapFacts } from "./lib/reach-gap-run"; // 2026-12-27 統括役（#1879）: 連携の切れの輪（読むだけ・quality_daily own:* と台帳の切れの行）
 import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 脚ごとの鍵が要る読みの欠け（quality_daily exam_matmiss:leg の読み1回・頁）
-import { ledgerIdsOfRef, latestStampOf, blockerQuestionPairs } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
+import { ledgerIdsOfRef, latestStampOf, blockerQuestionPairs, staleQuestionBlockers } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
@@ -976,6 +976,16 @@ export async function ownerAnswerFacts(sb: SupabaseClient, nowMs: number): Promi
   });
 }
 
+/** 2027-01-02 統括役（#2026 の続き・KB 79dca53b）: 閉じていない行の blocker × 確認事項の状態（小さい表の読み2回・確認事項 2000・blocker のある行 1000 まで） */
+export async function questionBlockerFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["questionBlockers"]> {
+  const q = await sb.from("owner_questions").select("id, status, answered_at").order("id").range(0, 1999);
+  if (q.error) return null;
+  const w = await sb.from("work_items").select("id, stage, owner, blocker").not("blocker", "is", null).not("stage", "in", "(done,dropped,on,passed)").order("id").range(0, 999);
+  if (w.error) return null;
+  const qs = ((q.data ?? []) as Array<{ id: string; status: string | null; answered_at: string | null }>).map((r) => ({ q8: String(r.id).slice(0, 8).toLowerCase(), status: String(r.status ?? ""), answeredAt: r.answered_at ?? null }));
+  return { rows: staleQuestionBlockers((w.data ?? []) as Array<{ id: number; stage: string; owner: string | null; blocker: string | null }>, qs, nowMs) };
+}
+
 /** 名前ごとの新しい60回（索引 (cron_name, started_at desc) で読む・10本ずつ・--only の回は読む所で外す＝cronRunsOf でも外す） */
 export async function cronFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["cronJobs"]> {
   const names = await cronNames(sb, nowMs);
@@ -1435,6 +1445,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const cronUnlogged = cronUnlogged0?.length ? await recheckUnloggedCrons(sb, cronUnlogged0).catch(() => cronUnlogged0) : cronUnlogged0;
   const cronFixNotes = await cronFixNoteFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1888）: 直し済みの cron の次の回待ち
   const ownerAnswers = await ownerAnswerFacts(sb, nowMs).catch(() => null); // 2026-12-26 統括役（#1888）: 答えたのに動かない台帳の行
+  const questionBlockers = await questionBlockerFacts(sb, nowMs).catch(() => null); // 2027-01-02 統括役（#2026 の続き）: 答えの出た問いを待ったままの blocker
   // 2026-12-26 統括役（#1838・#1770・部品⑦）: 4つの数（own:_reach:summary）の一番新しい1行
   const fourCountsQ = await sb.from("quality_daily").select("day, value, n, detail").eq("metric", FOUR_COUNTS_METRIC).eq("scope", "all").order("day", { ascending: false }).range(0, 0);
   const fourCounts = fourCountsQ.error ? null : { row: fourCountsFactOf(((fourCountsQ.data ?? []) as Array<{ day: string; value: unknown; n: unknown; detail: unknown }>)[0] ?? null) };
@@ -1502,6 +1513,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     cronFixNotes,
     cronLimits: cronRouteLimits(), // 2026-12-31 統括役（#2165・cron_near_limit）: route の上限の秒
     ownerAnswers,
+    questionBlockers,
     fourCounts,
     reachGaps,
     rankHits,

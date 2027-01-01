@@ -100,6 +100,7 @@ const green: FlowFacts = {
   talkingWhileSkipped: [],
   ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z", aiVerdict: "予想: A｜軸: B｜原則: 〔KB: なし〕｜自信: 低" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
   ownerAnswers: [], // 2026-12-26 統括役（#1888）: 答えた問いの台帳の行（無ければ緑）
+  questionBlockers: { rows: [] }, // 2027-01-02 統括役（#2026 の続き）: 答えの出た問いを待ったままの blocker（無ければ緑）
   fourCounts: { row: { day: "2026-12-23", parts: 152, held: 61, usedCounted: 27, gapUsed: 34, reflectCounted: 22, reflectLiftOnly: 39, liftJudged: 18, liftUp: 7, liftDown: 4 } }, // 2026-12-26 統括役（#1838・#1770）: 4つの数の行（その日の行があれば緑）
   // 2026-12-27 統括役（#1879）: 連携の切れの輪が2晩分を台帳へ写し終えた形（作る・書き直す・閉じるが残っていない＝緑）
   reachGaps: { plan: { nights: ["2026-12-23", "2026-12-22"], latest: { deliver: [], measure: [], use: [], reflect: [] }, persistent: { deliver: [], measure: [], use: [], reflect: [] }, create: [], update: [], close: [], linked: [], waiting: false } },
