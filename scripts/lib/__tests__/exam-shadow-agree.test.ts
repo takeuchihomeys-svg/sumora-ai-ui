@@ -41,7 +41,7 @@ const ago = (d: number) => iso(NOW - d * DAY);
   t("①: 1本ずつの組の読めない種類・effect の無い組（null）は 悪化0 で0・知らない種類はなし", nightDirOf({ kind: "悪化0", effect: null }) === 0 && nightDirOf({ kind: "悪化0" }) === 0 && nightDirOf({ kind: "?", effect: ["q1"] }) === null && nightDirOf({ kind: "", effect: [] }) === null);
   // 全部 on の組の判定の名を全部並べて止める（名が増えたら、この表と読み方を一緒に見直す）
   t("①: 全部 on の組の効き（#1704 の判定の名の全部）は 効きあり＝+1・効きの外れ＝−1・どちらとも＝0・ほか＝なし",
-    eq(SWITCH_EFFECT_VERDICTS, ["効きあり", "効きの外れ", "どちらとも", "まだ少ない", "寄せられない", "届いていない", "印なし"]) && eq(SWITCH_EFFECT_VERDICTS.map((v) => allOnDirOf(v)), [1, -1, 0, null, null, null, null]), SWITCH_EFFECT_VERDICTS.map((v) => [v, allOnDirOf(v)]));
+    eq(SWITCH_EFFECT_VERDICTS, ["効きあり", "効きの外れ", "どちらとも", "まだ少ない", "寄せられない", "届いていない", "測れない", "印なし"]) && eq(SWITCH_EFFECT_VERDICTS.map((v) => allOnDirOf(v)), [1, -1, 0, null, null, null, null, null]), SWITCH_EFFECT_VERDICTS.map((v) => [v, allOnDirOf(v)]));
   t("①: 全部 on の組の効きの空・知らない名はなし", allOnDirOf(null) === null && allOnDirOf(undefined) === null && allOnDirOf("") === null && allOnDirOf("効きあり ") === null);
   t("①: 影は 増＞減＝+1・増＜減＝−1・同じ（0 と 0 も）＝0", shadowDirOf(2, 1) === 1 && shadowDirOf(1, 2) === -1 && shadowDirOf(3, 3) === 0 && shadowDirOf(0, 0) === 0 && shadowDirOf(1, 0) === 1 && shadowDirOf(0, 1) === -1);
 }

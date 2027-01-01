@@ -39,8 +39,11 @@ export type CandFacts = {
   examEnvNames?: ReadonlySet<string>;
   /** 2026-12-24 W1: 名前 → 試験の中でしか効かない読み方の場所（読むファイルで名前の近くに LLM_TEST_MODE 等の門がある・testGatedNear） */
   testGated?: ReadonlyMap<string, string>;
+  /** 2027-01-02 W1（統括役の決め #2267）: 名前 → 訳。測れない（measured=false）ままなら全部 on の組に入れない名簿（scripts/brain-exam/realmiss-unmeasured-hold.json）。
+   *  測れるようになった名前は名簿にあっても候補に戻る（名簿は「測れない間だけ」外す） */
+  unmeasuredHold?: ReadonlyMap<string, string>;
 };
-export type CandClass = "候補" | "AIX の文" | "竹内さん待ち" | "試験で悪化して戻した" | "宛先の切り替え" | "試験の道具" | "記録だけ";
+export type CandClass = "候補" | "AIX の文" | "竹内さん待ち" | "試験で悪化して戻した" | "宛先の切り替え" | "試験の道具" | "記録だけ" | "測れない（組の外）";
 export type CandRow = { sw: string; state: CandState; stage: string; cls: CandClass; include: boolean; measured: boolean; why: string; ledgerId: number | null };
 /** withTool は 2026-12-24 から効かない（試験の道具は候補にしない決まり・examToolWhy）。型は前の呼び出しのため残す */
 export type CandOpts = { withShadow?: boolean; withProvider?: boolean; withTool?: boolean };
@@ -177,6 +180,10 @@ export function classifyCandidate(i: CandIn, f: CandFacts, o: CandOpts = {}): Ca
   // W2 の判断（見せる・旗で入れられる）
   if (PROVIDER_SWITCH_RE.test(i.sw)) return { ...base, cls: "宛先の切り替え", include: !!o.withProvider, measured, why: "モデル・宛先の切り替え（直しではない・入れると全部 on の結果がモデルの差になる）" };
   if (i.state === "記録だけ") return { ...base, cls: "記録だけ", include: !!o.withShadow, measured, why: "本番は記録だけ（shadow）＝頼みの off・yuma・pct の外" };
+  // 2027-01-02 作業員W1（統括役の決め #2267「測れない5本は #2265 の codeWhy と同じく『測れない』の訳を付け、組の外に置く」）: 退役の行から開いた行へ名前を移して
+  //   候補に戻った名前のうち、測れない物は名簿の訳＋測れない訳（codeWhy を含む）で外す（keepOff＝両方の組で本番と同じ off）。前から組に入っている測れない候補は触らない
+  const uh = !measured ? f.unmeasuredHold?.get(i.sw) : undefined;
+  if (uh) return { ...base, cls: "測れない（組の外）", include: false, measured: false, why: `${uh}${measuredWhy}` };
   return { ...base, cls: "候補", include: true, measured, why: `${base.stage}${i.ledger ? `・台帳 #${i.ledger.id}（${i.ledger.stage}）` : ""}${measuredWhy}` };
 }
 

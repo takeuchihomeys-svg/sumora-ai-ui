@@ -50,7 +50,7 @@ export const EFFECT_MISS_MAX_PER_RUN = 12;
 export type EffectMove = "良くなった" | "悪くなった" | "同じ" | "比べられない";
 export type EffectPairLite = { id: string; kind?: string; move: EffectMove };
 export type EffectRowLite = { id: string; brain?: Record<string, unknown> | null; draft?: unknown; writerMarks?: unknown; error?: unknown };
-export type EffectNoteLite = { label: string; group?: string; half?: string | null; on?: string[]; at?: string; head?: string; dropFp?: string; endedAt?: string; spare?: { ids: string[] } | null };
+export type EffectNoteLite = { label: string; group?: string; half?: string | null; on?: string[]; at?: string; head?: string; dropFp?: string; endedAt?: string; spare?: { ids: string[] } | null; /** その晩の候補の一覧のファイル（realmiss-table-run の RunNote.candidates） */ candidates?: string | null };
 export type SwitchMarkDef = { marks: string[]; metaKey: string | null };
 export type NightProblem = { id: string; kind: string; move: EffectMove; /** on の側にだけ印が立ったスイッチ（k＝この数で割る） */ sw: string[] };
 export type NightEffect = {
@@ -61,7 +61,23 @@ export type NightEffect = {
   onSwitches: string[]; compared: number; problems: NightProblem[];
   /** main でも印が立った（on と off で分けられない）スイッチ → 問題 */ both: Record<string, string[]>;
   /** 印の無い候補（判定できない＝印を足すのが先） */ unmarked: string[];
+  /** 2027-01-02 W1（統括役の決め #2267 決め2）: その晩の候補の一覧で測れない（measured=false）印の付いた候補 → 訳（「測れない（親 X が off）」等）。
+   *  この欄の無い晩（前の控え・候補の一覧を読めない晩）は「分からない」＝判定に使わない */
+  unmeasured?: Record<string, string>;
 };
+/**
+ * 候補の一覧（exam-cache/realmiss-candidates/<日>.json の rows）から、全部 on の組に入った測れない候補 → 訳（純関数）。
+ * 訳は why の「測れない（…）」から後ろ（親 X が off・既定の読み方が分からない 等）。一覧の形が違う時は空
+ */
+export function unmeasuredOfRows(rows: ReadonlyArray<{ sw?: string; include?: boolean; measured?: boolean; why?: string }> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows ?? []) {
+    if (!r || typeof r.sw !== "string" || r.include !== true || r.measured !== false) continue;
+    const w = String(r.why ?? ""), i = w.indexOf("測れない");
+    out[r.sw] = (i >= 0 ? w.slice(i) : "測れない").slice(0, 160);
+  }
+  return out;
+}
 
 /** スイッチ → 印（ブレインの段・書き手の段・言い換え・届きの表の印）と brain の欄（届きの表の metaKey）。1か所で決める */
 export function switchMarkDefOf(sw: string): SwitchMarkDef {
@@ -105,7 +121,7 @@ export function compareGuardsWhy(all: Record<string, unknown> | null | undefined
   return null;
 }
 /** 晩の控え（純関数）: 表の問題ごとに、on の側のどれかの回で印が立ち main のどの回でも立たなかった候補のスイッチ。cmpWhy＝比べの控えの形で寄せない訳 */
-export function nightEffectOf(o: { night: string; main: EffectNoteLite; on: EffectNoteLite; pairs: ReadonlyArray<EffectPairLite>; mainRows: ReadonlyArray<EffectRowLite>; onRows: ReadonlyArray<EffectRowLite>; defOf?: (sw: string) => SwitchMarkDef; at?: string; cmpWhy?: string | null }): NightEffect {
+export function nightEffectOf(o: { night: string; main: EffectNoteLite; on: EffectNoteLite; pairs: ReadonlyArray<EffectPairLite>; mainRows: ReadonlyArray<EffectRowLite>; onRows: ReadonlyArray<EffectRowLite>; defOf?: (sw: string) => SwitchMarkDef; at?: string; cmpWhy?: string | null; /** 候補の一覧の測れない印（unmeasuredOfRows・読めない晩は渡さない） */ unmeasured?: Readonly<Record<string, string>> | null }): NightEffect {
   const defOf = o.defOf ?? switchMarkDefOf;
   const onSw = [...new Set(o.on.on ?? [])].sort();
   const keys = new Map(onSw.map((sw) => [sw, keysOfDef(defOf(sw))] as const));
@@ -129,11 +145,14 @@ export function nightEffectOf(o: { night: string; main: EffectNoteLite; on: Effe
   return {
     v: 1, night: o.night, main: o.main.label, on: o.on.label, head: o.on.head ?? null, ranAt: o.on.at ?? null, at: o.at ?? new Date().toISOString(),
     ok: at.ok, why: at.why, onSwitches: onSw, compared: problems.filter((p) => p.move !== "比べられない").length, problems, both, unmarked: onSw.filter((sw) => !keys.get(sw)!.length),
+    ...(o.unmeasured ? { unmeasured: Object.fromEntries(onSw.filter((sw) => o.unmeasured![sw]).map((sw) => [sw, o.unmeasured![sw]])) } : {}),
   };
 }
 
-export type SwitchEffectVerdict = "効きあり" | "効きの外れ" | "どちらとも" | "まだ少ない" | "寄せられない" | "届いていない" | "印なし";
-export const SWITCH_EFFECT_VERDICTS: readonly SwitchEffectVerdict[] = ["効きあり", "効きの外れ", "どちらとも", "まだ少ない", "寄せられない", "届いていない", "印なし"];
+// 2027-01-02 作業員W1（統括役の決め #2267 決め2「測れない物は『効きなし』に数えず、別の欄に出す」）: 測れない＝on の側に印が立たない（届いていない の形）が、
+//   候補の一覧で測れない印（measured=false・親 X が off・既定の読み方が分からない 等）の付いた晩だけで、測れた晩が1つも無い物。印が立たないのは効きが無いからではなく測れないから
+export type SwitchEffectVerdict = "効きあり" | "効きの外れ" | "どちらとも" | "まだ少ない" | "寄せられない" | "届いていない" | "測れない" | "印なし";
+export const SWITCH_EFFECT_VERDICTS: readonly SwitchEffectVerdict[] = ["効きあり", "効きの外れ", "どちらとも", "まだ少ない", "寄せられない", "届いていない", "測れない", "印なし"];
 export type SwitchEffectRow = {
   sw: string; verdict: SwitchEffectVerdict; why: string;
   /** 候補だった晩 */ nights: string[];
@@ -171,9 +190,9 @@ export function aggregateSwitchEffect(all: ReadonlyArray<NightEffect>, o: { flak
     else skipped.push({ night: n.night, on: n.on, why: `同じ晩の新しい組（${cur.on}）を使う` });
   }
   const use = [...byNight.values()].sort((a, b) => a.night.localeCompare(b.night));
-  type Acc = { marked: boolean; nights: string[]; touchedNights: string[]; touched: number; better: string[]; worse: string[]; betterW: number; worseW: number; same: number; uncomparable: number; flaky: string[]; ref: string[]; flakyWorse: string[]; cmpTouched: number; cmpAll: number; reachN: number; bothN: number; ids: Set<string>; seen: Set<string> };
+  type Acc = { marked: boolean; nights: string[]; touchedNights: string[]; touched: number; better: string[]; worse: string[]; betterW: number; worseW: number; same: number; uncomparable: number; flaky: string[]; ref: string[]; flakyWorse: string[]; cmpTouched: number; cmpAll: number; reachN: number; bothN: number; ids: Set<string>; seen: Set<string>; unm: string | null; measuredSeen: boolean };
   const acc = new Map<string, Acc>();
-  const get = (sw: string): Acc => { let a = acc.get(sw); if (!a) { a = { marked: false, nights: [], touchedNights: [], touched: 0, better: [], worse: [], betterW: 0, worseW: 0, same: 0, uncomparable: 0, flaky: [], ref: [], flakyWorse: [], cmpTouched: 0, cmpAll: 0, reachN: 0, bothN: 0, ids: new Set(), seen: new Set() }; acc.set(sw, a); } return a; };
+  const get = (sw: string): Acc => { let a = acc.get(sw); if (!a) { a = { marked: false, nights: [], touchedNights: [], touched: 0, better: [], worse: [], betterW: 0, worseW: 0, same: 0, uncomparable: 0, flaky: [], ref: [], flakyWorse: [], cmpTouched: 0, cmpAll: 0, reachN: 0, bothN: 0, ids: new Set(), seen: new Set(), unm: null, measuredSeen: false }; acc.set(sw, a); } return a; };
   const nightsOut: SwitchEffectAgg["nights"] = [];
   for (const n of use) {
     const tag = (id: string) => `${id}@${n.night.slice(5)}`;
@@ -185,6 +204,7 @@ export function aggregateSwitchEffect(all: ReadonlyArray<NightEffect>, o: { flak
       const a = get(sw);
       a.nights.push(n.night);
       if (!unmarked.has(sw)) a.marked = true;
+      if (n.unmeasured) { const w = n.unmeasured[sw]; if (w) a.unm = w; else a.measuredSeen = true; } // 欄の無い晩は分からない＝どちらにも数えない
       for (const id of comparedIds) a.seen.add(id);
       const ps = touchedBy.get(sw) ?? [];
       a.reachN += ps.length;
@@ -212,7 +232,11 @@ export function aggregateSwitchEffect(all: ReadonlyArray<NightEffect>, o: { flak
     const bw = r2(a.betterW), ww = r2(a.worseW);
     let verdict: SwitchEffectVerdict, why: string;
     if (!a.marked) { verdict = "印なし"; why = "印が無い（SWITCH_TARGET_MARK・書き手の表・SWITCH_REACH に無い）＝判定できない・印を足すのが先"; }
-    else if (!a.reachN) { if (a.bothN) { verdict = "寄せられない"; why = `main でも印が立つ（${a.bothN}問×晩）＝on と off で分けられない`; } else { verdict = "届いていない"; why = `候補だった ${a.nights.length}晩で on の側に印が1度も立たない（#1695 の届きの点検へ）`; } }
+    else if (!a.reachN) {
+      if (a.bothN) { verdict = "寄せられない"; why = `main でも印が立つ（${a.bothN}問×晩）＝on と off で分けられない`; }
+      else if (a.unm && !a.measuredSeen) { verdict = "測れない"; why = `${a.unm}＝候補だった ${a.nights.length}晩で on の側に印が立たないのは測れないから（効きなしに数えない・測れる形にするのが先）`; }
+      else { verdict = "届いていない"; why = `候補だった ${a.nights.length}晩で on の側に印が1度も立たない（#1695 の届きの点検へ）`; }
+    }
     else if (wide >= wideLine) { verdict = "寄せられない"; why = `比べた問題の ${Math.round(wide * 100)}% に立つ＝全部 on の組の動きとほぼ同じ（1本ずつの組・半分ずつで分ける）`; }
     else if (a.touched <= minTouched || a.touchedNights.length < minNights) { verdict = "まだ少ない"; why = `触れた ${a.touched}（${minTouched} を超えたら判定）・${a.touchedNights.length}晩（${minNights}晩から・1晩は揺れか本物か分からない）`; }
     else if (!a.worse.length && a.better.length) { verdict = "効きあり"; why = `悪化0・良くなった ${a.better.length}（割って ${bw}）・触れた ${a.touched}・${a.touchedNights.length}晩`; }
@@ -235,7 +259,7 @@ export const checkedOf = (agg: Pick<SwitchEffectAgg, "counts">): number => agg.c
 export function switchEffectLine(agg: SwitchEffectAgg): string {
   const c = agg.counts, n = agg.latestOn.length;
   if (!agg.nights.length) return `全部 on の組の効き（#1704）: 寄せられる晩がまだ無い${agg.skipped.length ? `（寄せない晩 ${agg.skipped.length}: ${agg.skipped.slice(0, 3).map((s) => `${s.on} ${s.why}`).join("・")}）` : ""}`;
-  return `全部 on の組の効き（#1704・${agg.nights.length}晩 ${agg.nights.map((x) => x.night.slice(5)).join("・")}）: 確かめた ${checkedOf(agg)}/${n}本（効きあり ${c["効きあり"]}・効きの外れ ${c["効きの外れ"]}）・どちらとも ${c["どちらとも"]}・まだ少ない ${c["まだ少ない"]}・寄せられない ${c["寄せられない"]}・届いていない ${c["届いていない"]}・印なし ${c["印なし"]}`;
+  return `全部 on の組の効き（#1704・${agg.nights.length}晩 ${agg.nights.map((x) => x.night.slice(5)).join("・")}）: 確かめた ${checkedOf(agg)}/${n}本（効きあり ${c["効きあり"]}・効きの外れ ${c["効きの外れ"]}）・どちらとも ${c["どちらとも"]}・まだ少ない ${c["まだ少ない"]}・寄せられない ${c["寄せられない"]}・届いていない ${c["届いていない"]}・測れない ${c["測れない"] ?? 0}・印なし ${c["印なし"]}`;
 }
 
 /**

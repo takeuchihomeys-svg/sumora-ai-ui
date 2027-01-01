@@ -5,7 +5,7 @@
 //   朝の判定: <exam-cache>/switch-effect-verdict.json（audit-night-results が書く・流れの点検 switch_effect_loop が読む）
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { compareGuardsWhy, nightEffectOf, SWITCH_EFFECT_WINDOW_NIGHTS, type EffectNoteLite, type EffectPairLite, type EffectRowLite, type NightEffect, type SwitchEffectFact } from "./switch-effect";
+import { compareGuardsWhy, nightEffectOf, SWITCH_EFFECT_WINDOW_NIGHTS, unmeasuredOfRows, type EffectNoteLite, type EffectPairLite, type EffectRowLite, type NightEffect, type SwitchEffectFact } from "./switch-effect";
 
 export const SWITCH_EFFECT_DIR = "switch-effect";
 export const SWITCH_EFFECT_VERDICT_FILE = "switch-effect-verdict.json";
@@ -36,7 +36,10 @@ export function buildNightFromResults(resultsDir: string, onLabel: string, nowIs
   if (!main) return { skip: `main の組の控えが無い（${cmp.main}）` };
   const t = Date.parse(on.at ?? cmp.at ?? "");
   if (!Number.isFinite(t)) return { skip: "流した時刻が読めない" };
-  const ne = nightEffectOf({ night: nightKeyOfMs(t), main: { ...main, label: main.label ?? cmp.main }, on: { ...on, label: on.label ?? onLabel }, pairs: cmp.pairs, mainRows: groupRowsOf(resultsDir, cmp.main), onRows: groupRowsOf(resultsDir, onLabel), at: nowIso, cmpWhy: compareGuardsWhy(cmp.all) });
+  // 2027-01-02 作業員W1（統括役の決め #2267 決め2）: その晩の候補の一覧（on の控えの candidates）の測れない印を読む。一覧を読めない晩は欄を付けない（分からない）
+  const cand = on.candidates ? readJson<{ rows?: Array<{ sw?: string; include?: boolean; measured?: boolean; why?: string }> }>(on.candidates) : null;
+  const unmeasured = Array.isArray(cand?.rows) ? unmeasuredOfRows(cand!.rows) : null;
+  const ne = nightEffectOf({ night: nightKeyOfMs(t), main: { ...main, label: main.label ?? cmp.main }, on: { ...on, label: on.label ?? onLabel }, pairs: cmp.pairs, mainRows: groupRowsOf(resultsDir, cmp.main), onRows: groupRowsOf(resultsDir, onLabel), at: nowIso, cmpWhy: compareGuardsWhy(cmp.all), unmeasured });
   return { ne };
 }
 export const nightFileOf = (cacheRoot: string, onLabel: string): string => join(cacheRoot, SWITCH_EFFECT_DIR, `${onLabel}.json`);
@@ -50,7 +53,7 @@ export function writeNightEffect(cacheRoot: string, ne: NightEffect): string {
 export function nightEffectLine(ne: NightEffect): string {
   const touched = new Set(ne.problems.flatMap((p) => p.sw));
   const moved = ne.problems.filter((p) => p.move === "良くなった" || p.move === "悪くなった");
-  return `${ne.night.slice(5)} の晩（${ne.main} × ${ne.on}）: 候補 ${ne.onSwitches.length}本・印なし ${ne.unmarked.length}・on の側にだけ印が立った ${touched.size}本・比べた ${ne.compared}問・動いた ${moved.length}問（印の立たない動き ${moved.filter((p) => !p.sw.length).length}）${ne.ok ? "" : `・⚠ 寄せない（${ne.why}）`}`;
+  return `${ne.night.slice(5)} の晩（${ne.main} × ${ne.on}）: 候補 ${ne.onSwitches.length}本・印なし ${ne.unmarked.length}・${ne.unmeasured ? `測れない印 ${Object.keys(ne.unmeasured).length}・` : ""}on の側にだけ印が立った ${touched.size}本・比べた ${ne.compared}問・動いた ${moved.length}問（印の立たない動き ${moved.filter((p) => !p.sw.length).length}）${ne.ok ? "" : `・⚠ 寄せない（${ne.why}）`}`;
 }
 
 /** 晩の控えの無い全部 on の組（表の結果の置き場の rt-on-*.realmiss-compare.json）から作る（朝の audit-night-results の最初・費用0） */

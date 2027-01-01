@@ -187,6 +187,7 @@ const readRows = (p: string): ProbRow[] => {
       const names = (v: string, k = 12) => { const xs = ea.rows.filter((x) => x.verdict === v).map((x) => x.sw); return xs.length ? `${xs.slice(0, k).join(",")}${xs.length > k ? ` ほか${xs.length - k}` : ""}` : "なし"; };
       console.log(`  寄せられない（1本ずつの組・半分ずつで分ける）: ${names("寄せられない")}`);
       console.log(`  届いていない（#1695 の届きの点検へ）: ${names("届いていない")}`);
+      console.log(`  測れない（効きなしに数えない・親が off 等＝測れる形にするのが先・#2267）: ${names("測れない")}`);
       for (const n of ea.nights) if (n.unexplained.better.length + n.unexplained.worse.length) console.log(`  印の立たない動き（${n.night.slice(5)}・印の無い候補か揺れ）: 良 ${n.unexplained.better.join(",") || "0"}／悪 ${n.unexplained.worse.join(",") || "0"}`);
       for (const s of ea.skipped.slice(0, 4)) console.log(`  寄せない晩: ${s.on}（${s.why}）`);
       writeVerdictFile(examCacheRoot(), { ...switchEffectFactOf(ea, new Date().toISOString()), rows: ea.rows.filter((r) => r.touched > 0 || r.verdict === "寄せられない").map((r) => ({ sw: r.sw, verdict: r.verdict, why: r.why, touched: r.touched, better: r.better.length, worse: r.worse.length, betterW: r.betterW, worseW: r.worseW })), skipped: ea.skipped });

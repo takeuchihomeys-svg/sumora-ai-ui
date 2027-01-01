@@ -33,7 +33,7 @@ export type OnCheckState = "ok" | "lack" | "unknown";
 export type OnCheck = { state: OnCheckState; why: string; parts: readonly string[] };
 
 /** scripts/lib/switch-effect.ts の SwitchEffectVerdict と同じ字（全部 on の組の効き・朝の判定 switch-effect-verdict.json） */
-export type SwitchEffectV = "効きあり" | "効きの外れ" | "どちらとも" | "まだ少ない" | "寄せられない" | "届いていない" | "印なし";
+export type SwitchEffectV = "効きあり" | "効きの外れ" | "どちらとも" | "まだ少ない" | "寄せられない" | "届いていない" | "測れない" | "印なし";
 /** W1 の見立て係（scripts/lib/backlog-st2.ts の St2PlanRow）の要る所だけ */
 export type St2View = { action: "keep" | "bundle" | "drop" | "ask"; certainty: "分かる" | "仮説" | "分からない"; basis: string; target: number | null };
 
@@ -131,6 +131,7 @@ export function examCheckOf(f: Pick<OnReadyFacts, "effectIds" | "ownerGoldIds" |
     case "印なし": lack.push("印が無く off/on の比べで効きを分けられない"); break;
     case "まだ少ない": unknown.push("off/on の比べで触れた番がまだ少ない"); break;
     case "届いていない": unknown.push("off/on の比べで印が立たない（③で見る）"); break;
+    case "測れない": unknown.push("全部 on の組では測れない（親が off・既定の読み方が分からない 等＝効きなしに数えない・#2267）"); break;
     default: lack.push("同じ問題で off と on を比べた判定が無い");
   }
   return fold(lack, unknown, `竹内さんの正解 ${f.ownerGoldIds?.length ?? 0} 問・off/on で効きあり`);
@@ -153,6 +154,7 @@ export function linkCheckOf(f: Pick<OnReadyFacts, "reachHold" | "reachedN" | "ef
   // 2027-01-02 W2（#2253 の2歩目）: 1本ずつの試験で届いた（reachedN>0）なら、全部 on の組で立たなくても欠けにしない（全部 on の組の問題にその場面が無いだけ）
   if (f.effect === "届いていない" && !(f.reachedN != null && f.reachedN > 0)) lack.push("全部 on の組で印が一度も立たない（本番の道に届いていない）");
   else if (f.reachedN === 0) lack.push("試験の on の回で印が一度も出ない（届いていない）");
+  else if (f.reachedN == null && f.effect === "測れない") unknown.push("全部 on の組では測れない（届いたかを数えられない・#2267）");
   else if (f.reachedN == null && (f.effect == null || f.effect === "印なし")) unknown.push("届いたかを数える印が無い");
   return fold(lack, unknown, f.reachedN ? `届いた ${f.reachedN} 問` : "印が立った（効きの判定あり）");
 }
@@ -194,7 +196,7 @@ export function st2CheckOf(f: Pick<OnReadyFacts, "st2">): OnCheck {
 export function effectVerdictOf(o: { fromFile: SwitchEffectV | null | undefined; agg: { verdict: SwitchEffectV; touched: number } | null | undefined; mark: string | null }): SwitchEffectV | null {
   if (o.fromFile) return o.fromFile;
   const a = o.agg;
-  if (a?.verdict === "届いていない" || a?.verdict === "寄せられない") return a.verdict;
+  if (a?.verdict === "届いていない" || a?.verdict === "寄せられない" || a?.verdict === "測れない") return a.verdict;
   if (a?.verdict === "印なし") return o.mark ? null : "印なし";
   if (a) return "まだ少ない";
   return o.mark ? null : "印なし";

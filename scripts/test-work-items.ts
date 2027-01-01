@@ -151,3 +151,31 @@ import { readFileSync as readFs } from "node:fs";
   ok5("今朝の4本は名簿に `name: \"X\"` の形で在る", ["VIEWING_CHECK_OTHER_APPLICATION", "STATION_MAP_SERVE_STATIONS_ONLY", "BRAIN_DEMOTE_WORK_SUPPORT", "SECOND_RANK_DECLINE_CONTINUE"].every((n) => SWITCH_NAME_FORM.test(n) && roster.includes(`name: "${n}"`)));
   console.log(process.exitCode ? "work-items name-switch FAILED" : "work-items name-switch ok 8");
 }
+
+// 2027-01-02 作業員W1（統括役の決め #2267 決め1・#2249 の子）: 閉じた行の名前を開いた行へ移す（--move-switch）・長い next_step の渡し方（--add-line・--next-file）
+import { planMoveSwitch, insertNextLine, addLineRefuse, fileTextOf, MOVE_SWITCH_CLOSED } from "./work-items";
+{
+  const ok6 = (n: string, c: boolean) => { console.log(`${c ? "  ✓" : "  ✗"} ${n}`); if (!c) process.exitCode = 1; };
+  const before = process.exitCode;
+  const row = (id: number, stage: string, switch_name: string | null, next_step: string | null = null) => ({ id, stage, switch_name, next_step });
+  const M = (o: Partial<Parameters<typeof planMoveSwitch>[0]> = {}) => planMoveSwitch({ name: "SAMPLE_SWITCH_NAME", fromId: 10, toId: 20, why: "題に名前のある開いた部品の行", from: row(10, "dropped", "SAMPLE_SWITCH_NAME", "【線】文の線\n[01/01 10:00 W1] 前の進み"), to: row(20, "testing", null), ...o });
+  const m = M();
+  ok6("閉じた行（dropped）→ 開いた行に移す", m.kind === "move" && m.from === 10 && m.to === 20 && m.fromStage === "dropped" && m.toStage === "testing");
+  ok6("閉じた行の注は【線】の行の後（進みの頭）・前の文は残す", m.kind === "move" && m.fromNext === "【線】文の線\n〔SAMPLE_SWITCH_NAME を移した先 #20・題に名前のある開いた部品の行〕\n[01/01 10:00 W1] 前の進み");
+  ok6("出来事は両方の行に（先と元が読める）", m.kind === "move" && m.fromNote.includes("→ #20") && m.toNote.includes("← #10（dropped）"));
+  ok6("done の行からも移す・閉じた段は done と dropped（一生の表と同じ）", M({ from: row(10, "done", "SAMPLE_SWITCH_NAME") }).kind === "move" && [...MOVE_SWITCH_CLOSED].sort().join(",") === "done,dropped");
+  ok6("開いた行の段は on でも移す（閉じたのは done・dropped だけ）", M({ to: row(20, "on", null) }).kind === "move");
+  ok6("断る: --to が閉じている", M({ to: row(20, "done", null) }).kind === "refuse" && M({ to: row(20, "dropped", null) }).kind === "refuse");
+  ok6("断る: --to に別の名前が既にある", (() => { const r = M({ to: row(20, "testing", "OTHER_SWITCH") }); return r.kind === "refuse" && r.why.includes("OTHER_SWITCH"); })());
+  ok6("断る: --from がその名前を持っていない（名前なし・別の名前）", M({ from: row(10, "dropped", null) }).kind === "refuse" && M({ from: row(10, "dropped", "OTHER_SWITCH") }).kind === "refuse");
+  ok6("断る: --from が開いている（開いた行の名前は動かさない）", M({ from: row(10, "testing", "SAMPLE_SWITCH_NAME") }).kind === "refuse");
+  ok6("断る: 訳が無い・2行の訳・同じ行・無い行・名前の形でない", M({ why: " " }).kind === "refuse" && M({ why: "a\nb" }).kind === "refuse" && M({ toId: 10 }).kind === "refuse"
+    && M({ from: null }).kind === "refuse" && M({ to: null }).kind === "refuse" && M({ name: "lower_case" }).kind === "refuse" && M({ name: "" }).kind === "refuse");
+  // 1行足す（【線】の行の後・無ければ頭・空ならその1行）と、ファイルの文
+  ok6("1行足す: 【線】の行の後", insertNextLine("【線】x ≧ 1\n古い行", "新しい行") === "【線】x ≧ 1\n新しい行\n古い行");
+  ok6("1行足す: 【線】が無ければ頭・空ならその1行", insertNextLine("古い行1\n古い行2", " 新しい行 ") === "新しい行\n古い行1\n古い行2" && insertNextLine(null, "一行") === "一行" && insertNextLine("  ", "一行") === "一行");
+  ok6("1行足す: 長い文（2,000字・5行）でも後ろを落とさない", (() => { const long = ["【線】文の線", ...Array.from({ length: 4 }, (_, i) => `[01/0${i + 1} 09:00 W1] ${"進み".repeat(250)}`)].join("\n"); const r = insertNextLine(long, "足した"); return r.length === long.length + "足した".length + 1 && r.endsWith(long.split("\n").slice(-1)[0]) && r.split("\n")[1] === "足した"; })());
+  ok6("1行の口は2行を断る・空は足さない", addLineRefuse("a\nb") !== null && addLineRefuse("  ") === null && addLineRefuse("一行") === null);
+  ok6("ファイルの文: BOM・CRLF・末尾の改行をそろえる（中の改行は残す）", fileTextOf("\uFEFF1行目\r\n2行目\r\n\r\n") === "1行目\n2行目" && fileTextOf("a\rb") === "a\nb");
+  console.log(process.exitCode && process.exitCode !== before ? "work-items move-switch FAILED" : "work-items move-switch ok 15");
+}

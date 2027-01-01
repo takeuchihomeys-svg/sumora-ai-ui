@@ -251,6 +251,16 @@ t("③: 全部 on の組で 届いていない でも、1本ずつの試験で�
   assert.equal(linkCheckOf({ reachHold: null, reachedN: 0, effect: "届いていない" }).state, "lack");
   assert.equal(linkCheckOf({ reachHold: null, reachedN: null, effect: "届いていない" }).state, "lack");
 });
+// 2027-01-02 作業員W1（統括役の決め #2267 決め2）: 測れない（候補の一覧の測れない印の晩だけで印が立たない）は効きなしに数えない＝①③とも 分からない
+t("効きの判定: 測れない は寄せた行のまま・①と③で 分からない（欠けにしない）", () => {
+  const v = effectVerdictOf({ fromFile: null, agg: { verdict: "測れない", touched: 0 }, mark: "m" });
+  assert.equal(v, "測れない");
+  const e = examCheckOf(good({ effect: v }));
+  assert.equal(e.state, "unknown"); assert.match(e.why, /測れない/);
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: null, effect: v }).state, "unknown");
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: 0, effect: v }).state, "lack", "1本ずつの試験で一度も出ないのは今まで通り欠け");
+  assert.equal(linkCheckOf({ reachHold: null, reachedN: 3, effect: v }).state, "ok");
+});
 t("効きの判定の補いは①で 分からない・③で 欠け になる（届いていないを③へ寄せる）", () => {
   const v = effectVerdictOf({ fromFile: null, agg: { verdict: "届いていない", touched: 0 }, mark: "m" });
   assert.equal(examCheckOf({ effectIds: ["q100"], ownerGoldIds: ["q100"], goldShiftIds: [], goldTimedN: 1, effect: v }).state, "unknown");

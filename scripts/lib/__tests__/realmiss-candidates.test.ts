@@ -28,6 +28,18 @@ const c3 = classifyCandidate(ci({ sw: "CRON_ONLY" }), facts())!;
 t("表の試験の道に読むファイルが無い物は入れるが測れない印", c3.cls === "候補" && c3.include && !c3.measured && /測れない（表の試験の道に/.test(c3.why));
 const c4 = classifyCandidate(ci({ sw: "UNREAD", code: null }), facts())!;
 t("コードの既定の読み方が分からない物は入れるが測れない印", c4.include && !c4.measured && /読み方が分からない/.test(c4.why));
+{
+  // 2027-01-02 作業員W1（統括役の決め #2267）: 測れないまま組に入れない名簿（名前を移して候補に戻った5本）。測れる名前・名簿に無い名前は今まで通り
+  const hold = new Map([["UNREAD", "退役の行から開いた行へ名前を移した（作った訳）"], ["BRAIN_X", "名簿にあるが測れる"]]);
+  const u = classifyCandidate(ci({ sw: "UNREAD", code: null, codeWhy: "名前だけ出る" }), facts({ unmeasuredHold: hold }))!;
+  t("#2267: 名簿にあって測れない物は組の外（訳＝名簿の訳＋測れない訳・codeWhy も）", u.cls === "測れない（組の外）" && !u.include && !u.measured && u.why.startsWith("退役の行から開いた行へ") && /測れない（コードの既定の読み方が分からない＝on が効くか不明・名前だけ出る）/.test(u.why));
+  t("#2267: 名簿にあっても測れる物は候補のまま（測れるようになったら戻る）", classifyCandidate(ci({}), facts({ unmeasuredHold: hold }))!.cls === "候補");
+  t("#2267: 名簿に無い測れない物は今まで通り入れる（前から組にいる物を触らない）", classifyCandidate(ci({ sw: "UNREAD", code: null }), facts({ unmeasuredHold: new Map() }))!.include === true);
+  const set = candidatesOf([ci({ sw: "UNREAD", code: null }), ci({})], facts({ unmeasuredHold: hold }));
+  t("#2267: 組の外の物は on に入らず keepOff（両方の組で本番と同じ off）", !set.on.includes("UNREAD") && set.keepOff.includes("UNREAD") && set.on.includes("BRAIN_X") && candTally(set.rows)["外す: 測れない（組の外）"] === 1);
+  const file = JSON.parse(readFileSync("scripts/brain-exam/realmiss-unmeasured-hold.json", "utf8")) as Record<string, string>;
+  t("#2267: 名簿のファイルは5本・訳の無い行が無い", Object.keys(file).filter((k) => !k.startsWith("_")).length === 5 && Object.entries(file).every(([, v]) => String(v).trim().length > 0));
+}
 t("#2265: 読めない訳（スイッチの一生の codeWhy）を測れないの印に添える", /読み方が分からない＝on が効くか不明・名前だけ出る/.test(classifyCandidate(ci({ sw: "UNREAD", code: null, codeWhy: "名前だけ出る" }), facts())!.why));
 t("② 台帳が waiting_owner は竹内さん待ち", classifyCandidate(ci({ ledger: { id: 9, stage: "waiting_owner" } }), facts())!.cls === "竹内さん待ち");
 t("② 次の一手が竹内さんの答え待ち・YUMA で見てから on も竹内さん待ち（済んだ報告は当てない）",

@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  aggregateSwitchEffect, attributableNight, compareGuardsWhy, effectMissGapsOf, EFFECT_MISS_TITLE_HEAD, firedOf, nightEffectOf, switchEffectFlowVerdict, switchEffectFactOf,
+  aggregateSwitchEffect, attributableNight, compareGuardsWhy, effectMissGapsOf, EFFECT_MISS_TITLE_HEAD, firedOf, nightEffectOf, switchEffectFlowVerdict, switchEffectFactOf, unmeasuredOfRows,
   switchEffectGroups, switchEffectLine, switchEffectQualityRows, switchMarkDefOf, SWITCH_EFFECT_MIN_TOUCHED, type EffectNoteLite, type EffectPairLite, type EffectRowLite, type NightEffect, type SwitchEffectRow, type SwitchMarkDef,
 } from "../switch-effect";
 import { buildMissingNights, buildNightFromResults, nightFileOf, readNightEffects, switchEffectFacts, writeVerdictFile } from "../switch-effect-files";
@@ -165,6 +165,30 @@ t("流れの点検と行", () => {
   assert.ok(!rows.some((r) => r.metric === "switch_effect:U"), "触れていない印なしは書かない");
 });
 
+// ⑤b 測れない（2027-01-02 W1・統括役の決め #2267 決め2）: 候補の一覧の測れない印（親 X が off 等）の付いた晩だけで印が立たない物は「届いていない」（効きなし）に数えず別の欄
+t("測れない", () => {
+  const onSw = ["A", "P"];
+  const dP = (sw: string) => (sw === "P" ? { marks: ["mp"], metaKey: null } : defOf(sw));
+  const mk = (day: string, unm: Record<string, string> | null, pOn = false) => nightEffectOf({ night: day, main: note({ label: `rt-main-${day}`, group: "main" }), on: note({ label: `rt-on-${day}`, on: onSw, at: `${day}T14:00:00Z` }),
+    pairs: [{ id: "q1", kind: "miss", move: "良くなった" }], mainRows: [row("q1", {})], onRows: [row("q1", pOn ? { ma: 1, mp: 1 } : { ma: 1 })], defOf: dP, at: `${day}T21:00:00Z`, unmeasured: unm });
+  const um = { P: "測れない（親 X が off）", NOT_IN_GROUP: "測れない（x）" };
+  const n1 = mk("2027-01-01", um), n2 = mk("2027-01-02", um);
+  assert.deepEqual(n1.unmeasured, { P: "測れない（親 X が off）" }, "その晩の全部 on の候補の中の測れない印だけ");
+  assert.equal(mk("2027-01-01", null).unmeasured, undefined, "候補の一覧を読めない晩は欄を付けない");
+  const agg = aggregateSwitchEffect([n1, n2]);
+  const p = agg.rows.find((r) => r.sw === "P")!;
+  assert.equal(p.verdict, "測れない"); assert.match(p.why, /親 X が off/); assert.match(p.why, /効きなしに数えない/);
+  assert.deepEqual([agg.counts["測れない"], agg.counts["届いていない"]], [1, 0]);
+  assert.match(switchEffectLine(agg), /届いていない 0・測れない 1/);
+  assert.equal(aggregateSwitchEffect([n1, mk("2027-01-02", {})]).rows.find((r) => r.sw === "P")!.verdict, "届いていない", "測れた晩が1つでもあれば今まで通り");
+  assert.equal(aggregateSwitchEffect([n1, mk("2027-01-02", null)]).rows.find((r) => r.sw === "P")!.verdict, "測れない", "欄の無い晩（前の控え）は分からない＝数えない");
+  assert.equal(aggregateSwitchEffect([mk("2027-01-01", null)]).rows.find((r) => r.sw === "P")!.verdict, "届いていない", "欄の無い晩だけなら今まで通り");
+  assert.notEqual(aggregateSwitchEffect([mk("2027-01-01", um, true), mk("2027-01-02", um, true)]).rows.find((r) => r.sw === "P")!.verdict, "測れない", "印が立てば効きの判定のまま（印が証拠）");
+  assert.deepEqual(unmeasuredOfRows([{ sw: "P", include: true, measured: false, why: "off・台帳 #1（todo）・測れない（親 X が off）" }, { sw: "Q", include: false, measured: false, why: "測れない（x）" }, { sw: "R", include: true, measured: true, why: "off" }, { sw: "S", include: true, measured: false }]),
+    { P: "測れない（親 X が off）", S: "測れない" }, "組に入った測れない物だけ・訳は「測れない」から後ろ");
+  assert.deepEqual(unmeasuredOfRows(null), {});
+});
+
 // ⑨ 読み書き（一時の置き場で: 結果から晩の控えを作る・窓で読む・判定の控え）
 t("読み書き", () => {
   const dir = mkdtempSync(join(tmpdir(), "swef-"));
@@ -173,7 +197,9 @@ t("読み書き", () => {
     mkdirSync(res, { recursive: true });
     const w = (f: string, o: unknown) => writeFileSync(join(res, f), typeof o === "string" ? o : JSON.stringify(o));
     w("rt-main-1224.realmiss.json", { label: "rt-main-1224", group: "main", half: null, on: [], head: "h", dropFp: "fp", endedAt: "2026-12-24T15:00:00Z", at: "2026-12-24T14:00:00Z" });
-    w("rt-on-1224.realmiss.json", { label: "rt-on-1224", group: "on", half: null, on: ["BRAIN_CHECK_PROMISE_FLOW"], head: "h", dropFp: "fp", endedAt: "2026-12-24T17:00:00Z", at: "2026-12-24T15:30:00Z" });
+    const candF = join(dir, "cand-1224.json"); // 2027-01-02 W1（#2267 決め2）: on の控えの candidates の一覧から測れない印を読む
+    writeFileSync(candF, JSON.stringify({ rows: [{ sw: "BRAIN_CHECK_PROMISE_FLOW", include: true, measured: false, why: "off・測れない（親 X が off）" }] }));
+    w("rt-on-1224.realmiss.json", { label: "rt-on-1224", group: "on", half: null, on: ["BRAIN_CHECK_PROMISE_FLOW"], head: "h", dropFp: "fp", endedAt: "2026-12-24T17:00:00Z", at: "2026-12-24T15:30:00Z", candidates: candF });
     w("rt-on-1224.realmiss-compare.json", { main: "rt-main-1224", at: "2026-12-24T17:00:00Z", all: { stageDiff: [], matMiss: [] }, pairs: [{ id: "q1", kind: "miss", move: "良くなった" }] });
     w("rt-main-1224-m.jsonl", JSON.stringify({ id: "q1", brain: { material_marks: {} } }) + "\n");
     w("rt-on-1224-m.jsonl", JSON.stringify({ id: "q1", brain: { material_marks: { [SWITCH_TARGET_MARK.BRAIN_CHECK_PROMISE_FLOW]: 2 } } }) + "\n");
@@ -181,6 +207,7 @@ t("読み書き", () => {
     w("rt-on-1224r-h1.realmiss-compare.json", { main: "rt-main-1224", pairs: [] });
     const r = buildNightFromResults(res, "rt-on-1224");
     assert.ok("ne" in r && r.ne.night === "2026-12-24" && r.ne.problems[0].sw[0] === "BRAIN_CHECK_PROMISE_FLOW", JSON.stringify(r).slice(0, 200));
+    assert.deepEqual("ne" in r ? r.ne.unmeasured : null, { BRAIN_CHECK_PROMISE_FLOW: "測れない（親 X が off）" }, "候補の一覧の測れない印を晩の控えに");
     const b = buildMissingNights(res, cache);
     assert.deepEqual(b.built, ["rt-on-1224"]); assert.equal(b.skipped[0].label, "rt-on-1224r-h1");
     assert.ok(existsSync(nightFileOf(cache, "rt-on-1224")));

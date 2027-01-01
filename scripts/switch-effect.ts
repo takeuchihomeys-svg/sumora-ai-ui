@@ -39,6 +39,8 @@ function main() {
     for (const r of agg.rows.filter((x) => x.touched > 0 || x.verdict === "寄せられない")) console.log(`  ${r.verdict}｜${r.sw}｜${r.why}`);
     const nr = agg.rows.filter((x) => x.verdict === "届いていない").map((x) => x.sw);
     console.log(`  届いていない ${nr.length}本: ${nr.slice(0, 20).join(",")}${nr.length > 20 ? " ほか" : ""}`);
+    const um = agg.rows.filter((x) => x.verdict === "測れない"); // 2027-01-02 W1（#2267 決め2）: 効きなしに数えない別の欄
+    console.log(`  測れない ${um.length}本（効きなしに数えない）: ${um.slice(0, 12).map((x) => x.sw).join(",")}${um.length > 12 ? " ほか" : ""}`);
     console.log(`  印なし ${agg.counts["印なし"]}本（一番新しい晩の候補）`);
   }
   if (!arg("build") && !flag("build-all") && !flag("show")) console.log("使い方: --build-all ／ --build=<label> ／ --show（頭の説明）");
