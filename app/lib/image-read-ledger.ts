@@ -14,6 +14,8 @@
 // 【置き場】専用の表はまだ無い（設計 scripts/image-read-ledger-migration.sql・竹内さんの OK まで作らない）。
 //   今は ①処理の中の覚え（URL・指紋）②生成ログ aix_generate_log.property_details.ledger（既にある JSONB 列・旧は nano の読みを入れていた）。
 //   送った後の記録は同じ会話の生成ログから URL か指紋で引く。
+//   2027-01-01 訂正（作業員W2・#2223）: 表は 12/03 に image_read_ledgers（URL が鍵・hash の索引・RLS）として作られた（image-ledger-store.ts・先読みの読み）。
+//   上の 10/17 の案（image_read_ledger）は作らない。表を引く側は AIX_LEDGER_CANON（ledger-canon.ts）
 // 【指紋】URL は再アップロードで変わる（設計知見 671821e3）→ 画像の中身の SHA-256 の先頭 32 字。
 // 【線】申込中の会話・線より前は DeepSeek に渡さない（loadDeepseekCutoff・ensureImageDetail と同じ）。こちらが送る資料の画像だけに使う
 // 戻す: IMAGE_READ_LEDGER=off（AIX は台帳を作らない・送った後は今まで通り読む）
@@ -24,6 +26,7 @@ import { JA_KANJI_INSTRUCTION, jaKanji } from "@/app/lib/ja-kanji";
 import { parseLedgerFacts, trimTranscriptRepetition, type LedgerFacts } from "@/app/lib/recommend-fact-guard";
 export { trimTranscriptRepetition };
 import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
+import { ledgerCanonOn, ledgerLookupOrder, tableLedgerUsable } from "@/app/lib/ledger-canon";
 
 export function imageReadLedgerEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return (env.IMAGE_READ_LEDGER ?? "on").trim().toLowerCase() !== "off";
@@ -180,8 +183,34 @@ export function ledgerForStore(l: ImageLedger): ImageLedger {
 
 /** 同じ会話の生成ログから URL か指紋で台帳を引く（無ければ null・読み取りは起こさない） */
 export async function findStoredLedger(opts: { url: string; conversationId?: string | null; hash?: string | null }): Promise<ImageLedger | null> {
-  const mem = memGet(`u:${opts.url}`) ?? memGet(opts.hash ? `h:${opts.hash}` : null);
-  if (mem) return mem;
+  // 2027-01-01 作業員W2（#2223・AIX_LEDGER_CANON 既定 off）: on の時は 覚え→表（URL）→その会話の生成ログ→表（指紋）の順（ledger-canon.ledgerLookupOrder）。
+  //   今までは表（image_read_ledgers・先読みの読み）を見ず、表にだけある台帳（30日 286枚）を送った後の記録が読み直していた。off は 覚え→生成ログ（今まで通り）
+  const on = ledgerCanonOn();
+  for (const from of ledgerLookupOrder(on, !!opts.hash)) {
+    const l = from === "mem" ? memGet(`u:${opts.url}`) ?? memGet(opts.hash ? `h:${opts.hash}` : null)
+      : from === "aix_log" ? await ledgerFromAixLog(opts)
+      : await ledgerFromCanonTable(from, opts);
+    if (!l) continue;
+    if (on && from !== "mem") console.log(JSON.stringify({ tag: "aix-ledger:reuse", from, conversationId: opts.conversationId ?? null }));
+    return l;
+  }
+  return null;
+}
+
+/** 表（image_read_ledgers）から引く（AIX_LEDGER_CANON の時だけ）。別の会話の行は物件の資料の台帳だけ。指紋で当たった別の URL は、その URL でも表に残す（次は URL で引ける） */
+async function ledgerFromCanonTable(from: "table_url" | "table_hash", opts: { url: string; conversationId?: string | null; hash?: string | null }): Promise<ImageLedger | null> {
+  const store = await import("./image-ledger-store");
+  const row = from === "table_url" ? await store.canonRowByUrl(opts.url) : await store.canonRowByHash(opts.hash ?? null);
+  const l = row ? ledgerFromStored(row.ledger) : null;
+  if (!l || !tableLedgerUsable(l, row?.conversation_id ?? null, opts.conversationId ?? null)) return null;
+  const out = l.url === opts.url ? l : { ...l, url: opts.url };
+  memPut(out);
+  if (out !== l) await store.saveLedgerRow(out, opts.conversationId ?? null);
+  return out;
+}
+
+/** その会話の生成ログ（直近40本）から URL か指紋で引く（今までの findStoredLedger の中身） */
+async function ledgerFromAixLog(opts: { url: string; conversationId?: string | null; hash?: string | null }): Promise<ImageLedger | null> {
   if (!opts.conversationId) return null;
   try {
     const { data, error } = await supabase.from("aix_generate_log").select("property_details, created_at")
@@ -226,7 +255,8 @@ export async function loadOrReadLedger(url: string, opts: { conversationId?: str
   const hash = await imageContentHash(url);
   const stored = await findStoredLedger({ url, conversationId: opts.conversationId ?? null, hash });
   if (stored) {
-    if (stored.url !== url) { const copy = { ...stored, url }; memPut(copy); return copy; }
+    // 2027-01-01 作業員W2（#2223・AIX_LEDGER_CANON の時だけ）: 指紋で当たった別の URL の台帳は、この URL でも表に残す（送った後の読み口が URL で引ける）
+    if (stored.url !== url) { const copy = { ...stored, url }; memPut(copy); if (ledgerCanonOn()) await store.saveLedgerRow(copy, opts.conversationId ?? null); return copy; }
     return stored;
   }
   const key = hash ? `h:${hash}` : `u:${url}`;
