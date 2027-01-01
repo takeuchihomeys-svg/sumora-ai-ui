@@ -281,7 +281,7 @@ console.log("■ 種類によらない網（conditionNetsOf・#2217）");
   ];
   t("aixMissLayerOf の網（H8・H2・H1・H3）の当たりと同じ物が同じ順で出る（動きは前と同じ）", xs.every((x) => JSON.stringify(aixMissLayerOf(x).hits.filter((h) => NETS.has(h.layer))) === JSON.stringify(conditionNetsOf(x).hits)));
   t("見ていない層も網の分は同じ", xs.every((x) => JSON.stringify(aixMissLayerOf(x).unseen.filter((u) => NETS.has(u))) === JSON.stringify(conditionNetsOf(x).unseen)));
-  const bl = { empty: ["sentProps", "companyFacts", "propertySearch"], chars: { customerState: 10 }, customerStage: "hearing" };
+  const bl = { empty: ["sentProps", "companyFacts", "propertySearch"], chars: { customerState: 10 } as Readonly<Record<string, number>>, customerStage: "hearing" };
   const cut = (factKinds: string[] | null | undefined, b = bl) => conditionNetsOf({ timing: {}, blocks: b, before: [], factKinds }).hits.filter((h) => h.sub.startsWith("fact_cut:")).map((h) => h.sub);
   t("事実の種類の塊が全部空 → fact_cut:<種類>", JSON.stringify(cut(["money", "property"])) === JSON.stringify(["fact_cut:money", "fact_cut:property"]));
   t("塊の1つに中身があれば切れていない", cut(["money"], { ...bl, empty: ["sentProps"], chars: { companyFacts: 40 } }).length === 0);

@@ -84,7 +84,8 @@ export function weakRecentTail(r: Pick<WeakBridgeRun, "recent" | "recentError" |
   if (r.recentOff) return "・直近の夜の数は止めている（WEAK_BRIDGE_RECENT_COUNTS=off）";
   if (r.recentError) return `・${r.recentError}`;
   if (!r.recent) return "";
-  if (!weakRecentOn(r.recent)) return `・直近${r.recent.days}日の夜の数はまだ無い（夜の入口の記録 0晩）`;
+  const days = r.recent.days; // 型の絞り込み（weakRecentOn は r is WeakRecent）で偽の側が never になるので先に取る（2027-01-01 統括役・tsc）
+  if (!weakRecentOn(r.recent)) return `・直近${days}日の夜の数はまだ無い（夜の入口の記録 0晩）`;
   return `・${weakRecentNote(r.recent)}。直近の多い順: ${r.recent.top.map((x) => `${x.key} ${x.n}回（通算 ${x.occ}回）`).join("・") || "-"}`;
 }
 

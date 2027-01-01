@@ -111,7 +111,7 @@ console.log("■ 本番の1番（層の順・見た層・注）");
   m = keep(prodMissLayerOf(w(), dec(), presses, { table: table(row({ direction: "申込以降" })), tree: thickTree }))!;
   t("申込の後の行は駅を見た（地図の外＝注）・木は見ない", m.notes.includes("after_apply") && !m.unseen.includes("station") && m.unseen.includes("tree"));
   const x = prodMissLayerInputOf(w(), dec({ mm: ["a"] }), presses, { table: table(), tree: thickTree });
-  t("自己申告（mm）は注だけ（印にしない）", x.notes.includes("self_report_mm") && !x.flags.some((f) => f.sub.includes("mm")));
+  t("自己申告（mm）は注だけ（印にしない）", (x.notes ?? []).includes("self_report_mm") && !x.flags.some((f) => f.sub.includes("mm")));
 }
 
 console.log("■ 試験の答案（同じ層・同じ印の名前）");
