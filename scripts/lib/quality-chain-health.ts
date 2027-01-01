@@ -24,6 +24,7 @@ const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) +
 const H_MS = 3_600_000, D_MS = 86_400_000;
 
 /** 点検する夜の台本（metric の頭）。from＝書くはずの最初の晩（晩の鍵・無ければ前の晩も全部見る）＝足した日より前の晩を「書いていない」と数えない */
+// 2027-01-02 作業員W1（台帳 #2252）: NIGHT_JOBS＝毎朝の流れの点検（chainHealth の①）が見る晩の台本の名簿: 台本ごとに quality_daily の metric の頭（re）・持ち主・書くはずの最初の晩（from）を持ち、昨夜（晩の鍵の日か次の日）の行が1本も無い台本を赤（job）にする
 export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp; from?: string }> = [
   { name: "root-cause-diff", owner: "F", re: /^root_layer:/ },
   { name: "brain-dir-loss", owner: "D", re: /^brain_dir_loss:/ },
@@ -77,6 +78,7 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
+// built_off の正本は scripts/work-items.ts（台帳の段。ここは「材料に下げる」等の行の段を「試験待ち」と言う言い方で、字は変えない・2027-01-02 #2252）
 const STAGE_JA: Record<string, string> = { todo: "案", building: "作っている", built_off: "試験待ち", testing: "試験中", passed: "試験済み", on: "段上げ済み", done: "直った", blocked: "止まっている", waiting_owner: "竹内さん待ち", dropped: "やめた" };
 
 // ─── 台帳の口（audit-brain-direction-loss・audit-aix-takeuchi-root の --ledger と ③ が同じ決まりで読む）──────────

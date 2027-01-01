@@ -5,7 +5,7 @@
 //   定義にしない／当たり0は「定義なし」（推測で埋めない）／違う中身が2ファイル以上＝⚠（同じファイルの表と注は1つ）／報告の文の印の拾い方
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { lookupTermInFiles, marksInText, termHitsInFile, termLinesOf, termVerdictOf, TERM_NONE, jaTableBlocks, matchingBrace, commentPartOf, eqDefOf, type CodeFile } from "../term-lookup";
+import { lookupTermInFiles, marksInText, termHitsInFile, termLinesOf, termVerdictOf, TERM_NONE, jaTableBlocks, matchingBrace, commentPartOf, eqDefOf, senseMarksOf, TERM_SWITCH_REGISTRY, type CodeFile } from "../term-lookup";
 import { termCodeFilesOf, termFileSkipped } from "../term-lookup-files";
 import { BOTH_SKIP_JA } from "../map-tree-both-hit";
 
@@ -160,6 +160,61 @@ t("空の名前・空のファイルは何も返さない", () => {
   assert.deepEqual(termHitsInFile("", "a.ts", "x"), []);
   assert.deepEqual(termHitsInFile("x", "a.ts", ""), []);
   assert.equal(termVerdictOf("x", []).state, "none");
+});
+
+// 2027-01-02 作業員W1（#2252 ② ア）: 「名前 の正本は <ファイル>」と「名前 の別の意味: 一言」の印
+t("② ア 印の読み: 注の行だけ・名前の後の「の正本は <ファイル>」「の別の意味: 一言」", () => {
+  assert.deepEqual(senseMarksOf("foo_bar", `// foo_bar の正本は scripts/lib/a.ts（段）\nconst x = 1;`), { canon: "scripts/lib/a.ts" });
+  assert.deepEqual(senseMarksOf("foo_bar", `// foo_bar の別の意味: 決めの状態（段ではない）`), { sense: "決めの状態（段ではない）" });
+  assert.deepEqual(senseMarksOf("foo_bar", `const s = "foo_bar の正本は scripts/lib/a.ts";`), {}, "文字の中は印にしない（注だけ）");
+  assert.deepEqual(senseMarksOf("foo_bar", `// xfoo_bar の正本は scripts/lib/a.ts`), {}, "名前の境目");
+  assert.deepEqual(senseMarksOf("foo_bar", `// foo_bar の正本は どこか`), {}, "ファイルの形でない指し先は読まない");
+});
+
+const CF = (file: string, text: string): CodeFile => ({ file, text });
+t("② ア 数え: 正本を指す言い方の違いは1つ・別の意味の印つきは ◇・印の無い割れだけ ⚠・指し先に当たりが無いと ⚠", () => {
+  const canon = CF("scripts/lib/a.ts", `export const STAGE_JA = { foo_bar: "作った（off）" };`);
+  const same = CF("scripts/lib/b.ts", `// foo_bar の正本は scripts/lib/a.ts（言い方の違い）\nexport const X_JA = { foo_bar: "作った・off" };`);
+  const other = CF("scripts/lib/c.ts", `// foo_bar の別の意味: 決めの状態（段の foo_bar ではない）\nexport const Y_JA = { foo_bar: "作ったが止めたまま" };`);
+  const toOther = CF("scripts/lib/d.ts", `// foo_bar の正本は scripts/lib/c.ts\nexport const Z_JA = { foo_bar: "作ったまま off" };`);
+  const bare = CF("scripts/lib/e.ts", `export const W_JA = { foo_bar: "試験待ち" };`);
+  const v1 = termVerdictOf("foo_bar", lookupTermInFiles("foo_bar", [canon, same]));
+  assert.equal(v1.state, "found"); assert.equal(v1.senses, 1); assert.equal(v1.pointed, 1);
+  assert.ok(!termLinesOf(v1).some((l) => l.includes("⚠")), termLinesOf(v1).join("\n"));
+  const v2 = termVerdictOf("foo_bar", lookupTermInFiles("foo_bar", [canon, same, other, toOther]));
+  assert.equal(v2.state, "found"); assert.equal(v2.senses, 2); assert.equal(v2.labeled, 1);
+  const l2 = termLinesOf(v2, { max: 10 });
+  assert.ok(l2[0].startsWith("■ foo_bar＝作った（off）（scripts/lib/a.ts:1"), l2[0]);
+  assert.ok(l2.some((l) => l.startsWith("  ◇ 同じ名前で意味が 2 通り")), l2.join("\n"));
+  assert.ok(l2.some((l) => l.includes("scripts/lib/d.ts") && l.includes("→ 正本 scripts/lib/c.ts")));
+  const v3 = termVerdictOf("foo_bar", lookupTermInFiles("foo_bar", [canon, same, other, bare]));
+  assert.equal(v3.state, "many", "印の無い割れ（a と e）は ⚠ のまま");
+  assert.ok(termLinesOf(v3).some((l) => l.startsWith("  ⚠ 同じ名前で定義が") && l.includes("foo_bar の正本は")));
+  const v4 = termVerdictOf("foo_bar", lookupTermInFiles("foo_bar", [canon, CF("scripts/lib/f.ts", `// foo_bar の正本は scripts/lib/none.ts\nexport const V_JA = { foo_bar: "作った・off" };`)]));
+  assert.deepEqual(v4.badCanon, ["scripts/lib/f.ts→scripts/lib/none.ts"]);
+  assert.ok(termLinesOf(v4).some((l) => l.startsWith("  ⚠ 正本の指す先に定義が無い")));
+});
+
+t("② ア スイッチ: 段の名簿の行の注は、ほかに定義がある時は控え（同じスイッチ）・名簿にしか無い時は定義", () => {
+  const reg = CF(TERM_SWITCH_REGISTRY, `  { name: "FOO_SW", defaultStage: { kind: "off" } }, // 2026-12-28: 並べ替えた意見を使う`);
+  const mod = CF("app/lib/foo-sw.ts", `// app/lib/foo-sw.ts — 近い番を並べ直す\n//   FOO_SW  使う（並べ替えた意見を材料に）`);
+  const v = termVerdictOf("FOO_SW", lookupTermInFiles("FOO_SW", [reg, mod]));
+  assert.equal(v.state, "found", JSON.stringify(v.hits));
+  assert.equal(termVerdictOf("FOO_SW", lookupTermInFiles("FOO_SW", [reg])).state, "found");
+});
+
+t("② ア 実物: built_off（段・決めの状態・地図の軸の印・出どころの4つ）・no_decision（3つ）・turn_at（1つ）が ⚠ でなく ◇ か1つ", () => {
+  const b = termVerdictOf("built_off", lookupTermInFiles("built_off", repo));
+  assert.equal(b.state, "found", termLinesOf(b, { max: 20 }).join("\n"));
+  assert.equal(b.senses, 4); assert.equal(b.labeled, 3);
+  assert.ok(termLinesOf(b)[0].includes("scripts/work-items.ts"), "頭の1行は台帳の段の正本");
+  const d = termVerdictOf("no_decision", lookupTermInFiles("no_decision", repo));
+  assert.equal(d.state, "found"); assert.equal(d.senses, 3);
+  assert.ok(termLinesOf(d)[0].includes("app/lib/miss-layer.ts"));
+  const ta = termVerdictOf("turn_at", lookupTermInFiles("turn_at", repo));
+  assert.equal(ta.state, "found"); assert.equal(ta.senses, 1);
+  assert.ok(termLinesOf(ta)[0].includes("app/lib/conductor-turn-vectors.ts"));
+  for (const x of [b, d, ta]) assert.deepEqual(x.badCanon, []);
 });
 
 console.log(`term-lookup: ${n} 件 OK`);

@@ -199,6 +199,8 @@ function toWorkItem(i: { kind: string; key: string; cat: Cat; line: string; reas
       commits: r.commit_ref ? [r.commit_ref] : [],
     };
   }
+  // 2027-01-02 作業員W1（#2252 ② D）: 出どころの built_off＝作ったのに既定 off か shadow のスイッチ（この棚卸しの②）から作った台帳の行（work_items.origin）
+  // built_off の別の意味: 台帳の出どころ（origin）。台帳の段の built_off（scripts/work-items.ts）ではない（origin が built_off でも段は動く）
   const { sw, ex } = i.src;
   const t = `${sw.name} ${sw.note} ${sw.subject}`;
   const last = ex?.[0];

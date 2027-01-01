@@ -54,6 +54,7 @@ const rd = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(f,
     { id: "foundation_full", ja: "土台の欄", value: q["found:full"]?.value ?? null, total: q["found:full"]?.n ?? null, better: "up", goal: "全部の土台の欄がそろう" },
     { id: "duty_reflect", ja: "受け持ちの反映", value: q["core:conductor_duty:reflect"]?.value ?? null, total: q["core:conductor_duty:reflect"]?.n ?? null, better: "up", goal: "全部の土台が反映まで" },
     { id: "scene_rule_gap", ja: "場面の決まりの空き", value: q["found:scene_rule_gap"]?.value ?? null, total: null, better: "down", goal: "0", extra: q["found:scene_rule_gap"]?.n != null ? `（欄 ${q["found:scene_rule_gap"].n}${waitingOwner != null ? `・竹内さんの決め待ちの台帳 ${waitingOwner}` : ""}）` : undefined },
+    // built_off の正本は scripts/work-items.ts（台帳の段 built_off の行の数・2027-01-02 #2252）
     { id: "built_off", ja: "作り終えて off", value: builtOff, total: null, better: "down", goal: "試験待ちだけ" },
     { id: "gaps_not_fixed", ja: "直っていない穴", value: gi?.notFixed ?? null, total: null, better: "down", goal: "0" },
     { id: "domain_reached", ja: "分野の目標（仮）", value: domTotal ? dr.reached.length : null, total: domTotal || null, better: "up", goal: "全分野が目標の線", extra: dr.notReached.length ? `（遠い順: ${dr.notReached.slice(0, 3).map((x) => x.domain).join("・")}）` : undefined },

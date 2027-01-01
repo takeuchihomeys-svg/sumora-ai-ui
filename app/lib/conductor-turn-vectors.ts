@@ -127,6 +127,7 @@ export function hitsOf(actual: TurnActual, watch: { brainMode: string | null; br
 export type TurnVectorRow = {
   source_key: string; source: "messages" | "watch"; conversation_id: string; property_customer_id: string | null;
   scene: string; stage: string | null; situation: string; fp: string[]; actual: TurnActual; hits: Record<string, boolean>;
+  // 2027-01-02 作業員W1（#2252）: turn_at＝竹内さん（こちら）の送信の直前に続けて来たお客様の通の塊の、最初の通の時刻（作る所は app/lib/conductor-turn-vectors-server.ts の turnAt）
   writer: "takeuchi" | "employee" | "unknown"; turn_at: string;
 };
 export function turnVectorRow(o: {

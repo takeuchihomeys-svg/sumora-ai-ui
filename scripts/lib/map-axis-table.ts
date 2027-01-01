@@ -321,6 +321,7 @@ export const MARK_WHY_ORDER: readonly MarkWhy[] = ["seen", "up_but_zero", "built
 export const MARK_WHY_JA: Readonly<Record<MarkWhy, string>> = {
   seen: "本番で出ている",
   up_but_zero: "段は上がっているのに出ていない（その駅の番が無い・YUMA だけの段・書き手の印のどれか＝持ち主が確かめる）",
+  // built_off の別の意味: 地図の軸の印の訳（スイッチのコードの既定が off で段の表に行が無い）。台帳の段の built_off（scripts/work-items.ts）ではない・2027-01-02 #2252
   built_off: "作ったまま off（コードの既定 off・段の表に行なし）",
   env_only: "段の名簿の外（env だけで入る・段の表で上げられない）で出ていない",
   no_switch: "印を出すスイッチが名簿に無いまま出ていない",
