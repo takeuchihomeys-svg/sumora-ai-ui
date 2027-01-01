@@ -28,7 +28,7 @@ export const PANEL_PHASE_WORDS = panelPhaseWords();
 const RAW_PHASE_JA: Record<string, string> = {
   handoff: "客完了→次のお客さんへ",
   ready_next: "客完了→次のお客さんへ",
-  list_done: "物件取得完了",
+  list_done: "物件送付完了",
   clear: PANEL_PHASE_WORDS.reset.now,
   next_clear: PANEL_PHASE_WORDS.reset.now,
   fill: PANEL_PHASE_WORDS.fill.now,
@@ -95,6 +95,26 @@ function playbookMove(m: string): string {
   if (/外す|外して|物件取得完了/.test(t)) return PANEL_PHASE_WORDS.done.next;
   if (/新しいお客さんの条件|条件を1つ/.test(t)) return PANEL_PHASE_WORDS.reset.next;
   return t;
+}
+
+/**
+ * ★ 2.8.402 竹内さん「全部完了した後も『物件取得してる最中』が出る・検索完了後も『条件を入れている最中』が出る」:
+ *   動きは合っていても、最終客（nextName なし・第2希望でない）に「次のお客さんへ／次へ／次客へ／新しいお客さん」
+ *   のつぎ文言が遅れて届くと、全員完了の表示（nextMove=一括完了）を潰していた。
+ *   → その文言を「一括完了」に読み替える（動きは変えず、表示だけ全員完了へ揃える）。
+ */
+export function guardBulkNextMove(
+  nm: string | null | undefined,
+  nextName?: string | null,
+  nextIsTier2?: boolean | null,
+): string {
+  const n = String(nm || "");
+  if (!n) return n;
+  if (/一括完了|第2希望|希望が完了/.test(n)) return n;
+  if (nextIsTier2) return n;
+  if (nextName) return n;
+  if (/次のお客さん|次客|客切替|新しいお客さん|次へ|リセットで空にして次/.test(n)) return "一括完了";
+  return n;
 }
 
 export type BulkPanelGraspInput = {

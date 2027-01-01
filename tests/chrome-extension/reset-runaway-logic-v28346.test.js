@@ -41,6 +41,10 @@ assert(
   "いま=物件取得 → post",
 );
 assert(
+  looks({ axlx_bulk_grasp: { currentAction: "物件送付中" } }) === true,
+  "いま=物件送付 → post",
+);
+assert(
   looks({ axlx_bulk_grasp: { currentAction: "リセットを押す最中" } }) === false,
   "いま=リセット押す → 拒否しない（載せてもよい）",
 );

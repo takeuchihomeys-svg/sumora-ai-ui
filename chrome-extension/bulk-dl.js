@@ -1586,7 +1586,7 @@
           list_start: "並べ替えor物件取得",
           before_next: "次ページを押す",
           after_next: "一覧照合→物件取得",
-          handoff: (_bulkGraspState && _bulkGraspState.nextIsTier2) ? "リセットで空にして第2希望へ" : "リセットで空にして次のお客さんへ",
+          handoff: (_bulkGraspState && _bulkGraspState.nextIsTier2) ? "リセットで空にして第2希望へ" : ((_bulkGraspState && _bulkGraspState.nextName) ? "リセットで空にして次のお客さんへ" : "一括完了"),
         };
         var _listDone = {
           list_start: "一覧の手順×画面照合完了",
@@ -2593,7 +2593,8 @@
         // ★ 2.8.360: 0件のあと「次客へ」だけ先に出さない。いま＝リセットを押す最中まで落とす
         //   旧は「検索結果0件→客完了→リセットへ」＋つぎ＝次客で、リセット押す／空確認が独立把握にならず詰まった（櫻井 0棟0戸）
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
+        // ★ 2.8.401: 最終客（nextName なし）は「次へ」でなく「一括完了」を残す（全員完了の表示を潰さない）
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : (_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了");
         _bulkGraspState.taskNow = "";
         _bulkGraspState.waitingFor = "リセット";
         _bulkGraspState.lastDone = "検索結果0件・物件なし";
@@ -3827,6 +3828,25 @@
    * ★ 2.8.228: task_now（間取外:2LDK 等）も枠へ
    * ★ 2.8.229: axlx-task-grasped（検索の search_grasped と同型・次タスク移行のAPI把握）
    */
+  /**
+   * ★ 2.8.402: 最終客（nextName なし・第2希望でない）に届いた「次のお客さんへ／次へ／次客へ／新しいお客さん」
+   *   のつぎ文言は、一括の最後の「一括完了」に読み替える（動きは変えず、表示だけ全員完了へ揃える）。
+   */
+  function _guardBulkNextMove(nm) {
+    var st = _bulkGraspState || {};
+    var G = window.AxlxBulkPanelGrasp;
+    if (G && typeof G.guardBulkNextMove === "function") {
+      return G.guardBulkNextMove(nm, st.nextName, st.nextIsTier2);
+    }
+    // 写しが届かない時の保険（bulk-panel-grasp.ts と同じ形）
+    var n = String(nm || "");
+    if (!n) return n;
+    if (/一括完了|第2希望|希望が完了/.test(n)) return n;
+    if (st.nextIsTier2) return n;
+    if (st.nextName) return n;
+    if (/次のお客さん|次客|客切替|新しいお客さん|次へ|リセットで空にして次/.test(n)) return "一括完了";
+    return n;
+  }
   window.addEventListener("message", function (e) {
     try {
       if (!e.data) return;
@@ -3862,8 +3882,14 @@
       }
       if (e.data.from === "axlx-now-action") {
         // ★ 2.8.348: 把握 null のまま代入すると握りつぶされ、いまだけ一覧件数に落ちる
-        // ★ 2.8.369: 0件後の「次客へ切り替える」「物件取得最中」でリセット把握を潰さない
+        // ★ 2.8.369: 0件後の「次客へ切り替える」「物件送付中」でリセット把握を潰さない
         var _na = String(e.data.currentAction || "").slice(0, 28);
+        // ★ 2.8.402: 検索後〜物件取得（post-search）の間に届いた条件入れの「いま」は、
+        //   結果ページへの遷移で遅れて来た fill の残り。物件取得中の表示を潰さない。
+        if (/条件を入れ|新しい条件を/.test(_na) && _isPostSearchFlowNow()) {
+          try { _liveDlStep("now_post_search_fill_block", ("now_action " + _na).slice(0, 40)); } catch (_) {}
+          return;
+        }
         if (_resetGraspLock && !_actionLooksResetChain(_na) && !/条件を入れ|検索を押す/.test(_na)) {
           try { _liveDlStep("now_lock_reset_block", ("now_action " + _na).slice(0, 40)); } catch (_) {}
           return;
@@ -3886,7 +3912,7 @@
                 _liveDlStep("list_page_one_only", "パネル次=次ページ拒否・1ページのみ");
               }
             } catch (_) {}
-            g.nextMove = nmA;
+            g.nextMove = _guardBulkNextMove(nmA);
           }
         });
         return;
@@ -3919,7 +3945,7 @@
                 _liveDlStep("list_page_one_only", "task次=次ページ拒否・1ページのみ");
               }
             } catch (_) {}
-            g.nextMove = nmT;
+            g.nextMove = _guardBulkNextMove(nmT);
           }
         });
         return;
@@ -3954,7 +3980,7 @@
                 _liveDlStep("list_page_one_only", "grasped次=次ページ拒否・1ページのみ");
               }
             } catch (_) {}
-            g.nextMove = nmG;
+            g.nextMove = _guardBulkNextMove(nmG);
           }
           if (e.data.phase) g.loopPhase = String(e.data.phase).slice(0, 20);
           if (e.data.clearMethods) g.clearMethods = e.data.clearMethods;
@@ -4036,7 +4062,8 @@
       // 客完了の言葉（客完了→リセットへ）ではリセット押す最中を戻さない
       if (k === "done") {
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
+        // ★ 2.8.401: 最終客（nextName なし）は「次へ」でなく「一括完了」を残す（全員完了の表示を潰さない）
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : (_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了");
         _bulkGraspState.taskNow = "";
         _bulkGraspState.waitingFor = "リセット";
         _applyBulkGrasp(_bulkGraspState);
@@ -4077,7 +4104,8 @@
       if (/リセットを押す|リセット後|空を確か|空確認後|条件を読み直/.test(act0)) return false;
       if (/^(search_to_sort|sort_lag|sort_resume_lag|acquire_after_search)$/.test(wid0)) return true;
       // ★ 2.8.359: 本番は「物件を取得している最中」。を入りも門に当てる
-      if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|印刷用PDF|全部送付/.test(act0)) return true;
+      // ★ 2.8.400: パネル list 段の「いま」＝「物件送付中」も門に当てる
+      if (/検索後|結果表示を待|並べ替え|物件を?取得|取得している|物件送付|印刷用PDF|全部送付/.test(act0)) return true;
       return false;
     } catch (_) { return false; }
   }
@@ -4118,7 +4146,8 @@
       if (_bulkGraspState && Number(_bulkGraspState.total) > 0) {
         // ★ 2.8.360: 「客完了→リセットへ」だと次客把握だけ先に見えて、押す最中が欠ける。いま＝リセットを押す最中に揃える
         _bulkGraspState.currentAction = _panelWord("reset", "now") || _bulkGraspState.currentAction;
-        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : "空を確かめてから次へ";
+        // ★ 2.8.401: 最終客（nextName なし）は「次へ」でなく「一括完了」を残す（全員完了の表示を潰さない）
+        _bulkGraspState.nextMove = _bulkGraspState.nextIsTier2 ? "空を確かめてから第2希望へ" : (_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了");
         _bulkGraspState.waitingFor = "リセット";
         _bulkGraspState.taskNow = "";
         _applyBulkGrasp(_bulkGraspState);
@@ -4281,7 +4310,7 @@
     reset_insure: "リセット保険の待ち",
     reset_hidden: "タブ非表示のためリセット待ち",
     search_to_sort: "検索後、結果表示を待っている最中",
-    sort_lag: "", // → _panelWord("list","now") 押したあと＝物件取得
+    sort_lag: "", // → _panelWord("list","now") 押したあと＝物件送付
     sort_resume_lag: "", // → _panelWord("list","now")
     acquire_after_search: "検索後、物件取得の開始を待っている",
     api_reload: "条件をAPIから読み直している最中",
@@ -4307,7 +4336,7 @@
       // ★ 2.8.337: 非表示リセット待ちを API読込などで上書きしない（画面は0件のまま・押せていない）
       if (String(_waitIdNow || "") === "reset_hidden" && String(id) !== "reset_hidden") return false;
       // ★ 2.8.369: 0件／客完了後のリセット把握を、並べ替え後の物件取得待ちで潰さない
-      if (_resetGraspLock && /物件取得|並べ替え|検索後|結果表示/.test(n) && !_actionLooksResetChain(n)) return false;
+      if (_resetGraspLock && /物件取得|物件送付|並べ替え|検索後|結果表示/.test(n) && !_actionLooksResetChain(n)) return false;
       var cur = String(_bulkGraspState.currentAction || "");
       if (cur === n) return false;
       _bulkGraspState.currentAction = n;
@@ -4383,7 +4412,7 @@
   function _apiHandoffAlreadyPast() {
     try {
       var act = String((_bulkGraspState && (_bulkGraspState.currentAction || _bulkGraspState.taskNow)) || _nowTextRaw || "");
-      return /条件をAPIから読み直|条件を1つずつ|検索を押|並べ替え|物件取得|印刷用PDF|一括完了/.test(act);
+      return /条件をAPIから読み直|条件を1つずつ|検索を押|並べ替え|物件取得|物件送付|印刷用PDF|一括完了/.test(act);
     } catch (_) { return false; }
   }
   function _kickApiHandoff(why) {
@@ -4694,7 +4723,7 @@
         try {
           if (!_bulkGraspState || !(Number(_bulkGraspState.total) > 0)) return;
           var act = String(_bulkGraspState.currentAction || _nowTextRaw || "");
-          if (!/全部送付済み|物件取得最中/.test(act)) return;
+          if (!/全部送付済み|物件送付中/.test(act)) return;
           if (!_pressNoteSaysNextPressed()) return;
           _announcePhase("next_page", "next_soft");
           try { _liveDlStep("now_next_soft_sync", "次へ把握あり約" + Math.round(ms / 1000) + "秒→next_page " + String(why || "").slice(0, 16)); } catch (_) {}
@@ -7689,7 +7718,7 @@
       var cur = String(bg.currentName || "").slice(0, 16) || "-";
       var nxt = String(bg.nextName || "").slice(0, 16);
       var nextWord = bg.nextIsTier2 ? "第2希望" : (nxt || "判断中");
-      var moveWord = bg.nextIsTier2 ? "リセットで空にして第2希望へ" : "リセットで空にして次へ";
+      var moveWord = bg.nextIsTier2 ? "リセットで空にして第2希望へ" : (nxt ? "リセットで空にして次へ" : "一括完了");
       var pos = "";
       try {
         if (bg.index != null && bg.total) pos = "（" + bg.index + "/" + bg.total + "）";

@@ -1,9 +1,9 @@
 {
-  "at": "2026-12-20T09:35:25.763Z",
+  "at": "2027-01-01T11:54:20.080Z",
   "scope": "itandi",
-  "row_id": 3172,
-  "rules_v": "d4cf95c8",
+  "row_id": 3379,
+  "rules_v": "bc879d6e",
   "rules_n": 17,
-  "generated_at": "2026-12-20T09:35:25.390Z",
+  "generated_at": "2027-01-01T11:54:19.740Z",
   "next": "拡張≥2.8.206再読込→自動1回→check-playbook-reflect（rv一致・read≥1）"
 }

@@ -27,6 +27,10 @@ console.log("■ 値の判定（手順から外すもの）");
   ok("飾り（左の・｜タグ）を落としてから判定", isPlaybookValue("左の大阪市西区｜label.one_city") && !isPlaybookValue("左の確定してリストへ｜span"));
   ok("末尾が区でも『設定・リスト・絞り込み』を含むのは値ではない", !isPlaybookValue("駅の設定へ進む") && !isPlaybookValue("区の絞り込み"));
   ok("金額・割合の選択肢は値（実データ: 初回総賃料50％月額1.5％）", isPlaybookValue("エステム保証初回総賃料50％月額1.5％") && isPlaybookValue("賃料10万円"));
+  // 実データ（station 場面の label.one_line）: 沿線名（〜線）は値。飾り・路線名が混ざっていても外す
+  ok("沿線名は値（大阪市高速軌道中央線・大阪環状線・大阪モノレール彩都線）", isPlaybookValue("大阪市高速軌道中央線") && isPlaybookValue("大阪環状線") && isPlaybookValue("大阪モノレール彩都線"));
+  ok("沿線名は飾り（左の・｜label.one_line）を落として値", isPlaybookValue("左の大阪市高速軌道中央線｜label.one_line") && isPlaybookValue("大阪市高速軌道千日前線｜label.one_line"));
+  ok("駅名（〜駅）は値ではなく、欄の語（駅の設定へ進む）も値ではない", !isPlaybookValue("中津駅") && !isPlaybookValue("駅の設定へ進む"));
 }
 
 console.log("■ 欄の名前（人が読む形・連続の畳み）");
@@ -40,6 +44,8 @@ console.log("■ 欄の名前（人が読む形・連続の畳み）");
   ok("間取りの値を外し、同じ欄の連続は1つにする", d.steps.join(" > ") === "賃料（下限） > 間取りの欄（チェック）", d.steps.join(" > "));
   const u = normalizePlaybookSteps(["所在地絞り込み＋", "千林", "city_code[]"]);
   ok("分からない名前は『未分類』として残す（黙って消さない）", u.steps.some((s) => s.startsWith("未分類")) && u.unknown.length === 1, u.steps.join(" > "));
+  const st = normalizePlaybookSteps(["沿線・駅絞り込み＋", "布施｜label.one_station", "station_id[]", "駅の設定へ進む"]);
+  ok("駅名（〜駅で終わらない「布施」）はタグで値と判定し『未分類』に出さない", !st.steps.some((s) => /布施/.test(s)) && st.unknown.length === 0 && st.values_dropped === 1, st.steps.join(" > ") + " / values=" + st.values_dropped);
 }
 
 console.log("■ 場面の手順（束の scene_flows から）");
@@ -101,6 +107,17 @@ console.log("■ 足りない場面・迷い・薄さ・分からない欄（gap
   ok("学んでいない場面は gaps に文で残す", pb.gaps.some((g) => /まだ学んでいない場面/.test(g)));
   const u = buildPlaybook({ scene_flows: [{ scene: "area", runs: 4, ops: 9, steps: ["千林", "city_code[]"], variants: 1 }] });
   ok("分からない欄が gaps に出る", u.gaps.some((g) => /欄の名前が分からないもの（千林）/.test(g)), u.gaps.join(" / "));
+}
+
+console.log("■ 順番の型の数（variant_types）: 値の違いだけで型が同じなら抜けに数えない");
+{
+  const base = { scene: "area", runs: 6, ops: 81, steps: ["所在地絞り込み＋", "city_code[]", "確定してリストへ"], variants: 4 };
+  const many = buildPlaybook({ scene_flows: [{ ...base, variant_types: 3 }] });
+  ok("型が複数なら本当の揺れを出す", many.gaps.some((g) => /順番4通り・値の違いを除くと3通り/.test(g)), many.gaps.join(" / "));
+  const one = buildPlaybook({ scene_flows: [{ ...base, variant_types: 1 }] });
+  ok("型が1つなら順番の抜けに出さない（値の違いだけ）", !one.gaps.some((g) => /順番4通り/.test(g)), one.gaps.join(" / "));
+  const oldB = buildPlaybook({ scene_flows: [{ ...base }] });
+  ok("型の数が無い旧い束は従来どおり未確定と書く", oldB.gaps.some((g) => /順番4通り（区名・間取りなど値の違いを含む数/.test(g)), oldB.gaps.join(" / "));
 }
 
 console.log("■ 手順の長さの上限");

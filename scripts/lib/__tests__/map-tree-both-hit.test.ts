@@ -497,6 +497,9 @@ t("朝の行に会話 id と本文が出ない・数が出る", () => {
   assert.ok(!/cv[a-z]+\d/.test(s), "会話 id の頭が出ない");
   assert.ok(!s.includes("作り文") && !s.includes("最大限割引の御見積書"), "本文・テンプレの名前が出ない");
   assert.ok(s.includes(`数えた番 ${x.link.measured}`));
+  // 2027-01-01 作業員W1（#2248 ④）: 数えない理由は札の字だけでなく定義を並べる（01/01 22時台に no_plan を「地図の木の計画が無い」と読み違えた）
+  assert.ok(s.includes("no_plan＝判断の記録（brain_decision_logs.digest）に返信と AIX の組（tm）が無い・11/17 まで（古い判断） 1"), "no_plan の定義が朝の行に出る");
+  assert.ok(!/(^|・|（)no_plan \d/.test(s), "札の字だけの no_plan N を出さない");
   assert.ok(s.includes("返信＋AIX estimate_sheet"));
   assert.ok(s.includes("AIX は後（2段） 1"));
   assert.ok(s.includes("組の表の役目が竹内さんと同じ（digest.cmb）33.3%（3）"), "組の表の役目の数（字は出さない）");

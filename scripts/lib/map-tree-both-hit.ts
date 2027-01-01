@@ -13,7 +13,7 @@
 //      ブレインの組み合わせ＝見張りの行の decision_id → brain_decision_logs.digest.tm（two_message_plan_digest・「three:R>A>T」の形・CONDUCTOR_COMBINE）。
 //      12/28 昼に DB で確かめた: tm は 11/18 から全部の判断にある（11/17 までは 0）＝ブレインには「返信＋AIX」を1つの組で出す記録が既にある
 //      （見張りの brain_reply_mode は auto_reply か aix の2つだけだが、組は digest に残っている）。14日の aix の判断 207 のうち AIX だけ（single:A・aix_first:A>A）110・返信かテンプレと組む 97。
-//      例外（数えない理由・番ごとに1つ）: no_decision＝見張りの行に判断の id が無い／no_plan＝その判断に tm が無い（11/17 まで・古い判断）／
+//      例外（数えない理由・番ごとに1つ）: no_decision＝見張りの行に判断の id が無い／no_plan＝判断の記録（brain_decision_logs.digest）に返信と AIX の組（tm）が無い・11/17 まで（古い判断・「地図の木の計画」ではない）／
 //      plan_route_mismatch＝ブレインの道（AIX か返信か）と組の字が合わない（組に A があるのに道が返信 等）／no_shape＝表の行に竹内さんの型が無い／
 //      shape_no_aix＝竹内さんの型に A が無い（返信＋AIX の札なのに型が R だけ）。W1 が数えない番（結べない・木の外・試し）はここでも数えない。
 //   ③ 入れ物: 4段目の札 both:<種類>（W1 の木の keys[3] の最後の段・map-tree-key.MAP_TREE_BOTH）ごとと、4段目の節の鍵（keys[3]）ごとに数える＝W1 の節の鍵と同じ字で横に並べられる。
@@ -184,6 +184,16 @@ export function bothNearOf(pool: readonly BothNearRow[], at: { conv: string; atM
 /** ⓪ の見込みの元の鍵（3段目の節×AIX の種類） */
 const nearPoolKey = (k3: string, aix: string): string => `${k3}\u0000${aix}`;
 export type BothSkip = "no_decision" | "no_plan" | "plan_route_mismatch" | "no_shape" | "shape_no_aix";
+// 2027-01-01 作業員W1（台帳 #2248・KB 76e13454）: 01/01 22時台に朝の行の「no_plan 170」を、コードを読まずに「地図の木の計画が無い」と報告した
+//   （plan＝two_message_plan_digest の tm・返信と AIX の組）。札の字だけを出すと読み違える＝朝の行に定義を並べ、言葉の正本引き（scripts/term.ts）もこの表を引く。
+/** 数えない理由の定義（正本・朝の行と scripts/term.ts が読む） */
+export const BOTH_SKIP_JA: Readonly<Record<BothSkip, string>> = {
+  no_decision: "見張りの行に判断の id が無い",
+  no_plan: "判断の記録（brain_decision_logs.digest）に返信と AIX の組（tm）が無い・11/17 まで（古い判断）",
+  plan_route_mismatch: "ブレインの道（AIX か返信か）と組（tm）の字が合わない（組に A があるのに道が返信 等）",
+  no_shape: "表（conductor_turn_vectors）の行に竹内さんの型（actual.shape）が無い",
+  shape_no_aix: "竹内さんの型に A が無い（返信＋AIX の札なのに型が R だけ）",
+};
 /** 外れの段（順に行う手の順: 判断 → この番に AIX を置いたか → 種類 → 役目） */
 export type BothStage = "judge" | "two_stage" | "kind" | "role";
 export const BOTH_STAGES: readonly BothStage[] = ["judge", "two_stage", "kind", "role"];
@@ -428,7 +438,7 @@ export function bothNearLineOf(a: BothHitCell): string {
 /** 朝の行・報告の行（数だけ・会話 id も本文も出さない） */
 export function bothHitLinesOf(h: BothHit): string[] {
   const l = h.link, a = h.all;
-  const sk = Object.entries(l.skipped).sort((p, q) => (q[1] ?? 0) - (p[1] ?? 0) || cmp(p[0], q[0])).map(([k, v]) => `${k} ${v}`).join("・");
+  const sk = Object.entries(l.skipped).sort((p, q) => (q[1] ?? 0) - (p[1] ?? 0) || cmp(p[0], q[0])).map(([k, v]) => `${k}＝${BOTH_SKIP_JA[k as BothSkip] ?? "定義なし"} ${v}`).join("・");
   const tks = Object.entries(a.tk).sort((p, q) => q[1][0] - p[1][0] || cmp(p[0], q[0])).slice(0, 6).map(([k, v]) => `${bothRoleKeyJa(k)} ${cellPct([v[0], v[1]])}`).join("・");
   const stg = (s: BothHitCell["stage"]) => BOTH_STAGES.map((k) => `${BOTH_STAGE_JA[k]} ${s[k]}`).join("・");
   const ord = h.order.slice(0, 5).map((x, i) => `${i + 1}. ${actJa(x.act)} 外れ ${x.miss}/${x.n}（当たり ${x.pct}%・外れの段 ${stg(x.stage)}${x.top.length ? `・多い役目の外れ: ${x.top.map(([k, v]) => `${k} ${v}`).join("／")}` : ""}）`).join(" ");

@@ -12,7 +12,7 @@
 // 実行: npx tsx --env-file=.env.local app/lib/__tests__/learn-flow-steps.test.ts
 import {
   learnSceneFlows, findWeakScenes, sceneOfOp, describeSceneFlow, scenePlaybook, lastSceneOf, SCENE_JA,
-  sceneOfFieldName, linkFieldsToScenes, qualityCycleLine, MIN_REAL_GAP_MS,
+  sceneOfFieldName, linkFieldsToScenes, qualityCycleLine, MIN_REAL_GAP_MS, isVariantValue,
   type FlowOp, type SceneFlow,
 } from "../learn-flow-steps";
 
@@ -230,6 +230,40 @@ console.log("\n■ ⑪ 課題欄↔場面の連動／質の循環（2026-11-16�
   ok("連動が2つ以上", links.length >= 2, links);
   ok("required_time に手本あり", links.some((l) => l.field === "required_time" && l.hasExample));
   ok("循環の行に学ぶ・土台・再現", /学ぶ/.test(qualityCycleLine({ reproducePct: 35, foundationGaps: 3 })) && /土台/.test(qualityCycleLine({ reproducePct: 35, foundationGaps: 3 })));
+}
+
+console.log("\n■ ⑫ 順番の型の数（variant_types）: 値の違いと本当の揺れを分ける（2.8.401）");
+{
+  // 値の判定（単体）
+  ok("区の名前は値", isVariantValue("大阪市西区") && isVariantValue("大阪市西区｜label.one_city"));
+  ok("駅名は値", isVariantValue("中津駅") && isVariantValue("左の中津駅｜label.one_station"));
+  ok("駅名（〜駅で終わらない）もタグで値", isVariantValue("布施｜label.one_station") && isVariantValue("左の布施｜label.one_station") && isVariantValue("梅田｜label.one_station"));
+  ok("沿線名は値", isVariantValue("大阪メトロ谷町線") && isVariantValue("大阪メトロ谷町線｜label.one_line"));
+  ok("間取り・数字は値", isVariantValue("2K") && isVariantValue("10万円") && isVariantValue("10分") && isVariantValue("100㎡"));
+  ok("欄の名前は値にしない", !isVariantValue("city_code[]") && !isVariantValue("所在地絞り込み＋") && !isVariantValue("駅の設定へ進む") && !isVariantValue("確定してリストへ") && !isVariantValue("沿線・駅絞り込み＋"));
+
+  // 区の名前だけ違う2回 → 順番（variants）は2通りでも、型は1通り
+  const byWard = learnSceneFlows([
+    [H("click:所在地絞り込み＋", 1000), H("click:大阪市西区｜label.one_city", 2000), H("click:city_code[]", 2100), H("click:確定してリストへ", 3000)],
+    [H("click:所在地絞り込み＋", 1000), H("click:大阪市北区｜label.one_city", 2000), H("click:city_code[]", 2100), H("click:確定してリストへ", 3000)],
+  ]).find((f) => f.scene === "area");
+  ok("値が違うだけなら variants は2通り", byWard?.variants === 2, byWard?.variants);
+  ok("型は1通り（値の違いを除く）", byWard?.variant_types === 1, byWard?.variant_types);
+
+  // 駅名だけ違う2回 → 型は1通り（「駅」で終わらない駅名「布施／梅田」もタグで値と判定）
+  const byStation = learnSceneFlows([
+    [H("click:沿線・駅絞り込み＋", 1000), H("click:大阪メトロ谷町線｜label.one_line", 2000), H("click:route_id[]", 2100), H("click:駅の設定へ進む", 3000), H("click:布施｜label.one_station", 4000), H("click:station_id[]", 4100), H("click:確定してリストへ", 5000)],
+    [H("click:沿線・駅絞り込み＋", 1000), H("click:大阪メトロ谷町線｜label.one_line", 2000), H("click:route_id[]", 2100), H("click:駅の設定へ進む", 3000), H("click:梅田｜label.one_station", 4000), H("click:station_id[]", 4100), H("click:確定してリストへ", 5000)],
+  ]).find((f) => f.scene === "station");
+  ok("駅が違うだけなら variants は2通り", byStation?.variants === 2, byStation?.variants);
+  ok("駅の場面も型は1通り", byStation?.variant_types === 1, byStation?.variant_types);
+
+  // 順番が本当に違う（所在地を開く位置が違う）→ 型が2通り
+  const diffOrder = learnSceneFlows([
+    [H("click:所在地絞り込み＋", 1000), H("click:city_code[]", 2000), H("click:確定してリストへ", 3000)],
+    [H("click:city_code[]", 1000), H("click:所在地絞り込み＋", 2000), H("click:確定してリストへ", 3000)],
+  ]).find((f) => f.scene === "area");
+  ok("順番が違うなら型も2通り", diffOrder?.variant_types === 2, diffOrder?.variant_types);
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

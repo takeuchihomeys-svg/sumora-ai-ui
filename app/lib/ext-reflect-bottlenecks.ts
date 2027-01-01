@@ -440,7 +440,7 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
       /axlx-local-bulk-wipe/,
     ],
     files: ["background", "bulk-dl"],
-    auditBad: /abandoned.*物件取得最中|batch_running.*物件の送付を待つ/,
+    auditBad: /abandoned.*物件送付中|batch_running.*物件の送付を待つ/,
   },
   {
     id: "bulk_grasp_during_acquire",
@@ -729,7 +729,7 @@ export const EXT_REFLECT_BOTTLENECKS: readonly ReflectBottleneck[] = [
       /次ボタン無し・最終頁として把握/,
     ],
     files: ["background", "bulk-dl"],
-    auditBad: /次客へ切り替える.*running|zero→reset_press.*物件取得最中|照合残:次ボタン画面に無し/,
+    auditBad: /次客へ切り替える.*running|zero→reset_press.*物件送付中|照合残:次ボタン画面に無し/,
   },
   {
     id: "zero_count0_to_reset",

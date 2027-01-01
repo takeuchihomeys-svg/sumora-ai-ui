@@ -6,6 +6,51 @@
 
 ---
 
+## 2027-01-01 手順書の作り方: 自動検索の予告（🕒）を手にしない＋順番を「型」で数える（土台強化・PLAYBOOK_BUILD_V 46→47）
+- **症状**: 竹内さん「これ今紛れ込んでるからってことかな？ならば新しく土台作って改善した方がいいんじゃん」「他の部分ってやればやるほど強化されたりせえへんのかな？」。手順書の抜け（`check-playbook-sync`）で①検索場面の「欄の名前が分からないもの（🕒自動検索:次は明日10:44ごろ…）」と②「順番N通り」が「区名・間取りなど値の違いを含む数・型の数はまだ確かめていない」と出て、本当の迷い（値の違いだけで膨らんだ数）と区別できていなかった。
+- **根本原因**: ①拡張の枠（`bulk-dl.js` の `#axlx-autorun-note`）が出す自動検索の予告（`autorun-note.js` `noteLine()`＝「🕒 自動検索: …」）が、検索場面の録画に欄名として紛れ、`PLAYBOOK_MARKER_RE`（押す物でない印の仕分け）に無いので「未分類」になっていた。②`learn-flow-steps.ts` の `variants` が生の並び（区名・駅名などの値込み）のまま数えており、お客様ごとの値の違いで「順番が毎回違う」と誤読していた。
+- **直し（`app/lib/action-playbook.ts`＋`app/lib/learn-flow-steps.ts`）**: ①`PLAYBOOK_MARKER_RE` に `🕒\s*自動検索` を追加（予告は手にしない・未分類に出さない）。②`learn-flow-steps.ts` に `isVariantValue`（値＝区市郡町村／駅名／沿線名／間取り／数字）と `variant_types`（値の違いを除いた「型」の数）を追加し、`variants` と両方出す。③`findWeakScenes` の「迷い」と `buildPlaybook` の「順番N通り」の抜けを型の数で読む（型が1つなら値の違いだけ＝抜けに数えない）。④`PLAYBOOK_BUILD_V` 46→47。
+- **試験**: `action-playbook.test.ts`（型が複数なら本当の揺れ・型が1つなら抜けに出さない・型の数が無い旧い束は従来どおり）、`learn-flow-steps.test.ts`（値の判定・値だけ違う2回は型1通り・順番が違えば型2通り）、`playbook-step-grasp.test.ts`（🕒 予告を手にしない・未分類に出さない）、`learn-supervisor-scenes.test.ts`（迷いは欄を並べ替えて見る）。`npx tsc --noEmit` 0。
+- **反映**: `PLAYBOOK_BUILD_V=47` で Vercel の `refreshPlaybookIfStale` が次回の束の読みで作り直す（自動）。拡張の版は変わらない。実機・本番の手順書の作り直し・抜けの再監査（`scripts/check-playbook-sync.ts`）は未確認。
+
+## 2027-01-01 土台強化（続）: 駅名（〜駅で終わらない「布施」等）を選択ラベルのタグで値と判定
+- **症状**: 上の「順番を型で数える」で `isVariantValue`／`normalizePlaybookSteps` は駅名を「〜駅」という名前の形でしか値と見ていなかった。実データの駅の録画は `左の布施｜label.one_station` のように「駅」で終わらない名前（布施・梅田・難波）もあるため、①駅名の違いを「型の違い（迷い）」と誤認（`variant_types` が増える）し、②手順書で「未分類（布施）」が出る、という2つの取りこぼしが残っていた。
+- **直し**: ①`learn-flow-steps.ts` の `isVariantValue` ②`action-playbook.ts` の `normalizePlaybookSteps` の両方で、飾りを落とす**前に**選択ラベルのタグ（`｜label.one_station`／`one_line`／`one_city`／`one_town`）を見て値と判定（タグが付いていれば駅・沿線・区・町の選択＝値）。欄の語（「駅の設定へ進む」など）はタグが付かないので誤らない。
+- **試験**: `learn-flow-steps.test.ts`（「布施」「梅田」がタグで値・駅名が違う2回でも型1通り）、`action-playbook.test.ts`（「布施｜label.one_station」が未分類に出ない・values_dropped=1）。`npx tsc --noEmit` 0。
+
+## 2027-01-01 拡張 2.8.402（表示だけのズレ2つ＝完了後も「物件取得中」・検索完了後も「条件を入れている最中」）
+- **症状**: 竹内さん「動きはいいんやけどさ、全部確認、ちゃんとできてるんやけど、全部完了した後も、表示だけ今のところ物件取得してる最中とか、まあ出てて、この表示のところがちょっとズレあるから。表示のところちょいちょいズレあるからさ、物件検索完了したのに、まだなんか条件列の最中みたいな出てきたりとかする。動きは全部合ってるから、その表示されてるところだけ直して」。検索・送付・リセット・次客の実処理は全部合っている。ズレているのはパネルの表示2つだけ。
+- **根本原因①（完了後も「物件取得中」）**: パネルの「一括N人 全員完了」は `nextMove` に「一括完了」の合図が入っている時だけ出る（完了条件 `/一括完了/.test(move)`）。最終客（`nextName` なし・第2希望でない）に、遅れて届いた「次のお客さんへ／次へ／次客へ／新しいお客さん」のつぎ文言が `nextMove` を上書きし、「一括完了」の合図を潰していた。合図が無いと完了条件を満たせず、直前の「物件を取得している最中」が残り続けた。2.8.401 でリセット把握の3+1箇所は直したが、`axlx-now-action`／`axlx-task-grasp`／`axlx-task-grasped`／`_stampSeriesToNextCustomer` のつぎ文言がまだ素通しだった。
+- **根本原因②（検索完了後も「条件を入れている最中」）**: 検索クリック後〜物件取得（post-search）の間に、結果ページへの遷移で遅れて届いた条件入力（`条件を入れ`／`新しい条件を`）の「いま」が `currentAction` を上書きし、検索・送付中に「条件を入れている最中」が出た。
+- **直し（表示のみ・動きは変えない）**: ①`bulk-panel-grasp`（TS `app/lib/bulk-panel-grasp.ts`／JS `chrome-extension/bulk-panel-grasp.js`）に `guardBulkNextMove(nm, nextName, nextIsTier2)` を追加。最終客（`nextName` なし・`nextIsTier2` でない）に届いた「次のお客さんへ／次へ／次客へ／客切替／新しいお客さん／リセットで空にして次」を「一括完了」に読み替える。`bulk-dl.js` の3つの message 受信（`axlx-now-action`／`axlx-task-grasp`／`axlx-task-grasped`）と `_stampSeriesToNextCustomer` でこの守りを通す。②`axlx-now-action` に post-search 門（`/条件を入れ|新しい条件を/.test(_na) && _isPostSearchFlowNow()`）を足し、検索後の遅延条件入れの「いま」は落とす（`now_post_search_fill_block` の印だけ残す）。検索・送付・リセット・次客の実処理には一切触れない。
+- **試験**: `app/lib/__tests__/bulk-panel-grasp.test.ts`（guardBulkNextMove の読み替え・TS/JS の写しが同じ文を検証）、`tests/chrome-extension/last-customer-done-grasp-v28401.test.js`（旧形が残っていない・最終客一括完了）、`zero-count-and-pause-v2298.test.js`（版正規表現）。いずれも全緑。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.402 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「全員完了後は『一括N人 全員完了』で止まる／検索完了後に『条件を入れている最中』が出ない」を確かめる）。
+
+## 2027-01-01 拡張 2.8.401（最終客の送付後「一括完了」が消えず「全員完了」が出るように）
+- **症状**: 竹内さん「自動、二人で回したけどこれちゃんとできてたかな？今の部分終わった後でさ、ちゃんと完了したってならへんのはなんでなん？物件取得してる最中にずっと出てる部分なんだろう？」。自動2人（#1821 1人目・#1822 優海）の実測で、検索・送付・リセットは完走（#1821 sent=4／#1822 全14室が送付済みで sent=0）しているのに、パネルが「一括2人 全員完了」にならず、「物件を取得している最中」のまま残った。
+- **本番DBの実データ**: run 1822（2.8.400・優海=2/2）。`dl:all_sent_done`→`dl:loop_advance 客完了・一括末（2/2）いま=優海`（最終客と認識）→`reset_press 押した`→`reset_settled 押して31秒待った→空を確認（完了）`→`kick_advance_finished 送付済みのあと一括ループが途切れていた→kick_end:batch_done_no_loop・結果は残して回を閉じる`→`finish ok`。裏の見張りが**強制で**回を閉じていた（＝自然に「完了」へ進めていなかった証拠）。
+- **根本原因**: パネルの「一括N人 全員完了」は `nextMove` に「一括完了」の合図が入っている時だけ出る（`bulk-panel-grasp` の完了条件 `/一括完了/.test(move)`）。しかし最終客の送付後にリセットへ入る時、`background.js` `_announceResetGrasp` と `bulk-dl.js` のリセット把握（`_announcePhase("done")`・`_markCustomerDoneForReset`）が **`nextName`（次のお客さんがいるか）を見ずに** `nextMove` を「空を確かめてから次のお客さんへ」「空を確かめてから次へ」で上書きしていた。最終客なのに「次のお客さんへ」と書いて「一括完了」の合図を潰し、パネルが完了表示へ移れず、直前の「物件を取得している最中」が残っていた。
+- **直し**: `background.js` `_announceResetGrasp` を `(g.nextName ? "空を確かめてから次のお客さんへ" : "一括完了")` に。`bulk-dl.js` の3箇所を `(_bulkGraspState.nextName ? "空を確かめてから次へ" : "一括完了")` に。最終客（`nextName` なし）は「一括完了」を残して潰さない。
+- **試験**: `tests/chrome-extension/last-customer-done-grasp-v28401.test.js`（新規・全緑：最終客は一括完了／途中客は次のお客さん／settle後不変／旧形「次へ固定」が残っていない）。関連（`now-done-gap-api-v28336`・`customer-loop-advance-v28222`・`reset-grasp-defer-acquire-v28359`・`bulk-panel-grasp.test.ts`）緑。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.401 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「2人目完了後に初めて『一括2人 全員完了』が出る／途中は『物件送付中』が出る」を確かめる）。
+
+## 2027-01-01 手順書の作り方: 沿線名（〜線）を「値」として手順から外す（未分類の警告を止める・PLAYBOOK_BUILD_V 45→46）
+- **症状**: 竹内さん「ああ沿線や駅把握できていないのはサーバー側学習して強化されるようになっているのではないのか」。手順書の点検（playbook の gap 監査）で、沿線名（「大阪市高速軌道中央線」「大阪環状線」「大阪モノレール彩都線」など `label.one_line`）が「欄の名前が分からないもの・地名か欄かを人が確かめる（未分類）」として警告に出ていた。
+- **根本原因**: `isPlaybookValue`（手順から外す値の判定）が「区市郡町村で終わる」「数字・単位」「間取り」しか値と見ておらず、「〜線」で終わる沿線名を値と認識していなかった。沿線名は「このお客様が探す沿線」という検索の中身（値）であって、押す手順（欄）ではない。よって未分類は誤検知（値の漏れ）だった。
+- **直し（`app/lib/action-playbook.ts`）**: ① `isPlaybookValue` に「〜線で終わる物は値」を追加（ただし「駅の設定へ進む」「沿線・駅絞り込み＋」など欄の語を含む物は当てない）。② `buildPlaybook` の `cleanPoints` で、`label.one_line`／`one_station`／`one_city` は押す位置の集約元（`route_id[]`／`station_id[]`／`city_code[]` の aim を label からまとめる）なので、値でも残す（`isAggSource`）。③ `PLAYBOOK_BUILD_V` 45→46。
+- **試験**: `action-playbook.test.ts` に沿線名が値になる事・駅名（中津駅）や欄の語（駅の設定へ進む）は値にならない事を追加。`playbook-and-motion-hardening.test.ts`（route_id[]/station_id[] が label から aim を得る）含め playbook 試験すべて緑。`npx tsc --noEmit` 0。
+- **反映**: main に push（3a50b0afc）。`PLAYBOOK_BUILD_V=46` で Vercel の `refreshPlaybookIfStale` が次回の束の読みで作り直す（自動）。拡張の版（2.8.400）は変わらない。実機・本番の手順書の作り直しは未確認（`scripts/check-playbook-sync.ts` で見る）。
+
+## 2027-01-01 拡張 2.8.400（パネルの「いま」を「物件取得最中」→「物件送付中」に＝送付中と分かるように）
+- **症状**: 竹内さん「てかこれちゃんと送付したってこと把握してるんかな？送付したっていうところ。そこの部分も多分弱いんかもしれん。物件送付中とかって分かってないような気がする。送付してるとかって。すごく完了してた方」。パネルの list 段（PDFを押して送付する段）の「いま」が「物件取得最中」で、送付しているのか資料を取っているのかが画面で分からなかった。
+- **根本原因**: 流れの地図（`loop-flow-map.ts`）の list 段の `panel.now` が「物件取得最中」で、送付を表す言葉が無かった。また、リセット暴走を止める門（`background.js` `_bulkPhaseLooksPostSearch`／`bulk-dl.js` `_isPostSearchFlowNow` など）が「物件取得」に依存しており、言葉を変えると門が効かなくなる（波及を塞ぐ必要がある）。
+- **直し**: ① `loop-flow-map.ts` の sort／list／next_page の panel を「物件送付」「物件送付中」に変更し、`scripts/gen-panel-words.ts` で `page-script.js`／`bulk-panel-grasp.js` に再生成。② `bulk-panel-grasp`（TS/JS）の `RAW_PHASE_JA.list_done` を「物件送付完了」に。③ `now-wait-sync-rules.ts` の sort_lag／sort_resume_lag を「物件送付中」に。④ `auto-procedure-rules.ts` のルールを「物件送付完了」に。⑤ 判定ロジックの門（`background.js` `_bulkPhaseLooksPostSearch`、`bulk-dl.js` `_isPostSearchFlowNow`／`_syncNowFromWaitId`／`_apiHandoffAlreadyPast`／`_armNowNextSoftSync`）に「物件送付」を追加し、送付中も門が正しく効くように。⑥ `ext-reflect-bottlenecks.ts` の auditBad を「物件送付中」に同期。
+- **試験**: `reset-runaway-logic-v28346`／`reset-grasp-defer-acquire-v28359` に「物件送付中」のケースを追加（送付中も post-search と判定されることを検証）。`zero-count-and-pause-v2298` の版正規表現を `2.8.4xx` 以降も通るよう `[3-9]\d\d` に（版 bump 追随）。`ext-test-all` 424本（青420・赤4・新赤0）。`npx tsc --noEmit` 0エラー。
+- **版**: 5か所とも 2.8.400 に統一（manifest・page-script・itandi-page-script・auto-procedure-rules・auto-itandi-rules）。
+- 実機・本番の検索・送付は未確認。反映済みとは言わない（再読込→自動2客以上で「送付中の『いま』が『物件送付中』と出る」を確かめる）。
+
 ## 2027-01-01 拡張 2.8.399（送付0件でも「送付済み」と誤判定するのを修正＝送付の把握の正本を batch_done に）
 - **症状**: 竹内さん「さっきまでできてたのに、できなくなってしまった。今とこもりょういちさんってひとでとまってしまって、二人目のお客さんに行かへんようになってる。一人目のお客さんのところ終わって、リセットしたってところもちゃんと把握の部分入ってないし、次のお客さんに進めれるようになってない」「てかこれちゃんと送付したってこと把握してるんかな？送付したっていうところ。そこの部分も多分弱いんかもしれん。物件送付中とかって分かってないような気がする。送付してるとかって。すごく完了してた方」。
 - **本番DBの実データ**: run 1819（2.8.398・りょういち=1/2・13:46）。`bulk_pos 1/2`→リセット→条件入力→273秒で検索クリック→347秒で `sw_restart_restored`（SWが落ちた）→`sw_lost_inflight 最後の心拍 21秒前・段=wait_fill_done`→350秒 `kick_advance_finished「送付済みのあと一括ループが途切れていた→sw_restart_before_search・結果は残して回を閉じる」`→finish ok。result は `count=大阪289棟447戸 / sent_count=0 / property_count=289`。**289件見つかったのに送付0件**なのに「送付済み」として回が閉じられ、次客（優海）へ進まなかった。

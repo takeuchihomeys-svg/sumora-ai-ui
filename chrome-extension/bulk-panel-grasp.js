@@ -19,10 +19,10 @@
     reset: { now: "リセットを押す最中", next: "{after}の条件をAPIから読み直して入れる" },
     fill: { now: "条件を入れている最中", next: "検索を押す" },
     search: { now: "検索を押す最中", next: "並べ替え（検索確認から40〜50秒後）" },
-    sort: { now: "並べ替え最中", next: "物件取得（全部送付済みなら次ページへ）" },
-    list: { now: "物件取得最中", next: "全部送付済みなら次ページへ・無ければ客完了" },
+    sort: { now: "並べ替え最中", next: "物件送付（全部送付済みなら次ページへ）" },
+    list: { now: "物件送付中", next: "全部送付済みなら次ページへ・無ければ客完了" },
     all_sent: { now: "全部送付済み→次ページへ", next: "次ページ（無ければ客完了→リセット）" },
-    next_page: { now: "次ページへ移動中", next: "物件取得（送付済み以外の行）" },
+    next_page: { now: "次ページへ移動中", next: "物件送付（送付済み以外の行）" },
     done: { now: "客完了→リセットへ", next: "リセットを押して30〜34秒落ち着かせ→20〜30秒空を確かめる（第1希望で送れた件数が5未満で第2希望があれば同じ客でもう1回／それ以外は次のお客さん）" }
   };
   /* PANEL_WORDS:END */
@@ -30,7 +30,7 @@
   var RAW_PHASE_JA = {
     handoff: "客完了→次のお客さんへ",
     ready_next: "客完了→次のお客さんへ",
-    list_done: "物件取得完了",
+    list_done: "物件送付完了",
     clear: PANEL_PHASE_WORDS.reset.now,
     next_clear: PANEL_PHASE_WORDS.reset.now,
     fill: PANEL_PHASE_WORDS.fill.now,
@@ -83,6 +83,19 @@
     if (/外す|外して|物件取得完了/.test(t)) return PANEL_PHASE_WORDS.done.next;
     if (/新しいお客さんの条件|条件を1つ/.test(t)) return PANEL_PHASE_WORDS.reset.next;
     return t;
+  }
+  /**
+   * ★ 2.8.402: 最終客（nextName なし・第2希望でない）へ「次のお客さんへ／次へ／次客へ／新しいお客さん」
+   *   のつぎ文言が遅れて届いたら「一括完了」に読み替える（動きは変えず、表示だけ全員完了へ揃える）。
+   */
+  function guardBulkNextMove(nm, nextName, nextIsTier2) {
+    var n = String(nm || "");
+    if (!n) return n;
+    if (/一括完了|第2希望|希望が完了/.test(n)) return n;
+    if (nextIsTier2) return n;
+    if (nextName) return n;
+    if (/次のお客さん|次客|客切替|新しいお客さん|次へ|リセットで空にして次/.test(n)) return "一括完了";
+    return n;
   }
   function actionFromMove(move) {
     var m = String(move || "");
@@ -212,7 +225,7 @@
       taskNow: taskNow || null,
     };
   }
-  var api = { formatBulkPanelGrasp: formatBulkPanelGrasp, bulkGraspFromQueue: bulkGraspFromQueue, PANEL_PHASE_WORDS: PANEL_PHASE_WORDS, resetAfterName: resetAfterName, fillAfter: fillAfter, lastSearchLine: lastSearchLine };
+  var api = { formatBulkPanelGrasp: formatBulkPanelGrasp, bulkGraspFromQueue: bulkGraspFromQueue, PANEL_PHASE_WORDS: PANEL_PHASE_WORDS, resetAfterName: resetAfterName, fillAfter: fillAfter, lastSearchLine: lastSearchLine, guardBulkNextMove: guardBulkNextMove };
   if (typeof self !== "undefined") self.AxlxBulkPanelGrasp = api;
   if (typeof window !== "undefined") window.AxlxBulkPanelGrasp = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
