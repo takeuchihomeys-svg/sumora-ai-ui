@@ -35,7 +35,7 @@ import { dropApplicationMaterial, lateSceneCutReason } from "./lib/exam-scene-pi
 import { gateCheckSpecs, writeGateExcluded, readGateExcluded, examTurnApplicationReason, openPostStart } from "./lib/exam-application-gate";
 import { loadExamGateInput } from "./lib/exam-application-gate-server";
 import { isTestConversation } from "../app/lib/test-conversations";
-import { pickSipRowsDesc } from "./lib/exam-ledger-sip";
+import { pickSipRowsAsOfDesc, sipAsOfLeaks } from "./lib/exam-ledger-sip";
 import { examLedgerCheckTasksOn, pickCheckTaskRows } from "./lib/exam-ledger-check-tasks";
 /** 2026-11-21 作業員H: 後から本番に足した送った資料の読みの行（G #448）。写しの上限の数えに入れない */
 const SIP_ADDED_PREFIXES = ["aix_log"];
@@ -158,19 +158,23 @@ export function examLedgerSipOn(env: Record<string, string | undefined> = proces
 export const LEDGER_NO_ID = new Set(["sent_image_properties"]);
 /** 11/05 弱い所 301: id・*_id の欄と ISO 時刻・uuid の値は伏せない（scripts/lib/brain-exam-mask.ts maskLedgerDeep） */
 const maskDeep = (v: unknown, mask: (s: string) => string, key: string | null = null): unknown => maskLedgerDeep(v, mask, key);
-async function ledgerSnapshot(conv: string, pcId: string | null, at: string, mask: (s: string) => string): Promise<Record<string, LedgerRow[]>> {
+// 2027-01-02 作業員W1（#2256 の子）: goldAt＝正解の時刻（最初のこちらの送信）。送った資料の読みはこの時刻までに読めた物だけ写す（無ければ番の時刻）。試験のため export
+export async function ledgerSnapshot(conv: string, pcId: string | null, at: string, mask: (s: string) => string, goldAt: string | null = null): Promise<Record<string, LedgerRow[]>> {
   const out: Record<string, LedgerRow[]> = {};
   for (const [t, c] of Object.entries(LEDGER_TABLES)) {
     if (t === "sent_image_properties" && !examLedgerSipOn()) continue; // 既定 off（今までの問題の写しを変えない）
     // 2026-11-29 作業員L（統括役の決め）: 行動台帳 sent_facts は 9/14 より前の番に写さない（前の行は後から埋めた物・scripts/lib/exam-ledger-floor.ts・EXAM_SENT_FACTS_FLOOR=off で戻す）
     if (!ledgerTableAllowed(t, at)) { console.log(`  台帳 ${t}: 9/14 より前の番なので写さない（後から埋めた行）`); continue; }
     // 2026-11-21 作業員H: 送った資料の読みは、後から足した行（source=aix_log:*）で他の行が上限から押し出されないよう多めに読んで選ぶ（scripts/lib/exam-ledger-sip.ts）
+    // 2027-01-02 作業員W1（#2256 の子）: 選び方は pickSipRowsAsOfDesc の1つ（aix_log は入れない・後で埋めた行は正解の時刻以前に読めた時だけ・正解より後の読みは facts を空に）。
+    //   除く行が増えたので多めに読む（上限の10倍）。自己点検 sipAsOfLeaks が1行でも漏れを見つけたら写しを作らない（止める）
     const sipPick = t === "sent_image_properties";
-    let q = sb.from(t).select("*").lte(c.time, at).order(c.time, { ascending: false }).limit(sipPick ? c.limit * 3 : c.limit);
+    let q = sb.from(t).select("*").lte(c.time, at).order(c.time, { ascending: false }).limit(sipPick ? c.limit * 10 : c.limit);
     q = c.byPc && pcId ? q.or(`conversation_id.eq.${conv},property_customer_id.eq.${pcId}`) : q.eq("conversation_id", conv);
     const { data, error } = await q;
     if (error) { console.warn(`  台帳 ${t}: ${error.message}`); continue; }
-    const picked = sipPick ? pickSipRowsDesc((data ?? []) as Array<Record<string, unknown>>, c.limit, SIP_ADDED_PREFIXES, c.time) : ((data ?? []) as Array<Record<string, unknown>>);
+    const picked = sipPick ? pickSipRowsAsOfDesc((data ?? []) as Array<Record<string, unknown>>, { at, goldAt, limit: c.limit, exclude: SIP_ADDED_PREFIXES, timeCol: c.time }).rows : ((data ?? []) as Array<Record<string, unknown>>);
+    if (sipPick) { const leak = sipAsOfLeaks((data ?? []) as Array<Record<string, unknown>>, picked, at, goldAt); if (leak.length) throw new Error(`台帳 ${t}: 正解の時刻より後の読みが写しに残る（${leak.length}行）＝写しを作らない`); }
     out[t] = picked.slice().reverse().filter((r) => !applicationMaterialReason(JSON.stringify(r))).map((r) => {
       const row: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(r)) {
@@ -291,7 +295,7 @@ export async function buildProblem(spec: ExamSpec): Promise<ExamProblem | string
   let pc: Record<string, unknown> | null = null;
   let pcAsOf: PcAsOf | null = null;
   const pcId = (conv?.property_customer_id as string | null) ?? null;
-  const ledger = await ledgerSnapshot(spec.conv, pcId, spec.at, (x) => mask(x));
+  const ledger = await ledgerSnapshot(spec.conv, pcId, spec.at, (x) => mask(x), s0 ? new Date(s0).toISOString() : null);
   if (pcId) {
     const { data: row } = await sb.from("property_customers").select([...PC_FIELDS, "created_at"].join(", ")).eq("id", pcId).maybeSingle();
     if (row) {
