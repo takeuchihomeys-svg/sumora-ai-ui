@@ -214,6 +214,7 @@ export type DecisionVerdictLite = { status: string; why?: string | null; ledger?
 export type DecisionPointerIn = { id: number; state: PointerState; kinds: ReadonlyArray<string> | null; kb_ids: ReadonlyArray<string> | null; work_item_ids: ReadonlyArray<number | string> | null };
 export type DecisionPointerOut = { to: PointerState | null; final: PointerState; gaps: string[]; found: Array<{ kb: string; via: string | null; status: string; why: string }>; ledger: number[]; note: string };
 /** check-decisions-reflected の分けの名前（scripts/lib/decisions-reflected.ts STATUS_JA と同じ語・app から scripts は読めないので写しを持つ） */
+// built_off の正本は scripts/lib/decisions-reflected.ts（竹内さんの決めの反映の状態の写し。台帳の段の built_off ではない・2027-01-02 統括役 #2252 の名前の辞書）
 export const DECISION_STATUS_JA: Record<string, string> = {
   in: "入っている", partial: "一部だけ（pct）", built_off: "作ったが止めたまま", in_ledger: "台帳にあるが作りかけ", principle: "考え方・運用", unsure: "迷う（指示文の中かも）", not_built: "作っていない",
 };
