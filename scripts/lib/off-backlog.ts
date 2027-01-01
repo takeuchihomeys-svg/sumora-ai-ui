@@ -14,10 +14,11 @@
 //   on は 11/29 の自動 on の3条件（悪化0・効いた問題あり・最後の Claude 通過）のまま＝ここは on にしない。
 import { costOf, roomOf, weightOf, type OffPass } from "./exam-worth";
 
-export type OffKind = "stop" | "record_only" | "shadow" | "needs_exam" | "already_on" | "no_switch" | "rolling";
+export type OffKind = "stop" | "record_only" | "shadow" | "needs_exam" | "already_on" | "no_switch" | "rolling" | "unmeasured";
 export const OFF_KIND_JA: Record<OffKind, string> = {
   stop: "止める理由がある", record_only: "記録だけ（試験なしで on 可）", shadow: "本番の記録・影の比べで先に絞れる", needs_exam: "夜の試験が要る",
   already_on: "もう on（台帳の直しだけ）", no_switch: "スイッチの名前が無い", rolling: "本番で段上げの途中（pct・off 残りに数えない）",
+  unmeasured: "測れない（判断に使わない結果だけ・止めにも通したにもしない・測り直す）",
 };
 /** 段の表の段が本番の段上げの途中（pct:N）か。途中ならその段の字、でなければ null */
 export const rollingStageOf = (stage: string | null | undefined): string | null => (/^pct:\d+$/i.test(String(stage ?? "").trim()) ? String(stage).trim() : null);
@@ -132,12 +133,56 @@ export const shadowStopLine = (text: string): boolean => {
  *  欄が無い・配線が無い・記録が無い・データが無い・n が足りない は前のまま（audit-off-switch-inventory.ts の offReasonOf も同じ線に写す） */
 export const MATERIAL_LACK_RE = /欄が無い|配線が無い|記録が無い|データが無い|n が足りない|(?:材料|土台)(?:の[^。、\s（）()]{1,10})?(?:が|は|に)(?:まだ)?(?:足りない|足らない|無い|ない|欠けて|届いていない|届かない|そろっていない|揃っていない|整っていない|入っていない)|(?:材料|土台)(?:不足|待ち|が先)/;
 export const materialLackLine = (text: string): boolean => MATERIAL_LACK_RE.test(String(text ?? ""));
-/** 止める理由（audit-off-switch-inventory.ts の offReasonOf と同じ線・あちらは取り込むと動くので写す） */
+/** 括弧の中身（open＝開きの位置・入れ子を数える・閉じが無ければ末尾まで） */
+function parenInner(s: string, open: number): string {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === "（" || s[i] === "(") depth++;
+    else if ((s[i] === "）" || s[i] === ")") && --depth === 0) return s.slice(open + 1, i);
+  }
+  return s.slice(open + 1);
+}
+/** at を囲む一番内側の括弧の中身（無ければ空） */
+function enclosingParen(s: string, at: number): string {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (s[i] === "）" || s[i] === ")") depth++;
+    else if (s[i] === "（" || s[i] === "(") { if (depth === 0) return parenInner(s, i); depth--; }
+  }
+  return "";
+}
+/** 判断に使わないと係が書いた結果の印（exam-ledger-attach の1行「既定 on の判断に使わない」） */
+export const UNJUDGED_RE = /判断に使わない/;
+/**
+ * 2027-01-02 作業員W2（#2253 Q6・統括役の決め「ア」・#1110）: 試験の結果の1行の「悪化 N」を、判断に数える物と、係が「判断に使わない」と書いた物に分ける（純関数）。
+ *   判断に使わない＝すぐ後の括弧か、囲む括弧に「判断に使わない」（例「道の悪化 1（q… →返信（1/1→0/1）・既定 on の判断に使わない）」）。
+ *   #1110 は「道の悪化 1（…既定 on の判断に使わない）」だけで「試験で悪化あり」の止めに入り、on の候補から外れていた（偽の止め）
+ */
+export function worseCountsOf(ex: string | null | undefined): { judged: number[]; unjudged: number[] } {
+  const s = String(ex ?? "");
+  const judged: number[] = [], unjudged: number[] = [];
+  for (const m of s.matchAll(/悪化\s*(\d+)/g)) {
+    const at = m.index ?? 0, end = at + m[0].length;
+    const k = s.slice(end).search(/\S/);
+    const after = k >= 0 && (s[end + k] === "（" || s[end + k] === "(") ? parenInner(s, end + k) : "";
+    (UNJUDGED_RE.test(after) || UNJUDGED_RE.test(enclosingParen(s, at)) ? unjudged : judged).push(Number(m[1]));
+  }
+  return { judged, unjudged };
+}
+/** 判断に使わない悪化だけがある（判断に数える悪化・悪化あり等の字が無い）時の1行。それ以外は null（止めにも「通した」にもしない＝kind unmeasured） */
+export const UNJUDGED_ONLY = "測れない（判断に使わない結果だけ）";
+export function unjudgedOnlyOf(ex: string | null | undefined): string | null {
+  const w = worseCountsOf(ex);
+  if (w.judged.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(String(ex ?? ""))) return null;
+  const n = w.unjudged.reduce((a, b) => a + b, 0);
+  return n > 0 ? `${UNJUDGED_ONLY}・悪化 ${n} は係が「既定 on の判断に使わない」と書いた物（止めにも通したにも数えない・測り直す）` : null;
+}
+/** 止める理由（audit-off-switch-inventory.ts の offReasonOf と同じ線・悪化の数え worseCountsOf はあちらも同じ物を読む） */
 export function stopReasonOf(r: Pick<OffRow, "stage" | "exam_result" | "blocker" | "next_step">): string | null {
   const ex = String(r.exam_result ?? ""), bl = String(r.blocker ?? ""), nx = String(r.next_step ?? "");
   if (r.stage === "waiting_owner" || /竹内さん(?:の)?(?:決め|確認|返事|待ち)|竹内さんに(?:聞く|確認)/.test(bl)) return "竹内さん待ち";
-  const worseN = [...ex.matchAll(/悪化\s*(\d+)/g)].map((m) => Number(m[1]));
-  if (worseN.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "試験で悪化あり";
+  // 2027-01-02 作業員W2（#2253 Q6）: 係が「判断に使わない」と書いた悪化は数えない（worseCountsOf・別に unmeasured で出す）
+  if (worseCountsOf(ex).judged.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "試験で悪化あり";
   if (/狙いの[^。]{0,30}→今 0|前 \d+\/\d+→今 0\//.test(ex)) return "狙いの問題が下がった";
   if (shadowStopLine(bl) || shadowStopLine(nx)) return "影の比べで止める";
   if ((materialLackLine(bl) || materialLackLine(nx)) && !/悪化\s*0|合格/.test(ex)) return "材料・土台が足りない";
@@ -162,6 +207,9 @@ export function classifyOff(row: OffRow, ctx: OffCtx): OffVerdict {
   const roll = ctx.rollingOf?.(sw) ?? null;
   if (roll) return { ...v, kind: "rolling", why: `段の表で ${roll}（本番で段上げの途中・悪化は見張り rollout-watch が見て下げる）${stop ? `・台帳に止める理由も: ${stop}` : ""}` };
   if (stop) return { ...v, kind: "stop", why: stop };
+  // 2027-01-02 作業員W2（#2253 Q6・統括役の決め）: 判断に使わない悪化だけの行は止めにせず、通したにもしない（測れない＝測り直す・on-ready の①は「分からない」）
+  const unj = unjudgedOnlyOf(row.exam_result);
+  if (unj) return { ...v, kind: "unmeasured", why: unj };
   const ver = ctx.verified?.[sw];
   if (ver) return { ...v, kind: ver.kind, why: `目で確かめた: ${ver.why}` };
   if (ctx.recordOnlyInCode(sw) || recordOnlyLine(`${row.title} ${row.next_step ?? ""}`)) return { ...v, kind: "record_only", why: "記録だけの候補（コードか台帳に「記録だけ」・shadow の段の説明は除く・目で確かめる前＝off-backlog-verified.json に足す）" };
@@ -195,7 +243,7 @@ export function nightProposal(vs: readonly OffVerdict[], o: { capUsd?: number; m
   }));
   const exams: NightProposal["exams"] = [], skipped: NightProposal["skipped"] = [];
   let usd = 0;
-  for (const v of sorted.filter((x) => x.kind === "needs_exam")) {
+  for (const v of sorted.filter((x) => x.kind === "needs_exam" || x.kind === "unmeasured")) { // 2027-01-02 W2（Q6）: 測れない行も測り直しの候補
     const sw = v.row.switch_name!;
     if (!v.eff.length) { skipped.push({ switch: sw, why: "効く問題の当て先が無い" }); continue; }
     if (v.room === 0) { skipped.push({ switch: sw, why: "余地0（今の off で全部合格・値打ちの関所で止まる）" }); continue; }

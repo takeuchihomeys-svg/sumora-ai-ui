@@ -8,6 +8,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { worseCountsOf } from "./lib/off-backlog"; // 2027-01-02 作業員W2（#2253 Q6）: 悪化の数えは1つ（判断に使わない悪化は数えない）
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 type W = { id: number; title: string; owner: string | null; stage: string; switch_name: string; switch_default: string | null; exam_result: string | null; blocker: string | null; next_step: string | null; updated_at: string };
@@ -34,8 +35,7 @@ export function offReasonOf(w: Pick<W, "stage" | "exam_result" | "blocker" | "ne
   if (onInCode) return "already_on";
   const ex = String(w.exam_result ?? ""), bl = String(w.blocker ?? ""), nx = String(w.next_step ?? "");
   if (w.stage === "waiting_owner" || /竹内さん(?:の)?(?:決め|確認|返事|待ち)|竹内さんに(?:聞く|確認)/.test(bl)) return "owner_wait";
-  const worseN = [...ex.matchAll(/悪化\s*(\d+)/g)].map((m) => Number(m[1]));
-  if (worseN.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "worse";
+  if (worseCountsOf(ex).judged.some((n) => n > 0) || /悪化あり|悪くなった|止めた/.test(ex)) return "worse";
   // 12/24: 影の比べで止めた（#1330 の形）＝scripts/lib/off-backlog.ts の shadowStopLine と同じ線（あちらは取り込むと動くので写す）
   if (shadowStopLine(bl) || shadowStopLine(nx)) return "shadow_stop";
   // 12/24 W1: 材料・土台は「足りない」と書いた時だけ（直しの種類の書き方「材料に1行足す」等には当てない）＝scripts/lib/off-backlog.ts の MATERIAL_LACK_RE と同じ線（写す）

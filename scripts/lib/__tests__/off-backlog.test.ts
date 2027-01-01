@@ -1,6 +1,6 @@
 // 実行: npx tsx scripts/lib/__tests__/off-backlog.test.ts
 import assert from "node:assert/strict";
-import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyFor, recordOnlyLine, recordOnlyOwners, shadowStageLine, stopReasonOf, materialLackLine, rollingStageOf, OFF_KIND_JA, type OffCtx, type OffRow } from "../off-backlog";
+import { classifyOff, leafKeyOf, leafMissOf, leafOfTurn, worthOrderOff, hasName, nightProposal, offHeadline, proposalToNightPlan, recordOnlyFor, recordOnlyLine, recordOnlyOwners, shadowStageLine, stopReasonOf, materialLackLine, rollingStageOf, OFF_KIND_JA, worseCountsOf, unjudgedOnlyOf, UNJUDGED_ONLY, type OffCtx, type OffRow } from "../off-backlog";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { fn(); ok++; void name; };
@@ -169,5 +169,24 @@ t("段上げの途中（pct）は off 残りに数えない・別の分け", () 
   // 晩の口に出さない（yuma／shadow にも試験にも）
   const p = nightProposal([v, classifyOff(row({ id: 2, switch_name: "A_SW" }), ctx())], { day: "2026-12-24" });
   assert.deepEqual(p.exams.map((e) => e.switch), ["A_SW"]); assert.equal(p.shadow.length, 0);
+});
+// 2027-01-02 作業員W2（#2253 Q6・統括役の決め「ア」）: 係が「判断に使わない」と書いた悪化は止めに数えない・通したにもしない（unmeasured）。文は #1110 の形の作り物
+t("判断に使わない悪化: 止めにしない・測れないで別に出す", () => {
+  const r1110 = "係: fin-x-1231-r（01/01）単独: 比べた問題が少ない（両方で解いた 3/4問・悪化0とは言わない・既定 on の判断に使わない）・使い回し: LLM 8/26回は録音・道の悪化 1（q999 AIX:property_check_result/mgmt_contract_terms→返信（1/1→0/1）・既定 on の判断に使わない）・本質 前1/4 → 今1/3";
+  assert.deepEqual(worseCountsOf(r1110), { judged: [], unjudged: [0, 1] });
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: r1110, blocker: null, next_step: null }), null);
+  const v = classifyOff(row({ exam_result: r1110 }), ctx({}));
+  assert.equal(v.kind, "unmeasured", v.why); assert.ok(v.why.startsWith(UNJUDGED_ONLY), v.why);
+  const p = nightProposal([v], { day: "2027-01-02" });
+  assert.equal(p.exams.length + p.skipped.length, 1, "測れない行は測り直しの候補（積むか訳つきで外す）");
+  const mixed = `${r1110}・外れた問題の前と比べた 悪化 2（q998）`;
+  assert.deepEqual(worseCountsOf(mixed).judged, [2], "判断に数える悪化が1つでもあれば今まで通り");
+  assert.equal(stopReasonOf({ stage: "built_off", exam_result: mixed, blocker: null, next_step: null }), "試験で悪化あり");
+  assert.equal(unjudgedOnlyOf(mixed), null);
+  assert.deepEqual(worseCountsOf("悪化 2・効いた 1"), { judged: [2], unjudged: [] }, "今までの形は変えない");
+  assert.equal(unjudgedOnlyOf("悪化 0・効いた 2"), null);
+  assert.equal(unjudgedOnlyOf("比べた問題が少ない（悪化0とは言わない・既定 on の判断に使わない）"), null, "悪化0だけは測れないにもしない（今まで通り）");
+  assert.equal(classifyOff(row({ exam_result: "悪化 0・効いた 2" }), ctx({})).kind, "needs_exam");
+  assert.ok(OFF_KIND_JA.unmeasured.startsWith("測れない"));
 });
 console.log(`off-backlog ok ${ok}`);
