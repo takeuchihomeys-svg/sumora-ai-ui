@@ -140,7 +140,7 @@ export async function runOffBacklog(sb: SupabaseClient, o: { now?: number; capUs
   const off = loadOffPass(BASELINE_DIR, now);
   const verified = (() => { try { const j = JSON.parse(readFileSync("scripts/lib/off-backlog-verified.json", "utf8")) as Record<string, unknown>; delete j._note; return j as Record<string, { kind: "record_only" | "shadow"; why: string }>; } catch { return {}; } })();
   const verdicts = ((rows ?? []) as OffRow[]).map((r) => classifyOff(r, { isOn, rollingOf, recordOnlyInCode, shadowStageInCode, verified, markOf: targetMarkOf, effOf, off, spec, leavesOf, leafMiss, inTable })).sort(worthOrderOff);
-  const counts = { stop: 0, record_only: 0, shadow: 0, needs_exam: 0, already_on: 0, no_switch: 0, rolling: 0 } as Record<OffKind, number>;
+  const counts = { stop: 0, record_only: 0, shadow: 0, needs_exam: 0, already_on: 0, no_switch: 0, rolling: 0, unmeasured: 0 } as Record<OffKind, number>;
   for (const v of verdicts) counts[v.kind]++;
   const day = jstDay(now);
   const proposal = nightProposal(verdicts, { capUsd: o.capUsd, maxExams: o.maxExams, day });

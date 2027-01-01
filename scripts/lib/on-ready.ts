@@ -112,8 +112,10 @@ function fold(lack: readonly string[], unknown: readonly string[], okWhy: string
 const one = (state: OnCheckState, why: string): OnCheck => ({ state, why, parts: [why] });
 
 /** ① 試験の質: 直す外れの型の本物の番（正解が竹内さん）・正解の時点のずれ・同じ問題で off と on を比べて効いたか */
-export function examCheckOf(f: Pick<OnReadyFacts, "effectIds" | "ownerGoldIds" | "goldShiftIds" | "goldTimedN" | "effect">): OnCheck {
+export function examCheckOf(f: Pick<OnReadyFacts, "effectIds" | "ownerGoldIds" | "goldShiftIds" | "goldTimedN" | "effect"> & { offKind?: OffKind | null }): OnCheck {
   const lack: string[] = [], unknown: string[] = [];
+  // 2027-01-02 作業員W2（#2253 Q6・統括役の決め）: 台帳の試験の結果が「判断に使わない」悪化だけ＝止めでも通したでもない（測れない）
+  if (f.offKind === "unmeasured") unknown.push("測れない（台帳の試験の結果は判断に使わない物だけ・測り直す）");
   if (!f.effectIds.length) lack.push("効く問題の当て先が無い（直す外れの型の番が試験に無い）");
   else if (f.ownerGoldIds == null) unknown.push("正解の元の札（writer-labels）が読めない");
   else if (!f.ownerGoldIds.length) lack.push(`効く問題 ${f.effectIds.length} の正解が竹内さんの送信・決めでない（従業員の番だけ）`);

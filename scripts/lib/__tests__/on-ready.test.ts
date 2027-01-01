@@ -292,4 +292,12 @@ t("self-improve の節と on-ready の台本", () => {
   assert.ok(si.indexOf('import("./on-ready")') > si.indexOf('metric: "core:off_backlog"'), "off の棚卸しの節の後");
 });
 
+// 2027-01-02 作業員W2（#2253 Q6・統括役の決め）: 判断に使わない悪化だけの行（offKind unmeasured）は候補に戻すが、①は「分からない」（通したにしない）
+t("① 測れない（判断に使わない結果だけ）は分からない・候補の外にしない", () => {
+  const c = examCheckOf({ ...good({}), offKind: "unmeasured" });
+  assert.equal(c.state, "unknown", c.why); assert.ok(c.parts.some((p) => p.startsWith("測れない")), c.why);
+  assert.equal(examCheckOf(good({})).state, "ok", "今までの形は変えない");
+  assert.equal(onOutOf({ switchName: "X_SW", offKind: "unmeasured", st2: null, examTool: false } as Parameters<typeof onOutOf>[0]), null);
+});
+
 console.log(`on-ready ok ${ok}`);
