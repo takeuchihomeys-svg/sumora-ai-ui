@@ -1,5 +1,5 @@
 // scripts/audit-exam-takeuchi.ts — 台帳 #2225 (b): 竹内さんの全部の番（7/11〜）を試験の正解に分けたかを数える（読むだけ・LLM 0・費用0）
-//   exam_takeuchi:coverage（場面ごと・scope＝all か場面の名）／exam_takeuchi:fresh_days（竹内さんの番を問題か守りにした一番新しい窓の終わりから）／
+//   exam_takeuchi:coverage（場面ごと・scope＝all か場面の名）／exam_takeuchi:fresh_days（毎朝の --roll の窓の終わりから、竹内さんの番を問題か守りにした一番新しい日まで）／
 //   exam_takeuchi:record_reach（竹内さんの記録のうち、直前12時間の見張りの番が竹内さんの番だった割合・問3 ア・こちらから送る一手は外に数える）
 // 2027-01-01 作業員W2（統括役 01/01 16時台の答え 問1〜3 ア）: 数え方は scripts/lib/exam-takeuchi-coverage.ts（純関数・試験 scripts/lib/__tests__/exam-takeuchi-coverage.test.ts）。
 //   読む: 表 scripts/brain-exam/realmiss-table.json（窓の rows の書き手と takeuchi の行き先）・line_watch_turns の全部（id・会話・時刻・場面・札の書き手だけ）・
@@ -37,7 +37,8 @@ async function main() {
   // 分母: 見張りの札で竹内さんの番（判定のある番）＋窓が messages で竹内さんと決めた番（takeuchiCoverageOf が窓から足す）
   const labeled = turns.filter((r) => r.writer === "takeuchi" && r.verdict != null).map((r) => ({ id: r.id, scene: r.scene_key }));
   const coverage = takeuchiCoverageOf({ labeled, windows });
-  const freshDays = takeuchiFreshDaysOf(windows, jstDay(Date.now()));
+  const dayById = new Map(turns.map((r) => { const t = Date.parse(r.customer_turn_at); return [String(r.id), Number.isFinite(t) ? jstDay(t) : null] as const; }));
+  const fresh = takeuchiFreshDaysOf(table.windows, (id) => dayById.get(id) ?? null);
   // 竹内さんの番＝札か、窓が messages で竹内さんと決めた番（札だけの割合も detail に並べる＝01/01 の 40% と比べられる）
   const msgTk = new Set(windows.flatMap((w) => Object.keys(w?.takeuchi?.rows ?? {})));
   const reach = recordReachOf(recs, turns.map((r) => ({ conv: r.conversation_id, at: r.customer_turn_at, takeuchi: r.writer === "takeuchi" || msgTk.has(String(r.id)) })));
@@ -45,11 +46,11 @@ async function main() {
   const c = coverage.all;
   console.log(`exam_takeuchi:coverage ${c.pct ?? "—"}%（竹内さんの番 ${c.turns}・分けた ${c.classified}・上限で次の晩へ ${c.held}・守りに選ばなかった ${c.unpicked}・どの窓にも無い ${c.unseen}）`);
   for (const [s, v] of Object.entries(coverage.byScene).sort(([, a], [, b]) => b.turns - a.turns)) console.log(`  ${s}: ${v.pct ?? "—"}%（${v.classified}/${v.turns}・次の晩へ ${v.held}・選ばなかった ${v.unpicked}・無い ${v.unseen}）`);
-  console.log(`exam_takeuchi:fresh_days ${freshDays ?? "—"}（竹内さんの番を問題か守りにした一番新しい窓の終わりから）`);
+  console.log(`exam_takeuchi:fresh_days ${fresh.value ?? "—"}（毎朝の窓の一番新しい終わりから、竹内さんの番を問題か守りにした一番新しい日まで）`);
   console.log(`exam_takeuchi:record_reach ${reach.pct ?? "—"}%（記録 ${reach.records}・竹内さんの番に結んだ ${reach.reached}・こちらから送る一手 ${reach.outbound}・ほかの番 ${reach.otherTurn}・札だけなら ${reachLabel.pct ?? "—"}%）`);
-  const rows = takeuchiQualityRows({ coverage, freshDays, reach, reachLabelOnly: reachLabel.pct });
+  const rows = takeuchiQualityRows({ coverage, fresh, reach, reachLabelOnly: reachLabel.pct });
   const out = arg("out");
-  if (out) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ coverage, freshDays, reach, reachLabelOnly: reachLabel.pct }, null, 2)); console.log(`書いた: ${out}`); }
+  if (out) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ coverage, fresh, reach, reachLabelOnly: reachLabel.pct }, null, 2)); console.log(`書いた: ${out}`); }
   if (has("write")) {
     const day = jstDay(Date.now());
     const q = rows.map((x) => ({ day, source: "scripts/audit-exam-takeuchi.ts", ...x }));

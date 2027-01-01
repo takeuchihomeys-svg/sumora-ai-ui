@@ -156,13 +156,16 @@ export function takeuchiCoverageOf(o: { labeled: ReadonlyArray<{ id: number; sce
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 /**
- * 物差し exam_takeuchi:fresh_days（純・統括役 01/01「fresh_days は --roll の窓の終わりから」）: 竹内さんの番を問題か守りにした窓のうち、
- * 一番新しい窓の終わり（until）から今日まで。そういう窓が無ければ null
+ * 物差し exam_takeuchi:fresh_days（純・統括役 01/01「fresh_days は --roll の窓の終わりから」・【線】≦ 1）: 毎朝の --roll の窓の一番新しい終わり（判定がそろった日）から見て、
+ * 竹内さんの番を問題か守りにした番の一番新しい日（お客様の番の JST の日・turnDayOf は呼ぶ側が見張りの表から渡す＝表のファイルに日付を入れない）まで何日か。
+ *   今日から数えないのは、判定がそろうまでの日（ROLL_SETTLE_DAYS）で誰がやっても 0 にならないから。--roll の窓か、問題にした番が無ければ null
  */
-export function takeuchiFreshDaysOf(windows: ReadonlyArray<TableWindowLite | null | undefined>, todayJst: string): number | null {
-  const days = windows.filter((w) => windowOutcomes(w).some((x) => x.outcome === "problem" || x.outcome === "guard")).map((w) => w?.until).filter((d): d is string => typeof d === "string" && YMD_RE.test(d)).sort();
-  if (!days.length || !YMD_RE.test(todayJst)) return null;
-  return Math.max(0, Math.round((Date.parse(`${todayJst}T00:00:00Z`) - Date.parse(`${days[days.length - 1]}T00:00:00Z`)) / 86_400_000));
+export function takeuchiFreshDaysOf(windows: Readonly<Record<string, TableWindowLite | null | undefined>> | null | undefined, turnDayOf: (watchId: string) => string | null | undefined): { value: number | null; rollEnd: string | null } {
+  const ends = Object.values(rollWindowsOnly(windows)).map((w) => w?.until).filter((d): d is string => typeof d === "string" && YMD_RE.test(d)).sort();
+  const days = Object.values(windows ?? {}).flatMap((w) => windowOutcomes(w)).filter((x) => x.outcome === "problem" || x.outcome === "guard").map((x) => turnDayOf(x.id)).filter((d): d is string => typeof d === "string" && YMD_RE.test(d)).sort();
+  const rollEnd = ends.length ? ends[ends.length - 1] : null;
+  if (!rollEnd || !days.length) return { value: null, rollEnd };
+  return { value: Math.max(0, Math.round((Date.parse(`${rollEnd}T00:00:00Z`) - Date.parse(`${days[days.length - 1]}T00:00:00Z`)) / 86_400_000)), rollEnd };
 }
 
 /** 竹内さんの窓の名の末尾（毎朝の --roll の窓と分ける・rollWindowOf に渡さない） */
@@ -222,12 +225,12 @@ export function recordReachOf(records: ReadonlyArray<{ conv: string; at: string 
 }
 
 /** quality_daily の行（書く所は scripts/audit-exam-takeuchi.ts・場面は scope に） */
-export function takeuchiQualityRows(o: { coverage: ReturnType<typeof takeuchiCoverageOf>; freshDays: number | null; reach: ReturnType<typeof recordReachOf>; reachLabelOnly?: number | null }): Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> {
+export function takeuchiQualityRows(o: { coverage: ReturnType<typeof takeuchiCoverageOf>; fresh: ReturnType<typeof takeuchiFreshDaysOf>; reach: ReturnType<typeof recordReachOf>; reachLabelOnly?: number | null }): Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> {
   const rows: Array<{ metric: string; scope: string; value: number; n: number; detail: Record<string, unknown> }> = [];
   const cv = (scope: string, c: CoverageCell) => { if (c.pct != null) rows.push({ metric: "exam_takeuchi:coverage", scope, value: c.pct, n: c.turns, detail: { classified: c.classified, held: c.held, unpicked: c.unpicked, unseen: c.unseen } }); };
   cv("all", o.coverage.all);
   for (const [s, c] of Object.entries(o.coverage.byScene).sort(([a], [b]) => a.localeCompare(b))) cv(s, c);
-  if (o.freshDays != null) rows.push({ metric: "exam_takeuchi:fresh_days", scope: "all", value: o.freshDays, n: 1, detail: {} });
+  if (o.fresh.value != null) rows.push({ metric: "exam_takeuchi:fresh_days", scope: "all", value: o.fresh.value, n: 1, detail: { from: "roll_window_end", roll_end: o.fresh.rollEnd } });
   if (o.reach.pct != null) rows.push({ metric: "exam_takeuchi:record_reach", scope: "all", value: o.reach.pct, n: o.reach.records, detail: { reached: o.reach.reached, outbound: o.reach.outbound, other_turn: o.reach.otherTurn, window_h: RECORD_TURN_WINDOW_MS / 3600_000, ...(o.reachLabelOnly != null ? { label_only_pct: o.reachLabelOnly } : {}) } });
   return rows;
 }

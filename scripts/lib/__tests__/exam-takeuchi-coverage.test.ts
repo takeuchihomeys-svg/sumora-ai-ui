@@ -69,10 +69,14 @@ eq([takeuchiCoverageOf({ labeled, windows: [W1] }).all.classified, takeuchiCover
 eq(takeuchiCoverageOf({ labeled: [], windows: [] }).all.pct, null, "番が無ければ null");
 
 // ── fresh_days ─────────────────────────
-eq(takeuchiFreshDaysOf([W1, W2], "2027-01-01"), 13, "一番新しい窓（竹内さんの行のある 12/19）の終わりから");
-eq(takeuchiFreshDaysOf([W1, { until: "2026-12-29", rows: [{ watch: 8, kind: "miss", writer: "employee" }] }], "2027-01-01"), 123, "竹内さんの行の無い窓は数えない");
-eq(takeuchiFreshDaysOf([{ until: "2026-12-29", takeuchi: takeuchiWindowRecOf([{ id: 1, scene: "x", outcome: "held", how: "watch" }]) }], "2027-01-01"), null, "held・unpicked・外しだけの窓は新しさに数えない");
-eq(takeuchiFreshDaysOf([W1], "x"), null, "今日が読めなければ null");
+const dayOf = (m: Record<string, string>) => (id: string) => m[id] ?? null;
+const D = { "1": "2026-08-10", "2": "2026-08-20", "5": "2026-12-18", "9": "2026-08-25", "8": "2026-12-29" };
+eq(takeuchiFreshDaysOf({ "0801-0831@takeuchi": W1, "1202-1219": W2 }, dayOf(D)), { value: 1, rollEnd: "2026-12-19" }, "毎朝の窓の終わり 12/19 から、問題にした竹内さんの番の一番新しい日 12/18 まで");
+eq(takeuchiFreshDaysOf({ "0801-0831@takeuchi": W1, "1202-1219": W2, "1220-1229": { until: "2026-12-29", rows: [{ watch: 8, kind: "miss", writer: "employee" }] } }, dayOf(D)), { value: 11, rollEnd: "2026-12-29" }, "従業員の行の日は数えない（終わりは新しい窓）");
+eq(takeuchiFreshDaysOf({ "0801-0831@takeuchi": W1 }, dayOf(D)), { value: null, rollEnd: null }, "竹内さんの窓だけ（--roll の窓が無い）は null");
+eq(takeuchiFreshDaysOf({ "1220-1229": { until: "2026-12-29", takeuchi: takeuchiWindowRecOf([{ id: 2, scene: "x", outcome: "held", how: "watch" }]) } }, dayOf(D)), { value: null, rollEnd: "2026-12-29" }, "held・unpicked・外しだけは新しさに数えない");
+eq(takeuchiFreshDaysOf({ "1202-1219": W2, "x@takeuchi": { until: "2026-12-31", takeuchi: takeuchiWindowRecOf([{ id: 5, scene: "x", outcome: "problem", how: "watch" }]) } }, dayOf(D)).rollEnd, "2026-12-19", "竹内さんの窓の終わりは基準にしない");
+eq(takeuchiFreshDaysOf({ "1202-1219": W2 }, () => "x").value, null, "日が読めなければ null");
 
 // ── 窓の名と --roll ────────────────────
 ok(isTakeuchiWindowKey(`0801-0831${TAKEUCHI_WINDOW_SUFFIX}`) && !isTakeuchiWindowKey("1202-1219"), "竹内さんの窓の名");
@@ -100,10 +104,11 @@ eq(RECORD_TURN_WINDOW_MS, 12 * 3600_000, "窓は12時間（問3 ア・広げな�
 eq(recordReachOf([], turns).pct, null, "記録が無ければ null");
 
 // ── quality_daily の行 ─────────────────
-const q = takeuchiQualityRows({ coverage: cov, freshDays: 13, reach: recordReachOf(recs, turns), reachLabelOnly: 30 });
+const q = takeuchiQualityRows({ coverage: cov, fresh: { value: 1, rollEnd: "2026-12-19" }, reach: recordReachOf(recs, turns), reachLabelOnly: 30 });
 eq(q.map((x) => `${x.metric}|${x.scope}`), ["exam_takeuchi:coverage|all", ...["条件", "検討中", "物件を送る"].sort((a, b) => a.localeCompare(b)).map((s) => `exam_takeuchi:coverage|${s}`), "exam_takeuchi:fresh_days|all", "exam_takeuchi:record_reach|all"], "行の名と scope（coverage は all と場面ごと・場面は名前の順）");
 eq([q[0].value, q[0].n, q[q.length - 1].detail.label_only_pct, q[q.length - 1].detail.window_h], [57.1, 7, 30, 12], "値と detail");
-eq(takeuchiQualityRows({ coverage: takeuchiCoverageOf({ labeled: [], windows: [] }), freshDays: null, reach: recordReachOf([], []) }), [], "値の無い物差しは書かない");
+eq(takeuchiQualityRows({ coverage: takeuchiCoverageOf({ labeled: [], windows: [] }), fresh: { value: null, rollEnd: null }, reach: recordReachOf([], []) }), [], "値の無い物差しは書かない");
+eq(q.find((x) => x.metric === "exam_takeuchi:fresh_days")!.detail, { from: "roll_window_end", roll_end: "2026-12-19" }, "fresh_days の detail は基準の窓の終わりだけ（番の日は書かない）");
 
 // ── 台本のつなぎ（作りの台本と数えの台本） ──
 const build = readFileSync("scripts/realmiss-table-build.ts", "utf8"), audit = readFileSync("scripts/audit-exam-takeuchi.ts", "utf8");
