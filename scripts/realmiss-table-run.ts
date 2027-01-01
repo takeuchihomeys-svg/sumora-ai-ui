@@ -58,6 +58,8 @@ const TABLE_FILE = "scripts/brain-exam/realmiss-table.json";
 const SPEC_FILE = "scripts/brain-exam/spec.json";
 /** 手で外す名簿（竹内さん待ちのうち台帳・質問の欄に出ない物）{ 名前: 理由 }。統括役・持ち主が足す */
 const HOLD_FILE = "scripts/brain-exam/realmiss-hold.json";
+/** 測れない（measured=false）ままなら全部 on の組に入れない名簿 { 名前: 訳 }（2027-01-02 W1・統括役の決め #2267）。測れるようになった名前は候補に戻る */
+const UNMEASURED_HOLD_FILE = "scripts/brain-exam/realmiss-unmeasured-hold.json";
 /** 表に無い1本ずつの試験の問題（比べに足す・統括役 12/23）{ ids: { id: どの試験か } } */
 const ADDED_FILE = "scripts/brain-exam/realmiss-added.json";
 const RESULTS_DIR = join("scripts", "brain-exam", "results");
@@ -165,7 +167,8 @@ async function gatherCandidates(save: boolean): Promise<CandFile> {
   const examEnvNames = examEnvNamesOf();
   const testGated = new Map<string, string>();
   for (const [n, ps] of readFiles) for (const p of ps) { if (p === "app/lib/switch-stage.ts") continue; const src = files.get(p); if (src && testGatedNear(src, n)) { testGated.set(n, p); break; } }
-  const facts: CandFacts = { readFiles, examFiles, aixTextFiles, latestCommit, ownerAsks: asks.m, examEnvNames, testGated };
+  const unmeasuredHold = new Map(Object.entries(readJson<Record<string, string>>(UNMEASURED_HOLD_FILE) ?? {}).filter(([k, v]) => !k.startsWith("_") && String(v ?? "").trim()));
+  const facts: CandFacts = { readFiles, examFiles, aixTextFiles, latestCommit, ownerAsks: asks.m, examEnvNames, testGated, unmeasuredHold };
   // 2027-01-02 作業員W1（統括役の決め #2267）: 前提の親が組にも本番の on（一生の on・既定 on）にも無い子に「測れない（親 X が off）」の印だけ（on・keepOff は変えない）
   const insOf = new Map(ins.map((r) => [r.sw, r]));
   const defaultOn = new Set([...onSwitchesInDir("app/lib"), ...stagedAllNames(STAGED_SWITCHES)]);

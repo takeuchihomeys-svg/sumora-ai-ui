@@ -10,6 +10,8 @@
 //     --stage=<id> <新しい段> [--note=...] [--actor=作業員M] [--exam=<label> --result=<要約>] [--commit=<hash>] [--owner=<持ち主>]
 //     --link=<id> --work-log-task=<作業名> [--dry] [--replace --note=理由] [--force]   今ある行に work_log の作業名を後からつなぐ（二重につながない・段は変えない・12/24 W1）
 //     --name-switch=<id> --switch=<スイッチの名前> [--dry] [--replace --note=理由] [--force]   名前の無い行にスイッチの名前を付ける（名簿に無い・別の行に付いている時は書かない・段は変えない・12/24 W1）
+//     --move-switch=<名前> --from=<閉じた行> --to=<開いた行> --why=<訳> [--dry]   閉じた行（done・dropped）の名前を開いた行へ移す（閉じた行は消さず next_step に注を1行・両方の行に出来事・段は変えない・01/02 W1 #2267）
+//     長い文の渡し方（01/02 W1・#2249 の子）: --next-file=<path>（--next の全文をファイルから・--stage と --add）／--add-line=<1行> か --add-line-file=<path>（--stage で今の next_step の【線】の行の後に1行足す・【線】が無ければ頭に）
 //     --done-check                                                  見張り（on なのに READY の印が無い・built_off のまま7日・testing のまま3日・passed のまま3日）
 //     --import=<json> [--dry]                                        scripts/unfinished-inventory.ts --json-out の行を一括で（switch_name か work_log_task が同じ行は更新）
 //     --forecast=<id> --metric= --low= --high= ／ --map ／ --forecast-check ／ --forecast-cause ／ --no-forecast  見込み・数ごとの地図（台帳 #610・下の cmdForecast の上に説明）
@@ -160,7 +162,7 @@ async function cmdAdd() {
   // 2026-12-30 統括役（#2093・KB e1b48e32・竹内さん 12/29 23時台「ちゃんと強化するまで…仕組み化」）: --line=<線> は next_step の頭に【線】の1行で入れる。
   //   竹内さんの頼み（owner_request）は線が無いと足さない（線の書けない時は --no-line --note=理由）。弱い所（found_gap）は注意だけ＝始める時（--stage で todo から動かす時）に --line で書く
   //   （audit-night-cost 等の見張りが --add で弱い所の行を作るので、ここで断ると晩の点検が落ちる）
-  const nextArg = arg("next"), lineArg = arg("line").trim();
+  const nextArg = textArgOf("next"), lineArg = arg("line").trim(); // 2027-01-02 作業員W1（#2249 の子）: --next-file=<path> で全文をファイルから
   const nextStep = lineArg ? `${LINE_MARK}${lineArg}${nextArg ? `\n${nextArg}` : ""}` : nextArg || null;
   // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: --root-keys=det:B21,root:<層>:<型>,aix:<層>:<型>,weak:<key> で根の鍵を持たせる（scripts/lib/root-keys.ts の形・形の違う鍵と上限越えは断る）
   const rootKeysIn = list(arg("root-keys"));
@@ -321,6 +323,114 @@ async function cmdNameSwitch() {
   console.log(`#${id}: switch_name ${plan.from ? `${plan.from} → ` : ""}${plan.to}`);
 }
 
+// ── 長い next_step の渡し方（2027-01-02 作業員W1・統括役の頼み「動線の穴（npx で複数行の引数が切れる）」・#2249 の子）──
+//   Windows の npx は複数行の引数を最初の改行で切る＝--next に2行以上を渡すと2行目から後が黙って落ちる（01/02 朝 #1227・#1245 の next_step が1行目の 311／318字だけになり、
+//   node で tsx の cli を直に呼んで元に戻した）。今まで1行足す口が無く「今の next_step を読む→1行足した全文を --next に渡す」しかなかった＝長い全文が毎回この穴を通った。
+//   --next-file=<path> は全文をファイルから読む（--next と一緒には使わない）。--add-line=<1行>（--add-line-file=<path> でも）は今の next_step を渡し直さずに1行足す。
+/** ファイルから読んだ文（純関数）: 頭の BOM を外し、改行を \n にそろえ、末尾の空白と改行を落とす */
+export function fileTextOf(raw: string): string {
+  return raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+}
+/** 1行足す時に断る訳（純関数・足す物が無い・足してよい時は null）。2行以上は1行の口に通さない（全文を --next-file で渡す） */
+export function addLineRefuse(line: string): string | null {
+  const l = line.trim();
+  if (!l) return null;
+  if (/\n/.test(l)) return "--add-line は1行だけ（2行以上は今の next_step に足した全文を --next-file=<path> で渡す）";
+  return null;
+}
+/** next_step に1行足す（純関数）: 【線】の行（最初の1つ）の後ろ＝進みの頭に入れる。【線】が無ければ頭に。今の文が空ならその1行だけ */
+export function insertNextLine(cur: string | null | undefined, line: string): string {
+  const l = line.trim();
+  const base = String(cur ?? "");
+  if (!base.trim()) return l;
+  const rows = base.split("\n");
+  const i = rows.findIndex((r) => r.trimStart().startsWith(LINE_MARK));
+  return i < 0 ? [l, ...rows].join("\n") : [...rows.slice(0, i + 1), l, ...rows.slice(i + 1)].join("\n");
+}
+/** --<k>= か --<k>-file=<path> の文（ファイルの方は fileTextOf を通す・両方は断る） */
+function textArgOf(k: string): string {
+  const f = arg(`${k}-file`);
+  if (!f) return arg(k);
+  if (arg(k)) throw new Error(`--${k}= と --${k}-file= は片方だけ`);
+  if (!existsSync(f)) throw new Error(`--${k}-file のファイルが無い: ${f}`);
+  return fileTextOf(readFileSync(f, "utf8"));
+}
+/** --add-line の1行（無ければ ""・2行以上は断る） */
+function addLineArgOf(): string {
+  const l = textArgOf("add-line");
+  const why = addLineRefuse(l);
+  if (why) throw new Error(why);
+  return l.trim();
+}
+
+// ── 閉じた行のスイッチの名前を開いた行へ移す（2027-01-02 作業員W1・統括役の決め #2267 決め1 (イ)「名前を移す口を work-items.ts に作る」）──
+//   台帳は1つの名前を1行にしか付けられない（一意の索引 uq_work_items_switch）。退役の行（dropped・done）が名前を持ったまま、開いた部品の行が題に名前だけ書いている物は、
+//   --name-switch が「その名前は既に #N に付いている」で断る＝スイッチの一生が閉じた行を読んで退役と数え、全部 on の組の外に落ちていた（#2267 で数えた型・01/02 に7本）。
+//   移す時: 閉じた行は消さない（switch_name だけ外し、next_step の進みの頭に〔名前 を移した先 #to・訳〕の注）。開いた行に switch_name を入れる。work_item_events に両方の行の1行ずつ。
+//   段と updated_at は変えない（名前を移すのは進みではない・--name-switch と同じ）。断る: 名前の形でない・訳が無い・同じ行・行が無い・--from がその名前を持っていない・
+//   --from が閉じていない（開いた行の名前は動かさない）・--to が閉じている・--to に別の名前がある。
+//   閉じた＝done・dropped（scripts/lib/switch-life.ts の LIFE_CLOSED と同じ＝一生の表が名前の行を閉じたと読む段）。
+export const MOVE_SWITCH_CLOSED: ReadonlySet<string> = new Set(["done", "dropped"]);
+export type MoveSwitchRow = { id: number; stage: string; switch_name: string | null; next_step?: string | null };
+export type MoveSwitchPlan =
+  | { kind: "move"; name: string; from: number; to: number; why: string; fromStage: string; toStage: string; mark: string; fromNext: string; fromNote: string; toNote: string }
+  | { kind: "refuse"; why: string };
+/** 名前を移す計画（純関数） */
+export function planMoveSwitch(o: { name: string; fromId: number; toId: number; why: string; from: MoveSwitchRow | null; to: MoveSwitchRow | null }): MoveSwitchPlan {
+  const name = o.name.trim(), why = o.why.trim();
+  const no = (w: string): MoveSwitchPlan => ({ kind: "refuse", why: w });
+  if (!name || !o.fromId || !o.toId) return no("--move-switch=<名前> --from=<閉じた行> --to=<開いた行> --why=<訳> が全部要る");
+  if (!SWITCH_NAME_FORM.test(name)) return no(`スイッチの名前の形でない: ${name}`);
+  if (!why) return no("--why= に移す訳が要る（閉じた行の注と出来事に残す）");
+  if (/\n/.test(why)) return no("--why= は1行");
+  if (o.fromId === o.toId) return no("--from と --to が同じ行");
+  if (!o.from) return no(`台帳に #${o.fromId} が無い`);
+  if (!o.to) return no(`台帳に #${o.toId} が無い`);
+  if (o.from.switch_name !== name) return no(`#${o.fromId} はその名前を持っていない（${o.from.switch_name ? `今の名前 ${o.from.switch_name}` : "名前なし"}）`);
+  if (!MOVE_SWITCH_CLOSED.has(o.from.stage)) return no(`#${o.fromId} は閉じていない（${o.from.stage}）＝開いた行の名前は移さない`);
+  if (MOVE_SWITCH_CLOSED.has(o.to.stage)) return no(`#${o.toId} が閉じている（${o.to.stage}）＝閉じた行には移さない`);
+  if (o.to.switch_name) return no(`#${o.toId} には別の名前 ${o.to.switch_name} が付いている（1行に名前は1つ）`);
+  const mark = `〔${name} を移した先 #${o.toId}・${why}〕`;
+  return {
+    kind: "move", name, from: o.fromId, to: o.toId, why, fromStage: o.from.stage, toStage: o.to.stage, mark,
+    fromNext: insertNextLine(o.from.next_step, mark),
+    fromNote: `スイッチの名前を移す: ${name} → #${o.toId}・${why}`,
+    toNote: `スイッチの名前を移す: ${name} ← #${o.fromId}（${o.from.stage}）・${why}`,
+  };
+}
+async function cmdMoveSwitch() {
+  const name = arg("move-switch").trim(), fromId = Number(arg("from")), toId = Number(arg("to"));
+  const db = sb();
+  const rd = async (id: number): Promise<MoveSwitchRow | null> => {
+    if (!Number.isInteger(id) || id <= 0) return null;
+    const r = await db.from("work_items").select("id, stage, switch_name, next_step").eq("id", id).maybeSingle();
+    if (r.error) throw new Error(r.error.message);
+    return (r.data ?? null) as MoveSwitchRow | null;
+  };
+  const from = await rd(fromId), to = await rd(toId);
+  const plan = planMoveSwitch({ name, fromId, toId, why: arg("why"), from, to });
+  if (plan.kind === "refuse") throw new Error(`名前を移さない: ${plan.why}`);
+  const head = `${plan.name}: #${plan.from}（${plan.fromStage}）→ #${plan.to}（${plan.toStage}）`;
+  if (flag("dry")) { console.log(`（dry・書いていない）${head}・閉じた行の注 ${plan.mark}`); return; }
+  // 1つの名前は1行（uq_work_items_switch）＝閉じた行から外してから開いた行に付ける。どちらも「読んだ時のまま」を条件にする。開いた行に付けられなければ閉じた行を元に戻す
+  const off = await db.from("work_items").update({ switch_name: null, next_step: plan.fromNext }).eq("id", plan.from).eq("switch_name", plan.name).select("id");
+  if (off.error) throw new Error(off.error.message);
+  if (!(off.data ?? []).length) throw new Error(`#${plan.from} が書く間に替わった（読み直してから）`);
+  const on = await db.from("work_items").update({ switch_name: plan.name }).eq("id", plan.to).is("switch_name", null).select("id");
+  if (on.error || !(on.data ?? []).length) {
+    const back = await db.from("work_items").update({ switch_name: plan.name, next_step: from?.next_step ?? null }).eq("id", plan.from).is("switch_name", null).select("id");
+    const backOk = !back.error && !!(back.data ?? []).length;
+    throw new Error(`#${plan.to} に付けられない（${on.error?.message ?? "書く間に行が替わった"}）・#${plan.from} は${backOk ? "元に戻した" : "戻せなかった（名前と next_step を手で確かめる）"}`);
+  }
+  const actor = arg("actor", "session");
+  const ev = await db.from("work_item_events").insert([
+    { item_id: plan.from, from_stage: plan.fromStage, to_stage: plan.fromStage, kind: "note", actor, note: plan.fromNote },
+    { item_id: plan.to, from_stage: plan.toStage, to_stage: plan.toStage, kind: "note", actor, note: plan.toNote },
+  ]);
+  if (ev.error) console.warn(`移したが、出来事の行を書けなかった: ${ev.error.message}`);
+  console.log(head);
+}
+
 async function cmdStage() {
   const id = Number(arg("stage"));
   const to = argv.find((a) => !a.startsWith("--")) ?? "";
@@ -331,8 +441,11 @@ async function cmdStage() {
   // 2026-12-30 統括役（#2093・KB e1b48e32）: --line=<線> は next_step の頭に【線】の1行で入れる（前の線は残さない＝線を直す時は1本目を書き換える）。
   //   始める時（todo から動かす時）に線が無い弱い所の行は注意を出す（流れの点検 close_line_gate の赤になる）
   const lineArg = arg("line").trim();
-  const baseNext = arg("next") || cur.next_step || "";
-  const nextAfter = lineArg ? `${LINE_MARK}${lineArg}${baseNext ? `\n${baseNext.split("\n").filter((l: string) => !l.trimStart().startsWith(LINE_MARK)).join("\n")}` : ""}` : (arg("next") || null);
+  // 2027-01-02 作業員W1（#2249 の子）: --next-file は --next の全文をファイルから・--add-line は【線】の行の後に1行（--line の書き換えの後に足す）
+  const nextIn = textArgOf("next"), addLine = addLineArgOf();
+  const baseNext = nextIn || cur.next_step || "";
+  const nextAfter0 = lineArg ? `${LINE_MARK}${lineArg}${baseNext ? `\n${baseNext.split("\n").filter((l: string) => !l.trimStart().startsWith(LINE_MARK)).join("\n")}` : ""}` : (nextIn || null);
+  const nextAfter = addLine ? insertNextLine(nextAfter0 ?? cur.next_step, addLine) : nextAfter0;
   if (lineTarget({ ...cur, stage: to }) && !parseLine(nextAfter ?? cur.next_step).has && lineRequired({ ...cur, stage: to }) && cur.stage === "todo")
     console.log("⚠ 線が無いまま始める: --line=<線>（数で読める形「<quality_daily の metric>[@scope] ≧ <数>」か文の線）で【線】を1行（流れの点検 close_line_gate の赤になる・#2093）");
   // on／done にする時は線を朝の数と照らす。数で読める線が届いていない・数が出ていない時は閉じない（--force と --note=理由 がそろった時だけ通す）
@@ -374,7 +487,7 @@ async function cmdStage() {
   if (arg("exam")) patch.exam_labels = [...new Set([...(cur.exam_labels ?? []), arg("exam")])];
   if (arg("result")) patch.exam_result = arg("result");
   if (arg("commit")) patch.commits = [...new Set([...(cur.commits ?? []), arg("commit")])];
-  if (lineArg || arg("next")) patch.next_step = nextAfter; // 2026-12-30 #2093: --line は頭の【線】の1行を書き換える
+  if (lineArg || nextIn || addLine) patch.next_step = nextAfter; // 2026-12-30 #2093: --line は頭の【線】の1行を書き換える・01/02 #2249 の子: --next-file・--add-line
   const stopBlocker = stopReasonBlocker(to, note, arg("blocker"), cur.blocker as string | null);
   if (stopBlocker) patch.blocker = stopBlocker;
   if (arg("owner")) patch.owner = arg("owner"); // 2026-12-12 作業員R1（統括役の頼み「台帳の持ち主を替える」・DB を手で書き換えない）
@@ -657,11 +770,12 @@ async function main() {
   if (flag("no-forecast")) return cmdNoForecast();
   if (flag("list")) return cmdList();
   if (arg("link") && /^\d+$/.test(arg("link"))) return cmdLink(); // --add より先（どちらも --work-log-task を使う）
+  if (arg("move-switch")) return cmdMoveSwitch(); // 2027-01-02 作業員W1（#2267 決め1）: 閉じた行の名前を開いた行へ移す（--from・--to・--why）
   if (arg("name-switch") && /^\d+$/.test(arg("name-switch"))) return cmdNameSwitch(); // --add より先（どちらも --switch を使う）
   if (flag("add")) return cmdAdd();
   if (arg("stage") && /^\d+$/.test(arg("stage"))) return cmdStage();
   if (flag("done-check")) return cmdDoneCheck();
   if (arg("import")) return cmdImport();
-  console.log("使い方: --list ／ --add --title=... ／ --stage=<id> <新しい段> --note=... ／ --link=<id> --work-log-task=<作業名> [--dry] ／ --name-switch=<id> --switch=<名前> [--dry] ／ --done-check ／ --import=<json> [--dry] ／ --forecast=<id> --metric= --low= --high= ／ --map [--metric=] ／ --forecast-check [--write] ／ --forecast-cause=<id> <原因> --note= ／ --no-forecast");
+  console.log("使い方: --list ／ --add --title=... ／ --stage=<id> <新しい段> --note=... ／ --link=<id> --work-log-task=<作業名> [--dry] ／ --name-switch=<id> --switch=<名前> [--dry] ／ --move-switch=<名前> --from=<閉じた行> --to=<開いた行> --why=<訳> [--dry] ／ --stage=<id> <段> --add-line=<1行>（か --add-line-file=・--next-file=） ／ --done-check ／ --import=<json> [--dry] ／ --forecast=<id> --metric= --low= --high= ／ --map [--metric=] ／ --forecast-check [--write] ／ --forecast-cause=<id> <原因> --note= ／ --no-forecast");
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

@@ -113,7 +113,7 @@ const green: FlowFacts = {
   returnRows: [], // 2026-12-29 統括役（#2063）: 戻り先の付いた行が無い＝緑
   pillarOutside: { open: 0, req: 0, oldestDays: null }, // 2026-12-26 統括役（#1837）
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
-  ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）
+  ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, reopened: 0, redone: 0, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）・01/02 W1: 型の reopened・redone（#2235）を足す
   untouchedTodo: [],
   loopAutonomy: { junctions: LOOP_JUNCTIONS.filter((j) => j.id === "rollback"), latest: new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "on" } }]]) },
   importanceFloor: [], // 2027-01-01 統括役（#2242）: 緑＝竹内さんが答えた問いが指す開いた行なし
@@ -181,7 +181,7 @@ const green: FlowFacts = {
   // 12/25 W2（#1707）: 前の晩（12/22）の本物の外れの表の2組が流れた形
   realmissNights: { since: "2026-12-20", runs: [{ key: "2026-12-22", mark: null, main: { label: "rt-main-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T15:00:00Z" }, on: { label: "rt-on-1222", codes: [0], verdict: "流し終えた（採点は依頼者）", at: "2026-12-22T18:00:00Z" }, queued: [], running: [], held: [], compare: null }] },
   // 12/25 W2（#1704）: 朝の判定の控え（2時間前・2晩・候補 10本のうち 6本を確かめた）
-  switchEffect: { at: new Date(NOW - 2 * 3_600_000).toISOString(), nights: 2, latestNight: "2026-12-22", onN: 10, checked: 6, counts: { 効きあり: 4, 効きの外れ: 2, どちらとも: 1, まだ少ない: 1, 寄せられない: 1, 届いていない: 1, 印なし: 0 }, line: "全部 on の組の効き（#1704・2晩）: 確かめた 6/10本" },
+  switchEffect: { at: new Date(NOW - 2 * 3_600_000).toISOString(), nights: 2, latestNight: "2026-12-22", onN: 10, checked: 6, counts: { 効きあり: 4, 効きの外れ: 2, どちらとも: 1, まだ少ない: 1, 寄せられない: 1, 届いていない: 1, 測れない: 0, 印なし: 0 }, line: "全部 on の組の効き（#1704・2晩）: 確かめた 6/10本" },
   // 12/25 W1（#1701 ③・(i)）: まとめは4日前・まだ週のまとめに入っていない P0/P1 5本（一番古いのは2日前・うち横断の P1 2本）・英語の古い行 8
   kbDigest: { files: [{ file: "rules_digest_aix.md", area: "AIX", generatedAt: new Date(NOW - 4 * 86_400_000).toISOString() }], ignored: 8, missingAreas: [], badGeneratedAt: [], pending: 5, pendingP0: 0, crossP1: 2, oldestPendingAt: new Date(NOW - 2 * 86_400_000).toISOString(), truncated: false },
   // 12/25 W1（#1701 (4)・#1723）: 開いた竹内さんの頼み 3行（答え待ち 2行はどちらも開いた問いが指す・持ち主は今いる人）
@@ -2705,7 +2705,7 @@ t("残高の線の事実: 点検の台本が facts に渡す（つなぎ忘れ�
 });
 // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 t("流入と流出・未着手: 作る > 閉じる＝赤・一度も進まない14日越え＝赤・読めない＝？・赤は #2233 に結ぶ・投げ出しの行のすぐ後", () => {
-  const bal = { days: 7, created: 259, closed: 84, done: 60, dropped: 24, open: 1356, perDay: [], overRun: 7 };
+  const bal = { days: 7, created: 259, closed: 84, done: 60, dropped: 24, open: 1356, reopened: 0, redone: 0, perDay: [], overRun: 7 };
   const b = st({ ...green, ledgerBalance: bal }, "ledger_flow_balance");
   assert.equal(b.state, "bad"); assert.match(b.why, /3\.1倍/); assert.equal(b.ledgerItem, 2233);
   assert.equal(st(green, "ledger_flow_balance").state, "ok");
