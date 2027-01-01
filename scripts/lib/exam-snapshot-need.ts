@@ -9,6 +9,7 @@ export const SNAPSHOT_NEED: Record<string, SnapshotNeed[]> = {
   PICKUP_WHY_TO_BRAIN: [{ table: "property_pickups", where: { status: "sent" }, min: 1 }],
   PICKUP_WHY_PENDING_MATCH: [{ table: "property_pickups", where: { status: "pending" }, min: 1 }, { table: "aix_usage_logs", where: { aix_type: "property_send" }, min: 1 }],
   SIP_JUDGE: [{ table: "sent_image_properties", min: 1 }],
+  SIP_WHY_TO_BRAIN: [{ table: "sent_image_properties", min: 1 }], // 2027-01-02 統括役（#2266 を昼の束に入れた時・SIP_JUDGE と同じ塊を段で開く＝同じ表が要る）
   AIX_STATE_CARD: [{ table: "aix_usage_logs", min: 1 }],
   BRAIN_CHECK_PROMISE_FLOW: [{ table: "aix_usage_logs", min: 0 }],
   // 2026-12-27 作業員W1（#1759 柱4）: 条件の地図の1行は前回の検索の記録（search_audits）が要る。試験の写し（brain-exam-add の LEDGER_TABLES）に search_audits は無い＝今は試験できない（写しに入れて、試験の回の読み止め condition-map-brain.conditionMapExamRun を外すのが先）
@@ -116,6 +117,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   VIEWING_LAPSED_BRANCH: "route_lapsed_viewing", // 2026-11-30 作業員A（built_off の印・#621・内覧が流れた分かれ道を開いた番）
   ACK_FORM_COUNT_WITH_AIX: "ack_form_count_aix", // 2026-11-30 作業員A（built_off の印・#625・了承の番の数の1行が材料に入った番）
   SIP_JUDGE: "pickup_why_sip", // 2026-11-30 作業員A（built_off の印・#648・画像の読みから足した物件の数（印は前から有る））
+  SIP_WHY_TO_BRAIN: "pickup_why_sip", // 2027-01-02 統括役（#2266 を昼の束に入れた時・switch-mark-coverage で落ちた所）: 同じ塊（brain-core の materialMarks.pickup_why_sip = fromSip）を段で開く＝同じ印
   BRIEF_READ_EXTRA: "brief_read_extra", // 2026-11-30 作業員A（built_off の印・#674・指示書に入った読む口の数）
   AIX_CATALOG_LEARNED: "aix_catalog_learned", // 2026-12-01 作業員A（#367・ブレインの一覧のピッカーの行に学んだ1行を添えた番）
   AIX_DESK_COMMAND: "aix_desk_recheck", // 2026-12-01 作業員A（#332・AIX の統括が on で読み直しの口へ回した番）
