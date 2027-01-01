@@ -62,5 +62,18 @@ t("点検の記録: 前の形（{ran,gaps,note}）は捨てて by_kind から", 
 const m3 = mergeCheckDetail({ example_turns: [23303, 24140], same_type: { key: "x", n: 5 }, by_kind: { unread: { ran: "r", gaps: ["u"], note: null, at: "t0" } } }, [{ kind: "no_measure", ran: "台本", gaps: [{ title: "m" }] }], "t1");
 t("点検の記録: 例の番 example_turns・同じ型の数え same_type は書き直しても残す（統括役の決め 12/23）", JSON.stringify((m3.detail as Record<string, unknown>).example_turns) === "[23303,24140]" && ((m3.detail as Record<string, unknown>).same_type as { n: number }).n === 5 && m3.gaps === 2);
 
+// ── 2027-01-02 統括役: 型が「その他」だけの指摘の点検のつなぎ（流れの点検の赤 115本・113本が受けたままから出られなかった）──
+{
+  const fs = require("node:fs") as typeof import("node:fs");
+  const src = (p: string) => fs.readFileSync(p, "utf8").replace(/\r\n/g, "\n");
+  const ofc = src("scripts/owner-feedback-check.ts"), si = src("scripts/self-improve.ts"), cdr = src("scripts/check-decisions-reflected.ts");
+  t("その他の型: --from で型が空の時は使い方でなく「決めの反映の点検で進める」を出す", ofc.includes("if (!kinds.length && pointer) {") && ofc.indexOf("if (!kinds.length && pointer) {") < ofc.indexOf("if (!kinds.length) { console.log(\"使い方"));
+  t("その他の型: --decisions は夜だけ（設計知見を全部読む）・dry が既定（--write で書く）", /if \(flag\("decisions"\)\) \{[\s\S]{0,200}h >= 22 \|\| h < 9[\s\S]{0,400}dry: !flag\("write"\)/.test(ofc));
+  t("その他の型: 掃きは受けたまま（received）・days 日より前だけを読み、書く時も同じ状態の行だけ（.eq(\"state\", p.state)）", ofc.includes('.eq("state", "received").lt("said_at", cut)') && ofc.includes('.eq("id", p.id).eq("state", p.state)'));
+  t("その他の型: 毎朝の1枚は夜の決めの反映（dr）と同じ verdicts で呼ぶ（設計知見を2回読まない）・--write の時だけ書く", /const dr = await checkDecisionsReflected[\s\S]{0,4000}sweepDecisionPointers\(sb as never, dr\.verdicts \?\? \[\], \{ dry: !process\.argv\.includes\("--write"\)/.test(si));
+  t("その他の型: 決めの分けの一覧は台帳の行（ledger）を持つ", cdr.includes("why: v.why, ledger: v.ledger }))"));
+  t("その他の型: 点検の記録は by_kind.other に重ねる（mergeCheckDetail）・events は kind=check", ofc.includes('mergeCheckDetail(p.check_detail, [{ kind: "other", ran: "決めの反映') && ofc.includes('insert({ pointer_id: p.id, kind: "check"'));
+}
+
 console.log(`\n${pass} OK / ${fail} NG`);
 if (fail) process.exit(1);

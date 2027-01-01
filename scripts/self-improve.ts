@@ -16,6 +16,7 @@ import { POINTER_KIND_JA, type PointerKind } from "../app/lib/owner-pointers";
 import { pointersForExam } from "../app/lib/owner-pointers-server";
 import { LINKAGE_SWITCH_DEFAULTS } from "../app/lib/linkage-switch-defaults";
 import { runChecks, gapRowsOf, isStubCheck } from "./owner-feedback-check";
+import { sweepDecisionPointers, decisionSweepLine } from "./owner-feedback-check"; // 2027-01-02 統括役: 型が「その他」の指摘の点検
 import { isTestConversation, isNoLineTestConversation } from "../app/lib/test-conversations";
 import { checkLinkage, linkWeakLedgerItems } from "./check-linkage";
 import { loadLinkStatus } from "./audit-conductor-duty";
@@ -686,6 +687,11 @@ async function main() {
           lines.push(db.decisionBridgeLine(br));
           coreRows.push({ metric: "core:decision_floating", value: br.floating, n: dr.n });
         } catch (e) { lines.push(`- 決めの台帳への橋（#1881 ②）: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
+        // 2027-01-02 統括役（流れの点検 owner_pointers_flow の赤・指摘 115本のうち型が「その他」だけ 113本が受けたまま）: 同じ分けで型の点検の無い指摘を進める（--write の時だけ書く）
+        try {
+          const sw = await sweepDecisionPointers(sb as never, dr.verdicts ?? [], { dry: !process.argv.includes("--write"), actor: "self-improve" });
+          lines.push(decisionSweepLine(sw, !process.argv.includes("--write")));
+        } catch (e) { lines.push(`- 型が「その他」の指摘の点検: 落ちた（${String(e instanceof Error ? e.message : e).slice(0, 80)}）`); }
         // 2026-12-24 作業員W1（台帳 #1636 ③・統括役の頼み・C 確かめ）: 決めの木の親6本ごとに 本番に入った／作ったまま off／作っていない（上の分けを根で数える）。
         //   読むのは木の線（id・親・段・現行の4列・約4回）だけ。quality_daily core:decision_tree:<A〜F|outside>＝入っていない数（作ったまま off＋作っていない＋作りかけ）・n＝決めの数
         try {

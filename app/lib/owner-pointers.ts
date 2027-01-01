@@ -204,3 +204,77 @@ export function planPointerSweep(o: { kbRows: ReadonlyArray<KbLite>; workItems: 
   }
   return { kbAdd, wiAdd, wiLink };
 }
+
+// ── 型が「その他」だけの指摘の点検（2027-01-02 統括役・流れの点検 owner_pointers_flow の赤「受けたまま3日を超える指摘 115」）────────────
+//   型の語（KIND_RES）に当たらない指摘（多くは設計知見の【決定】＝場面の決まり・拡張の動き・選択式の答え）は、owner-feedback-check に型の点検が無く
+//   （--all は other を外す・--from は型が空になり使い方を出して終わる）、受けたまま（received）から出られなかった（01/02 の 115本のうち 113本・11/14 から）。
+//   その他の型の点検＝「その決めが本番に入ったか」（check-decisions-reflected の分け）と、つないだ台帳の行の段。退役した決めは置き換えた行（superseded_by）をたどる。
+//   状態は前にだけ進め、closed にはしない（閉じるのは本番の数で確かめた時だけ）
+export type DecisionVerdictLite = { status: string; why?: string | null; ledger?: ReadonlyArray<number> | null };
+export type DecisionPointerIn = { id: number; state: PointerState; kinds: ReadonlyArray<string> | null; kb_ids: ReadonlyArray<string> | null; work_item_ids: ReadonlyArray<number | string> | null };
+export type DecisionPointerOut = { to: PointerState | null; final: PointerState; gaps: string[]; found: Array<{ kb: string; via: string | null; status: string; why: string }>; ledger: number[]; note: string };
+/** check-decisions-reflected の分けの名前（scripts/lib/decisions-reflected.ts STATUS_JA と同じ語・app から scripts は読めないので写しを持つ） */
+export const DECISION_STATUS_JA: Record<string, string> = {
+  in: "入っている", partial: "一部だけ（pct）", built_off: "作ったが止めたまま", in_ledger: "台帳にあるが作りかけ", principle: "考え方・運用", unsure: "迷う（指示文の中かも）", not_built: "作っていない",
+};
+/** 台帳の段 → 指摘の状態（pointerFromWorkItem と同じ読み） */
+export function pointerStateOfStage(stage: string): PointerState {
+  return stage === "done" ? "ready" : stage === "dropped" ? "closed" : stage === "on" ? "on" : stage === "passed" ? "exam_passed"
+    : ["building", "testing", "built_off"].includes(stage) ? "fixing" : "received";
+}
+/** 型が「その他」だけ（型の点検の無い指摘） */
+export function isOtherOnlyPointer(p: { kinds: ReadonlyArray<string> | null }): boolean {
+  const k = p.kinds ?? [];
+  return k.length > 0 && k.every((x) => x === "other");
+}
+/** 退役した設計知見は置き換えた行をたどる（id8・4段まで・輪は止める） */
+export function currentKbId8(id8: string, supersededBy: ReadonlyMap<string, string>): string {
+  let cur = String(id8).slice(0, 8);
+  const seen = new Set<string>([cur]);
+  for (let i = 0; i < 4; i++) {
+    const nx = supersededBy.get(cur);
+    if (!nx) break;
+    const n8 = nx.slice(0, 8);
+    if (seen.has(n8)) break;
+    seen.add(n8); cur = n8;
+  }
+  return cur;
+}
+const stIdx = (s: PointerState) => POINTER_STATES.indexOf(s);
+/**
+ * その他の型の指摘1本の点検（純関数）。決めの分けも台帳の段も1つも読めない時は null（点検していない＝状態を動かさない）。
+ *   決めが「作ったが止めたまま」「一部だけ」→ fixing ／ 「作っていない」「迷う」「台帳にあるが作りかけ」→ checked（穴として残す）／
+ *   全部「入っている」「考え方・運用」→ つないだ台帳の行の一番遅い段（done＝ready まで・todo は checked）。決めが無く台帳だけの時も台帳の段（下は checked）
+ */
+export function decisionPointerCheck(p: DecisionPointerIn, verdictById: ReadonlyMap<string, DecisionVerdictLite>, o: { supersededBy?: ReadonlyMap<string, string>; stageById?: ReadonlyMap<number, string> } = {}): DecisionPointerOut | null {
+  if (!isOtherOnlyPointer(p)) return null;
+  const sup = o.supersededBy ?? new Map<string, string>();
+  const found: DecisionPointerOut["found"] = [];
+  const ledger = new Set<number>((p.work_item_ids ?? []).map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0));
+  for (const raw of new Set((p.kb_ids ?? []).map((x) => String(x).slice(0, 8)))) {
+    const cur = currentKbId8(raw, sup);
+    const v = verdictById.get(cur);
+    if (!v) continue;
+    if (found.some((f) => f.kb === cur)) continue;
+    found.push({ kb: cur, via: cur === raw ? null : raw, status: v.status, why: String(v.why ?? "").slice(0, 120) });
+    for (const x of v.ledger ?? []) if (Number.isInteger(x) && x > 0) ledger.add(x);
+  }
+  const stages = [...ledger].map((id) => o.stageById?.get(id)).filter((s): s is string => typeof s === "string");
+  if (!found.length && !stages.length) return null;
+  // 台帳の段: 落とした行（dropped）は数えない・全部落とした時は台帳の段を使わない・一番遅い段（ready まで）
+  const live = stages.filter((s) => s !== "dropped").map(pointerStateOfStage).map((s) => (s === "closed" ? "ready" : s) as PointerState);
+  const ledgerState: PointerState | null = live.length ? live.reduce((a, b) => (stIdx(b) < stIdx(a) ? b : a)) : null;
+  const floorChecked = (s: PointerState | null): PointerState => (s && stIdx(s) > stIdx("checked") ? s : "checked");
+  const notIn = found.filter((f) => f.status !== "in" && f.status !== "principle");
+  const final: PointerState = found.some((f) => f.status === "built_off" || f.status === "partial") ? "fixing"
+    : notIn.length ? "checked"
+    : floorChecked(ledgerState);
+  const gaps = notIn.map((f) => `決め ${f.kb} が${DECISION_STATUS_JA[f.status] ?? f.status}${f.why ? `（${f.why.slice(0, 60)}）` : ""}`);
+  // 決めが読めず台帳だけの時は、未着手（todo 等＝received の段）の行を穴に残す（「checked・穴 0」を「済んだ」と読ませない）
+  if (!found.length) for (const id of [...ledger].sort((a, b) => a - b)) { const s = o.stageById?.get(id); if (s && s !== "dropped" && pointerStateOfStage(s) === "received") gaps.push(`台帳 #${id} が未着手（${s}）`); }
+  const note = [
+    found.length ? `決めの反映: ${found.map((f) => `${f.kb}${f.via ? `（${f.via} の置き換え）` : ""}=${DECISION_STATUS_JA[f.status] ?? f.status}`).join("・")}` : "決めの反映: 読めない（台帳だけ）",
+    stages.length ? `台帳 ${[...ledger].filter((id) => o.stageById?.has(id)).map((id) => `#${id} ${o.stageById!.get(id)}`).join("・")}` : "",
+  ].filter(Boolean).join("／");
+  return { to: canAdvance(p.state, final) ? final : null, final, gaps, found, ledger: [...ledger].sort((a, b) => a - b), note };
+}

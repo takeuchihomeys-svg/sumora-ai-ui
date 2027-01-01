@@ -2,6 +2,7 @@
 //   実行: npx tsx app/lib/__tests__/owner-pointers.test.ts
 import { pointerExamVerdict } from "../owner-pointers-server";
 import { pointerKindsOf, pointerAreasOf, canAdvance, pointerFromWorkItem, POINTER_KINDS, isOwnerDecisionKb, ownerQuoteOfContext, pointerFromKb, pointerCoversKb, pointerCoversWorkItem, kbPointerToLink, planPointerSweep, pointerSweepSinceIso, exampleTurnRefsOf, withExampleTurns } from "../owner-pointers";
+import { decisionPointerCheck, currentKbId8, pointerStateOfStage, isOtherOnlyPointer, type PointerState } from "../owner-pointers";
 
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
@@ -103,6 +104,44 @@ t("引用が無い時は題を言葉の代わりに", pointerFromWorkItem({ id: 
   t("例の番: 番が無ければ鍵を作らない", !("example_turns" in withExampleTurns(null, [])));
   t("朝の掃きの幅: 12/12 より前は見ない（12/23 の朝は 12/12 0時から）", pointerSweepSinceIso(Date.parse("2026-12-23T22:00:00Z")) === "2026-12-11T15:00:00.000Z");
   t("朝の掃きの幅: 床を越えたら14日（1/10 の朝は 12/27 から）", pointerSweepSinceIso(Date.parse("2027-01-10T00:00:00Z")) === "2026-12-27T00:00:00.000Z");
+}
+
+// ── 型が「その他」だけの指摘の点検（2027-01-02 統括役・流れの点検の赤「受けたまま3日を超える指摘 115」の実物の id と分け）──
+{
+  const V = (status: string, ledger: number[] = [], why = "") => ({ status, why, ledger });
+  const vm = new Map<string, { status: string; why: string; ledger: number[] }>([
+    ["4ff221d9", V("built_off", [], "スイッチが全部 off: AIX_READ_CARD_FIRST")], ["c07fac24", V("in_ledger", [120], "台帳 #120 が todo")],
+    ["86b931a5", V("in", [], "applied_to のファイルがある")], ["c51dda3e", V("built_off", [1750], "スイッチが全部 off: VIEWING_ADD_SENT_DIRECT")],
+    ["2de19774", V("not_built")], ["70967071", V("unsure")], ["a1a1a1a1", V("principle")],
+  ]);
+  const P = (id: number, kb: string[], o: { state?: PointerState; kinds?: string[]; wi?: Array<number | string> } = {}) => ({ id, state: o.state ?? "received" as PointerState, kinds: o.kinds ?? ["other"], kb_ids: kb, work_item_ids: o.wi ?? [] });
+  const sup = new Map([["b1aa3683", "c51dda3e-2ed6-40e4-8d2b-12dc341a4d63"], ["95a09d19", "c51dda3e-2ed6-40e4-8d2b-12dc341a4d63"], ["aaaaaaaa", "bbbbbbbb"], ["bbbbbbbb", "aaaaaaaa"]]);
+  const r419 = decisionPointerCheck(P(419, ["4ff221d9"]), vm);
+  t("その他: 作ったが止めたまま（P419）→ fixing・穴1", r419?.to === "fixing" && r419.gaps.length === 1 && r419.gaps[0].includes("作ったが止めたまま"));
+  const r398 = decisionPointerCheck(P(398, ["c07fac24"]), vm, { stageById: new Map([[120, "todo"]]) });
+  t("その他: 台帳にあるが作りかけ（P398・#120 todo）→ checked・台帳 #120 をつなぐ", r398?.to === "checked" && r398.ledger.join() === "120" && r398.gaps.length === 1);
+  const r408 = decisionPointerCheck(P(408, ["86b931a5"]), vm);
+  t("その他: 入っている・台帳なし（P408）→ checked・穴0", r408?.to === "checked" && r408.gaps.length === 0);
+  const r434 = decisionPointerCheck(P(434, ["b1aa3683", "c51dda3e"]), vm, { supersededBy: sup });
+  t("その他: 退役した決め（P434 b1aa3683）は置き換えた c51dda3e をたどる・同じ決めは1回・fixing", r434?.to === "fixing" && r434.found.length === 1 && r434.found[0].kb === "c51dda3e" && r434.found[0].via === "b1aa3683" && r434.ledger.includes(1750));
+  t("その他: 作っていない・迷うは checked のまま穴に残す", decisionPointerCheck(P(667, ["2de19774"]), vm)?.final === "checked" && decisionPointerCheck(P(399, ["70967071"]), vm)?.gaps.length === 1);
+  t("その他: 考え方・運用は入っている扱い（穴0）", decisionPointerCheck(P(1, ["a1a1a1a1"]), vm)?.gaps.length === 0);
+  t("その他: 決めも台帳も読めない → null（状態を動かさない）", decisionPointerCheck(P(898, ["8d571448"]), vm) === null);
+  t("その他: 型の点検がある指摘（link_broken 等）は扱わない", decisionPointerCheck(P(882, ["86b931a5"], { kinds: ["link_broken", "no_measure", "exam"] }), vm) === null);
+  t("その他: 入っている＋台帳が全部 done → ready（closed にはしない）", decisionPointerCheck(P(2, ["86b931a5"], { wi: ["700"] }), vm, { stageById: new Map([[700, "done"]]) })?.to === "ready");
+  t("その他: 入っている＋台帳の一番遅い段が testing → fixing", decisionPointerCheck(P(3, ["86b931a5"], { wi: [700, 701] }), vm, { stageById: new Map([[700, "done"], [701, "testing"]]) })?.to === "fixing");
+  t("その他: 止めたまま＋台帳 done（食い違い）→ fixing（遅い方）", decisionPointerCheck(P(4, ["c51dda3e"]), vm, { stageById: new Map([[1750, "done"]]) })?.to === "fixing");
+  t("その他: 台帳だけ（決めなし）・全部 dropped → checked（落とした行で進めない）", decisionPointerCheck(P(5, [], { wi: [800] }), vm, { stageById: new Map([[800, "dropped"]]) })?.to === "checked");
+  const r3 = decisionPointerCheck(P(3, [], { wi: ["452"] }), vm, { stageById: new Map([[452, "todo"]]) });
+  t("その他: 台帳だけ（決めなし）・todo → checked・未着手を穴に残す（P3 #452）", r3?.to === "checked" && r3.gaps.length === 1 && r3.gaps[0] === "台帳 #452 が未着手（todo）");
+  t("その他: 決めが入っている時は台帳の未着手を穴に数えない（決めの分けが先）", decisionPointerCheck(P(439, ["86b931a5"], { wi: [1485] }), vm, { stageById: new Map([[1485, "todo"]]) })?.gaps.length === 0);
+  t("その他: 前にだけ進む（fixing の行を checked に戻さない）", decisionPointerCheck(P(6, ["86b931a5"], { state: "fixing" }), vm)?.to === null);
+  t("その他: 置き換えの輪は止まる", currentKbId8("aaaaaaaa", sup) === "bbbbbbbb" && currentKbId8("cccccccc", sup) === "cccccccc");
+  t("その他: 台帳の段の読みは pointerFromWorkItem と同じ", ["todo", "building", "testing", "built_off", "passed", "on", "done", "dropped"].every((s) => pointerStateOfStage(s) === pointerFromWorkItem({ id: 1, title: "x", requested_quote: null, requested_at: null, created_at: "2026-12-01", stage: s }).state));
+  t("その他: 型が空の行はその他だけと読まない", !isOtherOnlyPointer({ kinds: [] }) && isOtherOnlyPointer({ kinds: ["other"] }) && !isOtherOnlyPointer({ kinds: ["other", "exam"] }));
+  // 自己点検: 悪い形（台帳の行が closed 段の読みで指摘を閉じる）を止める＝どの組み合わせでも final は closed にならない
+  const stages = ["todo", "done", "dropped", "on", "passed", "testing"];
+  t("その他（自己点検）: どの段の組でも closed にしない", stages.every((a) => stages.every((b) => decisionPointerCheck(P(7, ["86b931a5"], { wi: [1, 2] }), vm, { stageById: new Map([[1, a], [2, b]]) })?.final !== "closed")));
 }
 
 console.log(`\n${pass} OK / ${fail} NG`);

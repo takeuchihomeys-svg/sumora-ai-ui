@@ -79,7 +79,8 @@ export type DecisionsReflected = {
   conflicts: Array<{ a: string; b: string; ta: string; tb: string; cos: number; llm?: string }>;
   usage: { calls: number; usd: number };
   /** 2026-12-24 作業員W1（台帳 #1636 ③）: 決めごとの分け（設計知見の id と分けだけ）。朝の1枚で決めの木の親6本ごとに数える（app/lib/kb-tree-attach.ts） */
-  verdicts?: Array<{ kbId: string | null; status: Status; why?: string }>;
+  //   2027-01-02 統括役: ledger（決めをつないだ台帳の行）も持つ＝型が「その他」の指摘の点検（owner-feedback-check の decisionPointerCheck）が台帳の段を読む
+  verdicts?: Array<{ kbId: string | null; status: Status; why?: string; ledger?: number[] }>;
 };
 
 export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts?: boolean; llm?: boolean; capUsd?: number } = {}): Promise<DecisionsReflected> {
@@ -218,7 +219,7 @@ export async function checkDecisionsReflected(sb: SupabaseClient, o: { conflicts
   for (const n of envOnly) envClasses[envClassOf(n)] = (envClasses[envClassOf(n)] ?? 0) + 1;
   return { n: res.length, byStatus, bySrc, notBuilt: pick("not_built"), builtOff: pick("built_off"), unsure: pick("unsure"), partial: aged("partial"), offByAge,
     offDaysGt3: offByAge.filter((x) => !x.v.offHint && (x.days ?? 0) > 3).length, envClasses, conflicts, usage,
-    verdicts: res.map(({ d, v }) => ({ kbId: d.kbId ?? null, status: v.status, why: v.why })) };
+    verdicts: res.map(({ d, v }) => ({ kbId: d.kbId ?? null, status: v.status, why: v.why, ledger: v.ledger })) };
 }
 
 /** 毎朝の1枚の見出しと上位（名前は伏せる） */

@@ -9,12 +9,14 @@
 //     その他の型     … 今ある点検の名前を出すだけ（材料: delivery-check・find-brain-gaps／連携: linkage-watch／決まり: brain-unknowns／故障: ops-anomaly）
 //   --write の時だけ書く: 見つけた穴を台帳へ（origin=found_gap・題で重ねない）・owner_pointers のその型の行に点検の日時と穴の数・events
 //   --from=<指摘の id> … その指摘の型だけ回し、設計知見を引いて（kb.ts --q=引用 --max-p=1）行に id を残す。決まりが無ければ下書きを残す
-//   実行: npx tsx --env-file=.env.local scripts/owner-feedback-check.ts [--all | --types=unread,no_measure] [--from=<id>] [--days=3] [--write]
-import { createClient } from "@supabase/supabase-js";
+//   --decisions … 型が「その他」だけの指摘（型の点検が無い）を、決めの反映（check-decisions-reflected）とつないだ台帳の段で進める（受けて3日超・夜だけ・2027-01-02）
+//   実行: npx tsx --env-file=.env.local scripts/owner-feedback-check.ts [--all | --types=unread,no_measure | --decisions] [--from=<id>] [--days=3] [--write]
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readdirSync, readFileSync } from "node:fs";
 import { runTsx } from "./lib/self-improve-growth";
 import { LINKAGE_MAP } from "../app/lib/linkage-map";
 import { POINTER_KIND_JA, POINTER_KINDS, type PointerKind } from "../app/lib/owner-pointers";
+import { currentKbId8, decisionPointerCheck, isOtherOnlyPointer, type PointerState } from "../app/lib/owner-pointers"; // 2027-01-02 統括役: その他の型の点検
 import { checkUnread } from "./check-unread";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { hasSceneTag, isSceneRuleTarget, kbSceneUntaggedLine } from "./lib/kb-scene-estimate";
@@ -194,8 +196,75 @@ export function mergeCheckDetail(prev: unknown, outs: ReadonlyArray<{ kind: stri
   return { detail: { ...base, by_kind }, gaps: Object.values(by_kind).reduce((s, k) => s + (k.gaps?.length ?? 0), 0) };
 }
 
+
+/**
+ * 2027-01-02 統括役（流れの点検 owner_pointers_flow の赤「受けたまま3日を超える指摘 115」・うち型が「その他」だけ 113本）:
+ *   型の点検の無い指摘を、決めの反映（check-decisions-reflected の verdicts）とつないだ台帳の行の段で進める（app/lib/owner-pointers.ts decisionPointerCheck）。
+ *   受けたまま（received）で days 日を超えた行だけ（決めてすぐは「作っていない」で当たり前）。夜の毎朝の1枚（self-improve）が同じ verdicts で呼ぶ（設計知見を2回読まない）
+ */
+export type DecisionSweep = { looked: number; moved: number; unread: number[]; byFinal: Record<string, number>; plan: Array<{ id: number; from: string; to: string | null; gaps: number; note: string }> };
+export async function sweepDecisionPointers(db: SupabaseClient, verdicts: ReadonlyArray<{ kbId: string | null; status: string; why?: string; ledger?: number[] }>, o: { days?: number; dry?: boolean; actor?: string; nowMs?: number } = {}): Promise<DecisionSweep> {
+  const nowMs = o.nowMs ?? Date.now();
+  const cut = new Date(nowMs - (o.days ?? 3) * 86400e3).toISOString();
+  type P = { id: number; state: PointerState; kinds: string[] | null; kb_ids: string[] | null; work_item_ids: Array<number | string> | null; check_detail: unknown };
+  const { data: ps, error } = await fetchAllRowsResult<P>((a, b) => db.from("owner_pointers").select("id,state,kinds,kb_ids,work_item_ids,check_detail").eq("state", "received").lt("said_at", cut).order("id").range(a, b), { label: "その他の型の指摘" });
+  if (error) throw new Error(`指摘の帳面を読めない: ${error.message}`);
+  const rows = (ps ?? []).filter(isOtherOnlyPointer);
+  const vmap = new Map(verdicts.filter((v) => v.kbId).map((v) => [String(v.kbId).slice(0, 8), v]));
+  // 退役した決めの置き換え（2列だけ・頁で全部）
+  const { data: ret, error: rerr } = await fetchAllRowsResult<{ id: string; superseded_by: string | null }>((a, b) => db.from("system_design_thinking").select("id,superseded_by").eq("is_current", false).not("superseded_by", "is", null).order("id").range(a, b), { label: "退役した決めの置き換え" });
+  if (rerr) throw new Error(`退役の置き換えを読めない: ${rerr.message}`);
+  const sup = new Map((ret ?? []).map((r) => [r.id.slice(0, 8), String(r.superseded_by)]));
+  // 台帳の段（指摘がつないだ行＋決めがつないだ行）
+  const want = new Set<number>();
+  for (const p of rows) {
+    for (const x of p.work_item_ids ?? []) if (Number(x) > 0) want.add(Number(x));
+    for (const k of p.kb_ids ?? []) for (const x of vmap.get(currentKbId8(k, sup))?.ledger ?? []) want.add(x);
+  }
+  const stageById = new Map<number, string>();
+  const ids = [...want];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error: werr } = await db.from("work_items").select("id,stage").in("id", ids.slice(i, i + 200));
+    if (werr) throw new Error(`台帳を読めない: ${werr.message}`);
+    for (const w of (data ?? []) as Array<{ id: number; stage: string }>) stageById.set(Number(w.id), w.stage);
+  }
+  const out: DecisionSweep = { looked: rows.length, moved: 0, unread: [], byFinal: {}, plan: [] };
+  const now = new Date(nowMs).toISOString();
+  for (const p of rows) {
+    const r = decisionPointerCheck(p, vmap, { supersededBy: sup, stageById });
+    if (!r) { out.unread.push(p.id); continue; }
+    out.byFinal[r.final] = (out.byFinal[r.final] ?? 0) + 1;
+    out.plan.push({ id: p.id, from: p.state, to: r.to, gaps: r.gaps.length, note: r.note });
+    if (!r.to) continue;
+    out.moved++;
+    if (o.dry) continue;
+    const m = mergeCheckDetail(p.check_detail, [{ kind: "other", ran: "決めの反映（check-decisions-reflected）と台帳の段", gaps: r.gaps.map((title) => ({ title })), note: r.note }], now);
+    const wi = [...new Set([...(p.work_item_ids ?? []).map((x) => Number(x)).filter((x) => x > 0), ...r.ledger])];
+    const { error: uerr } = await db.from("owner_pointers").update({ checked_at: now, checked_gaps: m.gaps, check_detail: m.detail, work_item_ids: wi, state: r.to, updated_at: now }).eq("id", p.id).eq("state", p.state);
+    if (uerr) throw new Error(`指摘 P${p.id} を書けない: ${uerr.message}`);
+    await db.from("owner_pointer_events").insert({ pointer_id: p.id, kind: "check", from_state: p.state, to_state: r.to, actor: o.actor ?? "owner-feedback-check --decisions", detail: { kinds: ["other"], gaps: r.gaps.length, decision: r.found.map((f) => `${f.kb}=${f.status}${f.via ? `（${f.via} から）` : ""}`), ledger: r.ledger } });
+  }
+  return out;
+}
+/** 毎朝の1枚・道具の1行 */
+export function decisionSweepLine(r: DecisionSweep, dry: boolean): string {
+  const by = Object.entries(r.byFinal).map(([k, n]) => `${k} ${n}`).join("・") || "なし";
+  return `- 型が「その他」の指摘（受けたまま3日超）を決めの反映と台帳で点検: ${r.looked}本・${dry ? "進められる" : "進めた"} ${r.moved}（${by}）・読めない ${r.unread.length}${r.unread.length ? `（P${r.unread.slice(0, 8).join(",P")}）` : ""}`;
+}
+
 async function main() {
   const days = Number(arg("days", "3")) || 3;
+  // 2027-01-02 統括役: 型が「その他」だけの指摘の点検（設計知見を全部読む＝夜 JST 22〜9時だけ）
+  if (flag("decisions")) {
+    const h = new Date(Date.now() + 9 * 3600e3).getUTCHours();
+    if (!(h >= 22 || h < 9)) { console.log("決めの反映の点検は設計知見を全部読む＝夜（JST 22〜9時）だけ"); return; }
+    const { checkDecisionsReflected } = await import("./check-decisions-reflected");
+    const dr = await checkDecisionsReflected(sb());
+    const r = await sweepDecisionPointers(sb(), dr.verdicts ?? [], { days, dry: !flag("write") });
+    console.log(decisionSweepLine(r, !flag("write")));
+    for (const x of r.plan.slice(0, Number(arg("top", "40")) || 40)) console.log(`  P${x.id} ${x.from}→${x.to ?? "（そのまま）"}｜穴 ${x.gaps}｜${x.note.slice(0, 140)}`);
+    return;
+  }
   const fromId = arg("from") ? Number(arg("from")) : null;
   let kinds: PointerKind[] = flag("all") ? POINTER_KINDS.filter((k) => k !== "other") : (arg("types").split(",").filter((k) => (POINTER_KINDS as readonly string[]).includes(k)) as PointerKind[]);
   let pointer: { id: number; quote: string; kinds: PointerKind[]; kb_ids: string[] | null; source: string | null } | null = null;
@@ -205,7 +274,8 @@ async function main() {
     pointer = data as unknown as { id: number; quote: string; kinds: PointerKind[]; kb_ids: string[] | null; source: string | null };
     if (!kinds.length) kinds = pointer!.kinds.filter((k) => k !== "other");
   }
-  if (!kinds.length) { console.log("使い方: --all ／ --types=unread,no_measure ／ --from=<指摘の id> [--days=3] [--write]"); return; }
+  if (!kinds.length && pointer) { console.log(`指摘 P${pointer.id} は型が「その他」だけ＝型の点検は無い。受けて3日を超えたら決めの反映の点検（--decisions・夜・毎朝の1枚）で進める`); return; }
+  if (!kinds.length) { console.log("使い方: --decisions [--write] ／ --all ／ --types=unread,no_measure ／ --from=<指摘の id> [--days=3] [--write]"); return; }
   const outs = await runChecks(kinds, days);
   console.log(`指摘の型の点検（${kinds.length}型・${days}日${pointer ? `・指摘 P${pointer.id}` : ""}）`);
   for (const o of outs) {
