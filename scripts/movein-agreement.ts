@@ -90,6 +90,7 @@ async function prodMode(): Promise<void> {
       writers, first: (ours ?? 0) === 0, test: isTestConversation(r.conversation_id),
       gate: turnApplicationReason(gateCache.get(r.conversation_id), turnAt), examId: exam?.id ?? null, specId: other?.id ?? null,
       r1: handOfSceneEvidence(se), exit: handOfProdExit(r), staff: staffHandOf(r.actual_aix_type, r.actual_check_pattern),
+      decisionAt: r.created_at, // 2027-01-02 W1: 番から離れすぎた判断を外す（PROD_TURN_GAP_MAX_MIN）
     });
   }
   for (const l of prodTurnLines(turns)) console.log(l);

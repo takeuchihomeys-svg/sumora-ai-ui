@@ -244,7 +244,20 @@ export type ProdTurn = {
   /** ほかの問題と同じ番（足す時に重ならないか見る） */ specId: string | null;
   r1: MoveInHand; exit: MoveInHand; staff: MoveInHand | null;
   /** 同じお客様の通（番）に付いた判断の数（読み直しで同じ番に判断が何本も付く・prodDedupe がまとめる） */ decisions?: number;
+  /** 判断の時刻（brain_decision_logs.created_at）。番（その前の最後のお客様の通）と離れすぎた判断は外す（PROD_TURN_GAP_MAX_MIN） */ decisionAt?: string | null;
 };
+
+/**
+ * 2027-01-02 作業員W1（#2168 ②の候補を問題にする時に見つけた取り違え）: 番は「判断の前の最後のお客様の通」で決めていたため、
+ *   お客様の新しい通が無いまま後で付いた判断（読み直し・押下の前の下書き）を古い番に付けていた（判断 57a28d91 は番の6日後・番はお礼だけ）。
+ *   番から判断までがこの分を超えたら、その番への判断ではないとみなして外す（本番の番の返事は遅くても数時間＝6時間で切る）
+ */
+export const PROD_TURN_GAP_MAX_MIN = 360;
+/** 番から判断までの分（時刻が読めなければ null） */
+export function prodTurnGapMin(t: Pick<ProdTurn, "turnAt" | "decisionAt">): number | null {
+  const a = Date.parse(t.turnAt), b = Date.parse(String(t.decisionAt ?? ""));
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 60_000) : null;
+}
 
 /** 同じ番（会話と番の時刻が同じ）の判断を1つにまとめる（最初の判断を残し、数を decisions に）。手は最初の判断の物 */
 export function prodDedupe(ts: readonly ProdTurn[]): ProdTurn[] {
@@ -258,11 +271,13 @@ export function prodDedupe(ts: readonly ProdTurn[]): ProdTurn[] {
   return [...by.values()];
 }
 
-export function prodExcludeReason(t: Pick<ProdTurn, "test" | "gate" | "first" | "examId">): string | null {
+export function prodExcludeReason(t: Pick<ProdTurn, "test" | "gate" | "first" | "examId"> & Partial<Pick<ProdTurn, "turnAt" | "decisionAt">>): string | null {
   if (t.test) return "テスト用の会話";
   if (t.gate) return "申込の後";
   if (t.first) return "初回";
   if (t.examId) return `今の5問（${t.examId}）`;
+  const gap = t.turnAt ? prodTurnGapMin({ turnAt: t.turnAt, decisionAt: t.decisionAt ?? null }) : null;
+  if (gap !== null && gap > PROD_TURN_GAP_MAX_MIN) return `判断が番から離れている（${Math.round(gap / 60)}時間）`;
   return null;
 }
 

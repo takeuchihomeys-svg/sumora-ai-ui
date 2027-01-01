@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   handOfSceneEvidence, handOfRaw, handOfExamExit, handOfProdExit, expectOfMark, rowFromExamResult, moveInAgreementOf, moveInAgreementLines, routeOfHand, examRowKey,
-  prodExcludeReason, prodWriterRank, staffHandOf, prodOrder, prodTurnLines, prodDedupe, type ProdTurn,
+  prodExcludeReason, prodWriterRank, staffHandOf, prodOrder, prodTurnLines, prodDedupe, prodTurnGapMin, PROD_TURN_GAP_MAX_MIN, type ProdTurn,
 } from "../movein-agreement";
 import { MOVEIN_CASE_ROUTE, MOVEIN_CASES } from "../../../app/lib/movein-doc-route";
 
@@ -141,6 +141,19 @@ t("②外す訳の順: テスト → 申込の後 → 初回 → 今の5問", ()
   assert.equal(prodExcludeReason(pt({ first: true, examId: "q059" })), "初回");
   assert.equal(prodExcludeReason(pt({ examId: "q059" })), "今の5問（q059）");
   assert.equal(prodExcludeReason(pt({ specId: "q001" })), null, "ほかの問題と同じ番は外さない（印だけ）");
+});
+
+t("②番から離れすぎた判断は外す（番の取り違え・01/02 の 57a28d91 は6日後）・境目と時刻なし", () => {
+  const at = "2026-12-01T00:00:00.000Z";
+  const plus = (min: number) => new Date(Date.parse(at) + min * 60_000).toISOString();
+  assert.equal(prodTurnGapMin({ turnAt: at, decisionAt: plus(30) }), 30);
+  assert.equal(prodTurnGapMin({ turnAt: at, decisionAt: null }), null);
+  assert.equal(prodExcludeReason(pt({ turnAt: at, decisionAt: plus(PROD_TURN_GAP_MAX_MIN) })), null, "ちょうどの境目は残す");
+  assert.equal(prodExcludeReason(pt({ turnAt: at, decisionAt: plus(6 * 24 * 60) })), "判断が番から離れている（144時間）");
+  assert.equal(prodExcludeReason(pt({ turnAt: at })), null, "判断の時刻が無い古い形は外さない");
+  assert.equal(prodExcludeReason(pt({ first: true, turnAt: at, decisionAt: plus(9999) })), "初回", "前の訳が先");
+  const ls = prodTurnLines([pt({ decision8: "d1", turnAt: at, decisionAt: plus(10) }), pt({ decision8: "d2", conv8: "c2", turnAt: at, decisionAt: plus(6 * 24 * 60) })]);
+  assert.match(ls[0], /外す 1（判断が番から離れている 1）・残す 1/, ls[0]);
 });
 
 t("②並べ: 竹内さんだけ → 竹内さんと従業員 → 従業員だけ → 書き手なし・同じ順は古い順", () => {
