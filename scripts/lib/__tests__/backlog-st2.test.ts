@@ -161,12 +161,12 @@ t("同じ柱の束へ: 柱の直の子で題の頭が束の「<型>」と柱に�
   assert.notEqual(planOf(703, c).basis, "bundle_match");
 });
 
-t("同じ親・同じ型（#689〜#697「統括の受け持ち」）: 一番古い #689 は残す・ほかは #689 へ束ねる（分かる）。on の行は束ねる先にしない", () => {
+t("同じ親・同じ型（#689〜#697「統括の受け持ち」）: ほかは一番古い #689 へ束ねる（分かる）・#689 を残すのは仮説（続けるかは束ねるの決めで決まらない）。on の行は束ねる先にしない", () => {
   const rows = [689, 690, 691].map((id) => row({ id, parent_id: 1778, title: `統括の受け持ち 作った名${id}: 反映が欠け` }));
   rows.push(row({ id: 600, stage: "on", parent_id: 1778, title: "統括の受け持ち 古い: on の行" }));
   const c = ctxOf(rows);
   const a = planOf(689, c), b = planOf(691, c);
-  assert.deepEqual([a.action, a.basis, a.certainty, a.authority], ["keep", "same_head", "分かる", "act"]);
+  assert.deepEqual([a.action, a.basis, a.certainty, a.authority], ["keep", "same_head", "仮説", "reversible_only"]);
   assert.deepEqual([b.action, b.basis, b.target, b.certainty], ["bundle", "same_head", 689, "分かる"]);
   assert.match(b.reason, /開いた行 3 本/);
 });
@@ -215,9 +215,26 @@ t("前例の当たりが 8 件以上・8割以上（同じ話題の問い）→ 
   assert.ok(p.evidence.some((e) => e.type === "thoughts" && e.ref === "cccccccc"));
 });
 
-t("材料なし → 分からない＝週1の選択式", () => {
+t("材料なし → 分からない＝週1の選択式。前例の当たりが多くても見立てが無ければ分からない（#807 の形）", () => {
   const p = planOf(400, ctxOf([row({ id: 400, parent_id: 1783, title: "手元の main を最新に合わせる" })]));
   assert.deepEqual([p.action, p.basis, p.certainty, p.confidence, p.authority], ["ask", "none", "分からない", "低", "ask_batch"]);
+  const track = Array.from({ length: ST2_SURE_MIN_N }, (_, i) => ({ id: `t${i}`, text: "時間の地図の予定表を作りますか", hit: true }));
+  const q = planOf(807, ctxOf([row({ id: 807, origin: null, parent_id: 1781, title: "時間の地図の予定表（入居の期限・内覧の日）" })], { track }));
+  assert.deepEqual([q.action, q.certainty], ["ask", "分からない"]);
+  assert.ok(q.evidence.some((e) => e.type === "track"), "前例は証拠には残す");
+});
+
+t("問いの下書き: 済んだ行の出し直しは先が違っても1問（#604→#488・#605→#489）", () => {
+  const rows = [
+    row({ id: 488, stage: "done", title: "連携の地図の段 tool_cond: 作った文", created_at: at("11-21T16:17"), done_at: at("11-22T08:04") }),
+    row({ id: 489, stage: "done", title: "連携の地図の段 tool_rank: 作った文", created_at: at("11-21T16:17"), done_at: at("11-22T08:04") }),
+    row({ id: 604, title: "連携の地図の段 tool_cond: 作った文", parent_id: 1778, created_at: at("11-23T00:57") }),
+    row({ id: 605, title: "連携の地図の段 tool_rank: 作った文", parent_id: 1778, created_at: at("11-23T00:57") }),
+  ];
+  const qs = st2LedgerPlan(ctxOf(rows), { day: "2027-01-01" }).questions.filter((q) => q.lane === "ask_batch");
+  assert.equal(qs.length, 1);
+  assert.deepEqual(qs[0].ids, [604, 605]);
+  assert.match(qs[0].question, /#604→#488・#605→#489（済んだ行と同じ題の出し直し）/);
 });
 
 t("竹内さんの印のある題（#808）は見立てが分かるでも竹内さんの確認", () => {

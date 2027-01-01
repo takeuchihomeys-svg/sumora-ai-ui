@@ -11,7 +11,7 @@
 //   スイッチ名がコードにあるかは git grep（app/）
 // 並び（名簿 ledger の quality.order）: pillar-rank の rankScore ＋ その行の根が説明する外れの件数（題か次の一手に弱い所の key・外れの根の鍵がある物）
 // 出す物: 行ごとの見立て（題は書かない＝id と証拠の型と先の #id だけ）・見立て×確かさ×動ける範囲の数・問いの下書き・見つけた穴
-// 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20]
+// 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20] [--no-records（昼の下見）]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -24,6 +24,8 @@ const QUEUE = arg("queue", "ledger");
 const OUT = arg("out");
 const DAYS = Math.max(1, Number(arg("days", String(ST2_UNTOUCHED_DAYS))) || ST2_UNTOUCHED_DAYS);
 const MAX = Math.max(1, Math.min(40, Number(arg("max", "20")) || 20));
+/** 竹内さんの言葉（約 2,000行の本文）を読まない（昼の下見用・言葉の重なりの証拠が出ない） */
+const NO_RECORDS = process.argv.includes("--no-records");
 
 async function readAll<T>(sb: SupabaseClient, table: string, cols: string, build?: (q: any) => any): Promise<T[]> {
   const out: T[] = [];
@@ -65,7 +67,7 @@ async function main() {
     .map((r) => ({ ...r, id: Number(r.id), parent_id: r.parent_id != null ? Number(r.parent_id) : null, next_step: (r.next_step ?? "").split("\n")[0].slice(0, 300) }));
   const kbRows = await readAll<{ id: string; priority: number | null; is_current: boolean | null; retired_by: string | null; superseded_by: string | null; title: string | null }>(sb, "system_design_thinking", "id, priority, is_current, retired_by, superseded_by, title");
   const kb = new Map<string, St2Kb>(kbRows.map((k) => [id8Of(k.id), { id8: id8Of(k.id), priority: k.priority, current: k.is_current !== false, retiredBy: k.retired_by ?? k.superseded_by ?? null }]));
-  const records = (await readAll<{ id: string; kind: string; quote: string | null; kb_ids: string[] | null }>(sb, "takeuchi_records", "id, kind, quote, kb_ids", (q) => q.in("kind", ["decision", "answer", "instruction"]).is("retired_at", null)))
+  const records = NO_RECORDS ? [] : (await readAll<{ id: string; kind: string; quote: string | null; kb_ids: string[] | null }>(sb, "takeuchi_records", "id, kind, quote, kb_ids", (q) => q.in("kind", ["decision", "answer", "instruction"]).is("retired_at", null)))
     .map((r): St2Record => ({ id: String(r.id), kind: r.kind, quote: r.quote ?? "", kb_ids: r.kb_ids ?? [] }));
   const thoughts = (await readAll<{ id: string; name: string; statement: string; when_yes: string | null; when_no: string | null; scenes: string[] | null; status: string; hit_n: number | null; miss_n: number | null }>(sb, "takeuchi_thoughts", "id, name, statement, when_yes, when_no, scenes, status, hit_n, miss_n", (q) => q.is("retired_by", null)))
     .map((t): St2Thought => ({ id: String(t.id), scenes: t.scenes ?? [], status: t.status, hit_n: t.hit_n, miss_n: t.miss_n, text: thoughtEmbedText(t) }));
@@ -117,6 +119,7 @@ async function main() {
   const dropNoWhy = plan.rows.filter((r) => r.basis === "switch_dropped" && r.reason.includes("訳なし"));
   if (dropNoWhy.length) gaps.push(`やめた訳の無いスイッチの行を指す行 ${dropNoWhy.length} 本（#${dropNoWhy.map((r) => r.id).join("・#")}）`);
   const none = plan.rows.filter((r) => r.basis === "none").length;
+  if (NO_RECORDS) gaps.push("（下見: --no-records で竹内さんの言葉を読んでいない＝言葉の重なりの証拠は出ていない）");
   const sureThoughts = thoughts.filter((t) => t.status === "confirmed").length;
   gaps.push(`第2の竹内の材料: 考え ${thoughts.length} 本（確かめ済み ${sureThoughts}・採点のある物 ${thoughts.filter((t) => (t.hit_n ?? 0) + (t.miss_n ?? 0) > 0).length}）・採点のある問い ${track.length}・竹内さんの言葉 ${records.length}。材料なしで「分からない」の行 ${none} 本`);
   const kbMixed = wi.filter((r) => (r.kb_ids ?? []).some((k) => k.length > 8)).length;

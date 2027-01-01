@@ -106,7 +106,8 @@ export function titleHeadOf(t: string | null | undefined): string | null {
   const s = normTitle(t);
   const br = s.match(/^【([^】]{2,20})】/);
   if (br) return `【${br[1]}】`;
-  const m = s.match(/^([^:]{2,30}):/);
+  // 頭は 20字まで（型の名だけ・長い題の前半に物件や会話の値が入る事があるので拾わない）
+  const m = s.match(/^([^:]{2,20}):/);
   if (!m) return null;
   const h = m[1].trim().split(" ")[0];
   return h.length >= 2 && !/^束$/.test(h) ? h : null;
@@ -217,7 +218,8 @@ export function st2LedgerPlanRow(r: St2LedgerRow, ctx: St2Ctx, idx?: { bundles: 
     if (sib.length >= 2) {
       const canon = sib[0];
       if (canon.id !== r.id) picks.push({ action: "bundle", target: canon.id, reason: `同じ型「${head}」の開いた行 ${sib.length} 本（先 #${canon.id}）`, basis: "same_head", direct: true, kb: [ST2_BUNDLE_RULE_KB] });
-      else picks.push({ action: "keep", target: null, reason: `同じ型「${head}」の開いた行 ${sib.length} 本の先頭（ここへ束ねる）`, basis: "same_head", direct: true, kb: [ST2_BUNDLE_RULE_KB] });
+      // 先頭の行を残すのは束ねる先だから。続けるかどうかは「同じ型は束ねる」の決めでは決まらないので段に数えない（仮説＝戻せる手だけ）
+      else picks.push({ action: "keep", target: null, reason: `同じ型「${head}」の開いた行 ${sib.length} 本の先頭（ここへ束ねる）`, basis: "same_head", direct: true, kb: [] });
     }
   }
   // 7 今も有効な決め
@@ -250,7 +252,8 @@ export function st2LedgerPlanRow(r: St2LedgerRow, ctx: St2Ctx, idx?: { bundles: 
   const rank = Math.round(ctx.rankOf?.(r) ?? 0);
   const prios = chosen.kb.map((k) => kbOf(k)?.priority).filter((p): p is number => p != null);
   const decisionPriority = chosen.prio !== undefined ? chosen.prio : prios.length ? Math.min(...prios) : null;
-  const st2: St2Evidence = {
+  // 見立てが無い（聞く）行は確かさも「分からない」: 前例の当たり外れや考えは見立ての確かさを上げる物で、見立ての代わりにはならない
+  const st2: St2Evidence = chosen.action === "ask" ? {} : {
     direct: chosen.direct,
     decisionPriority,
     track: tr.length ? { hit: tr.filter((x) => x.row.hit).length, miss: tr.filter((x) => !x.row.hit).length } : null,
@@ -311,7 +314,9 @@ export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: 
   const groups = new Map<string, St2PlanRow[]>();
   for (const r of rows) {
     if (r.authority !== "ask_batch" && r.authority !== "owner_confirm") continue;
-    const key = `${r.authority}|${r.action}|${r.basis}|${r.target ?? r.parent_id ?? "-"}`;
+    // 1問にまとめる鍵: 束ねるは先ごと・やめるは証拠の型ごと（済んだ行の出し直しは先が違っても1問）・残す／聞くは柱（親）ごと
+    const where = r.action === "bundle" ? r.target : r.action === "drop" ? "-" : r.parent_id;
+    const key = `${r.authority}|${r.action}|${r.basis}|${where ?? "-"}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   const drafts: St2QuestionDraft[] = [];
@@ -328,13 +333,15 @@ export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: 
       `ウ: やめる（理由つきで dropped・消さない）`,
     ];
     const pick = r0.action === "ask" ? "ア" : LETTER[r0.action];
+    // 何本かをまとめた「やめる」は行ごとの先を並べる（訳は行ごとに違う）
+    const reason = r0.action === "drop" && xs.length > 1 ? `${xs.map((x) => `#${x.id}→#${x.target ?? "?"}`).join("・")}（${r0.basis === "redetect_done" ? "済んだ行と同じ題の出し直し" : r0.reason}）` : r0.reason;
     drafts.push({
       kind: "question",
       topic: `台帳の放置（${ST2_UNTOUCHED_DAYS}日以上一度も進まない）・${ACTION_JA[r0.action]}`,
-      question: `台帳 #${ids.join("・#")}（${ids.length}本）は作ってから一度も進んでいません。第2の竹内の見立ては「${ACTION_JA[r0.action]}」: ${r0.reason}。どうしますか？`,
+      question: `台帳 #${ids.join("・#")}（${ids.length}本）は作ってから一度も進んでいません。第2の竹内の見立ては「${ACTION_JA[r0.action]}」: ${reason}。どうしますか？`,
       options, recommended: pick,
       why: `放置の地図 #2233・見立ての確かさで動ける範囲（KB 09fb006e）。${r0.authority === "owner_confirm" ? "竹内さんの頼みの行は竹内さんが閉じる" : r0.certainty === "分からない" ? "分からない物は週1でまとめて聞く" : "仮説のやめるは竹内さんが決める"}`,
-      ai_verdict: `予想: ${pick}（${r0.reason}）｜自信: ${r0.confidence}｜材料: ${[...new Set(r0.evidence.map((e) => e.type))].join("・")}`,
+      ai_verdict: `予想: ${pick}（${reason}）｜自信: ${r0.confidence}｜材料: ${[...new Set(xs.flatMap((x) => x.evidence.map((e) => e.type)))].join("・")}`,
       source_kind: "st2_backlog", source_ref: `ledger:#${ids.join(",#")}`, dedupe_key: `st2-ledger-${key.replace(/[|]/g, "-")}-${opt.day}`, priority: 2,
       lane: r0.authority === "owner_confirm" ? "owner_confirm" : "ask_batch", ids,
     });
