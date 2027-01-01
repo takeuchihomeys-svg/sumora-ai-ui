@@ -62,6 +62,28 @@ export function latestStampOf(text: string | null | undefined, nowMs: number): s
   return Number.isFinite(best) ? new Date(best).toISOString() : null;
 }
 
+/**
+ * 2027-01-02 統括役（流れの点検 03:40 の後・作業員W1 の #2264 の下見で見つけた・KB 79dca53b・9e0ef8e5）: 答え待ち（waiting_owner）の行の blocker が、
+ *   答えの出た問いの頭8字を書いている組。問いの source_ref が別の行（親）だけを指していても、待っていた行を拾う。
+ *   実物: #2026（SECOND_PREF_CHILD・found_gap）は blocker に「#1899 と同じ: …と問い 6c91bf92 の答え」と書いて待っていたが、問い 6c91bf92 の source_ref は
+ *   親 #1899 だけだった。答え（12/30 19時台「その順で良い」）の後も 01/02 04時まで答え待ちのままで、この点検にも ② の点検（竹内さんの頼みの行だけを見る）にも当たらなかった。
+ *   next_step は読まない（古い一節の問いの id で拾わない＝#2264 と同じ教え）。頭8字は16進の8字だけ数える。
+ */
+export function blockerQuestionPairs(
+  rows: ReadonlyArray<{ id: number; stage: string; blocker: string | null }>,
+  q8s: ReadonlyArray<string>,
+): Array<{ q8: string; item: number }> {
+  const qs = [...new Set(q8s.map((q) => String(q ?? "").toLowerCase()).filter((q) => /^[0-9a-f]{8}$/.test(q)))];
+  const out: Array<{ q8: string; item: number }> = [];
+  for (const r of rows) {
+    if (r.stage !== "waiting_owner") continue;
+    const b = String(r.blocker ?? "").toLowerCase();
+    if (!b) continue;
+    for (const q of qs) if (new RegExp(`(?<![0-9a-f])${q}(?![0-9a-f])`).test(b)) out.push({ q8: q, item: r.id });
+  }
+  return out;
+}
+
 /** 答えの後に動いたか */
 export function movedAfterAnswer(f: AnswerItemFact): boolean {
   const ans = Date.parse(f.answeredAt);

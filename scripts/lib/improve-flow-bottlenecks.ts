@@ -1327,7 +1327,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   KB 79dca53b（輪の P0）・4b0a6d3c ③・台帳 #1888）: 答えは確認事項の表に入るが、行を動かす人に届く道が無かった（12/26 20:20 の本番で5本・うち2本は答えが出たのに答え待ちのまま）
     id: "owner_answer_moves",
     label: "竹内さんが答えた問いの台帳の行が、答えから24時間以内に動いている（答えたのに止まっている行が無い）",
-    must: "7日に答えた確認事項（owner_questions の answered・source_ref に台帳の #id）の行が、答えから24時間以内に動いた（段が on・done・dropped・passed になった／答えの後に progress_at か next_step の [MM/DD HH:MM] の書き込みがある）。柱の入れ物は見ない",
+    must: "7日に答えた確認事項（owner_questions の answered・source_ref に台帳の #id・答え待ちの行の blocker に問いの頭8字）の行が、答えから24時間以内に動いた（段が on・done・dropped・passed になった／答えの後に progress_at か next_step の [MM/DD HH:MM] の書き込みがある）。柱の入れ物は見ない",
     owner: "統括役",
     kb: ["79dca53b", "4b0a6d3c"],
     next: "止まっている行の持ち主に答え（answer・owner_verdict）を渡し（作業員は SendMessage）、台帳の next_step に「[MM/DD HH:MM 統括役] 竹内さんの答え（問いの id）→ 次の一手」を1行。答えが出たのに答え待ち（waiting_owner）の行は todo か building に戻す。答えで閉じる行は竹内さんの答えを書いて閉じる（KB e5927f92）",

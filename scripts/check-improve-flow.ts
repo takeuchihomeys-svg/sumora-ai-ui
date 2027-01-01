@@ -45,7 +45,7 @@ import { FOUR_COUNTS_METRIC, fourCountsFactOf } from "./lib/four-counts-flow"; /
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 2026-12-27 統括役: 試験の輪で数えるのはお客様の番の考えだけ（働き方の work の考えを数えない・second-takeuchi-thoughts.test の構造の点検）
 import { reachGapFacts } from "./lib/reach-gap-run"; // 2026-12-27 統括役（#1879）: 連携の切れの輪（読むだけ・quality_daily own:* と台帳の切れの行）
 import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業員W2（#1698 頼み5）: 脚ごとの鍵が要る読みの欠け（quality_daily exam_matmiss:leg の読み1回・頁）
-import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
+import { ledgerIdsOfRef, latestStampOf, blockerQuestionPairs } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
@@ -953,8 +953,19 @@ export async function cronFixNoteFacts(sb: SupabaseClient, nowMs: number): Promi
 export async function ownerAnswerFacts(sb: SupabaseClient, nowMs: number): Promise<FlowFacts["ownerAnswers"]> {
   const { data, error } = await sb.from("owner_questions").select("id, answered_at, source_ref").eq("status", "answered").gte("answered_at", new Date(nowMs - 7 * D).toISOString()).order("answered_at", { ascending: false }).range(0, 499);
   if (error) return null;
-  const pairs = ((data ?? []) as Array<{ id: string; answered_at: string | null; source_ref: string | null }>).filter((q) => q.answered_at)
-    .flatMap((q) => ledgerIdsOfRef(q.source_ref).map((item) => ({ q8: String(q.id).slice(0, 8), answeredAt: q.answered_at as string, item })));
+  const answered = ((data ?? []) as Array<{ id: string; answered_at: string | null; source_ref: string | null }>).filter((q) => q.answered_at);
+  const pairs = answered.flatMap((q) => ledgerIdsOfRef(q.source_ref).map((item) => ({ q8: String(q.id).slice(0, 8), answeredAt: q.answered_at as string, item })));
+  // 2027-01-02 統括役（#2026）: 答え待ちの行の blocker が答えの出た問いの頭8字を書いていれば、source_ref が親だけを指していてもその行も見る（小さい表の読み1回）
+  const wo = await sb.from("work_items").select("id, stage, blocker").eq("stage", "waiting_owner").order("id").range(0, 499);
+  if (!wo.error) {
+    const ansAt = new Map(answered.map((q) => [String(q.id).slice(0, 8).toLowerCase(), q.answered_at as string] as const));
+    const seen = new Set(pairs.map((p) => `${p.q8}|${p.item}`));
+    for (const p of blockerQuestionPairs((wo.data ?? []) as Array<{ id: number; stage: string; blocker: string | null }>, [...ansAt.keys()])) {
+      if (seen.has(`${p.q8}|${p.item}`)) continue;
+      seen.add(`${p.q8}|${p.item}`);
+      pairs.push({ q8: p.q8, answeredAt: ansAt.get(p.q8) as string, item: p.item });
+    }
+  }
   if (!pairs.length) return [];
   const w = await sb.from("work_items").select("id, stage, owner, progress_at, next_step, parent_id, title").in("id", [...new Set(pairs.map((p) => p.item))]);
   if (w.error) return null;

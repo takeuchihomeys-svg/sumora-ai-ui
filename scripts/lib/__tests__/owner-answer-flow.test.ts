@@ -1,7 +1,7 @@
 // scripts/lib/__tests__/owner-answer-flow.test.ts — 答えたのに動かない台帳の行（KB 79dca53b・4b0a6d3c ③・台帳 #1888）
 // 実行: npx tsx scripts/lib/__tests__/owner-answer-flow.test.ts
 import assert from "node:assert/strict";
-import { answerMoveVerdict, ledgerIdsOfRef, latestStampOf, movedAfterAnswer, stampNotesOf, type AnswerItemFact } from "../owner-answer-flow";
+import { answerMoveVerdict, blockerQuestionPairs, ledgerIdsOfRef, latestStampOf, movedAfterAnswer, stampNotesOf, type AnswerItemFact } from "../owner-answer-flow";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -103,6 +103,33 @@ t("source_ref から台帳の行（# の後・数字だけ）・書き込みの�
   assert.equal(latestStampOf("印なし", NOW), null);
   // 1月に読む 12月の印は前の年
   assert.equal(latestStampOf("[12/30 10:00 統括役] x", Date.parse("2027-01-03T12:00:00+09:00")), new Date(Date.parse("2026-12-30T10:00:00+09:00")).toISOString());
+});
+
+// 2027-01-02 統括役（#2026）: 答え待ちの行の blocker が答えの出た問いの頭8字を書いている組（問いの source_ref は親 #1899 だけ）
+t("#2026 の実物: blocker の問いの頭8字で待っていた行を拾い、答えから24時間を過ぎて動いていなければ赤（答え待ちのまま）", () => {
+  const rows = [
+    { id: 2026, stage: "waiting_owner", blocker: "#1899 と同じ: 竹内さんの実機の確かめ（拡張 2.8.391）と問い 6c91bf92 の答え" },
+    { id: 2003, stage: "testing", blocker: "待ち: 01/01 08:00 問い 6c91bf92 の後" }, // 答え待ちでない段は見ない
+    { id: 744, stage: "waiting_owner", blocker: null }, // blocker が空
+    { id: 31, stage: "waiting_owner", blocker: "問い a6c91bf92 の答え" }, // 16進の途中の一致は拾わない
+  ];
+  const pairs = blockerQuestionPairs(rows, ["6c91bf92", "cb706a20", "not-hex!"]);
+  assert.deepEqual(pairs, [{ q8: "6c91bf92", item: 2026 }]);
+  assert.deepEqual(blockerQuestionPairs(rows, []), []);
+  const now = Date.parse("2027-01-02T04:30:00+09:00");
+  const fact: AnswerItemFact = { q8: "6c91bf92", answeredAt: new Date(Date.parse("2026-12-30T19:30:00+09:00")).toISOString(),
+    item: { id: 2026, stage: "waiting_owner", owner: "統括役", progressAt: new Date(Date.parse("2026-12-30T00:54:00+09:00")).toISOString(), lastStampAt: new Date(Date.parse("2026-12-30T00:54:00+09:00")).toISOString(), pillar: false } };
+  const v = answerMoveVerdict([fact], now);
+  assert.equal(v.state, "bad");
+  assert.match(v.why, /うち答えが出たのに答え待ちのまま 1/);
+  assert.match(v.why, /#2026 統括役 waiting_owner・12\/30 19:30 の答え（6c91bf92）から/);
+});
+t("blocker の問いの頭8字: 大文字も同じに見る・同じ行に2つの問いがあれば2組・next_step は渡さない作り（古い一節で拾わない）", () => {
+  const rows = [{ id: 1899, stage: "waiting_owner", blocker: "問い 6C91BF92 と cb706a20 の答え" }];
+  assert.deepEqual(blockerQuestionPairs(rows, ["6c91bf92", "cb706a20"]), [{ q8: "6c91bf92", item: 1899 }, { q8: "cb706a20", item: 1899 }]);
+  // 型に next_step の欄が無い＝読めない（#2264 と同じ教え・古い一節の問いの id で拾わない）
+  const withNext = [{ id: 5, stage: "waiting_owner", blocker: "実機の確かめ", next_step: "[12/20 10:00] 問い 6c91bf92 の答え待ち" }];
+  assert.deepEqual(blockerQuestionPairs(withNext, ["6c91bf92"]), []);
 });
 
 console.log(`owner-answer-flow ok ${ok}`);
