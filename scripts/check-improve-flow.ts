@@ -48,6 +48,7 @@ import { ledgerIdsOfRef, latestStampOf } from "./lib/owner-answer-flow"; // 2026
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
+import { LOOP_JUNCTIONS, type JunctionRow } from "./lib/loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b）: 自律の輪のつなぎ目
 import { BACKLOG_QUEUES, backlogDaysOf } from "./lib/backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a）: 放置の地図の数を行列ごとに分ける
 import { ledgerFlowBalance, untouchedTodos, type FlowBalance, type UntouchedTodo } from "./lib/ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 同じ台帳の読みで流入と流出・一度も進まない未着手
 import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts } from "./lib/close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）
@@ -658,6 +659,19 @@ export async function decisionFloatingFacts(sb: SupabaseClient): Promise<NonNull
 
 /** 2026-12-31 統括役（#1608 ①）: 夜の数えが書いた「宙に浮いたスイッチ」の数（quality_daily core:switch_off_orphan の一番新しい日の1行） */
 /** 2027-01-01 統括役（#2234・#2233 S0）: 放置の地図の数（quality_daily backlog:* の直近10日・行列ごとの一番新しい日と7日前）。読めなければ null */
+/** 2027-01-01 統括役（#2236）: 自律の輪の証拠（名簿の物差しの名前だけ・直近10日・日の新しい順＝最初に出た行が一番新しい） */
+export async function loopAutonomyFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["loopAutonomy"]> | null> {
+  const metrics = [...new Set(LOOP_JUNCTIONS.flatMap((j) => (j.evidence ? [j.evidence.metric] : [])))];
+  const since = new Date(nowMs + 9 * 3_600_000 - 10 * 86_400_000).toISOString().slice(0, 10);
+  const { data, error } = await sb.from("quality_daily").select("day,metric,detail").in("metric", metrics).eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 999);
+  if (error) return null;
+  const latest = new Map<string, JunctionRow>();
+  for (const r of (data ?? []) as Array<{ day: string; metric: string; detail: unknown }>) {
+    if (!latest.has(r.metric)) latest.set(r.metric, { day: String(r.day).slice(0, 10), detail: r.detail && typeof r.detail === "object" ? (r.detail as Record<string, unknown>) : null });
+  }
+  return { junctions: LOOP_JUNCTIONS, latest };
+}
+
 export async function backlogMapFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["backlogMap"]> | null> {
   const since = new Date(nowMs + 9 * 3_600_000 - 10 * 86_400_000).toISOString().slice(0, 10);
   const { data, error } = await sb.from("quality_daily").select("day,metric,detail").like("metric", "backlog:%").eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 999);
@@ -1417,6 +1431,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closedNoMeasure: pillarLedger?.closedNoMeasure ?? null,
     ledgerBalance: pillarLedger?.balance ?? null, // 2027-01-01 統括役（#2233 S1）
     untouchedTodo: pillarLedger?.untouched ?? null,
+    loopAutonomy: await loopAutonomyFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2236）: 証拠の物差しの一番新しい行（直近10日・数十行）
     backlogMap: await backlogMapFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2234）: quality_daily の直近10日
     closedWaiting: pillarLedger?.closedWaiting ?? null,
     weakLink,

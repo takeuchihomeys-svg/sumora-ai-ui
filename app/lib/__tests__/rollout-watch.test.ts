@@ -1,6 +1,6 @@
 // app/lib/__tests__/rollout-watch.test.ts — 段階のスイッチの夜の見張りの判断
 //   実行: npx tsx app/lib/__tests__/rollout-watch.test.ts
-import { decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, pctWindowStartMs, tableAllSinceMs, overrideSinceMs, diffSePt, judgeShadow, marksOfMtk, rolloutShadowRows, rolloutSeLineRows, prevOverOf, seLineDecision, seLineKey, SE_LINE_K, SE_LINE_LONG_DAYS, type ShadowTurn, type SeLineEntry } from "../rollout-watch";
+import { decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, rolloutWatchEffectiveMode, rollbackLedgerLine, withLedgerLine, pctWindowStartMs, tableAllSinceMs, overrideSinceMs, diffSePt, judgeShadow, marksOfMtk, rolloutShadowRows, rolloutSeLineRows, prevOverOf, seLineDecision, seLineKey, SE_LINE_K, SE_LINE_LONG_DAYS, type ShadowTurn, type SeLineEntry } from "../rollout-watch";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 const pct10 = { kind: "pct", pct: 10 } as const, all = { kind: "all" } as const;
@@ -14,6 +14,15 @@ t("見張る名前は pct・all の _STAGE だけ", watchedSwitches({ A_STAGE: "
 t("一致は same・same_meaning", isMatchVerdict("same") && isMatchVerdict("same_meaning") && !isMatchVerdict("partial"));
 t("na・未判定は数えない", !isJudgedVerdict("na") && !isJudgedVerdict(null) && isJudgedVerdict("different"));
 t("既定 off", rolloutWatchMode({}) === "off" && rolloutWatchMode({ ROLLOUT_WATCH: "dry" }) === "dry");
+// 2027-01-01 統括役（#2236・KB ea6e70ef）: 戻しの門は段の表で読む（env dry のまま8晩戻しが書かれなかった）。env off は非常口
+t("門: env dry でも表の段が on なら on（12/24〜01/01 の抜けの直し）", rolloutWatchEffectiveMode({ ROLLOUT_WATCH: "dry" }, true) === "on");
+t("門: 表の段が off なら env のまま（dry は見るだけ・空は off）", rolloutWatchEffectiveMode({ ROLLOUT_WATCH: "dry" }, false) === "dry" && rolloutWatchEffectiveMode({}, false) === "off");
+t("門: env off は表が on でも止める（非常口）・env on は表が off でも on", rolloutWatchEffectiveMode({ ROLLOUT_WATCH: " OFF " }, true) === "off" && rolloutWatchEffectiveMode({ ROLLOUT_WATCH: "on" }, false) === "on");
+t("門: env が空で表が on なら on", rolloutWatchEffectiveMode({}, true) === "on");
+const RB = rollbackLedgerLine({ name: "SW_X", from: "pct:50", to: "pct:10", why: "一致 on 50%・off 60%" }, "01/02 03:40");
+t("台帳の1行: 日時・係・名前・段の前後・理由・次の手", RB.startsWith("[01/02 03:40 rollout-watch]") && RB.includes("SW_X を pct:50 → pct:10") && RB.includes("一致 on 50%") && RB.includes("測り直して"));
+t("台帳の1行: 【線】の行は線の次に入れる（線を押し下げない）", withLedgerLine("【線】数が届くまで閉じない\n[前の1行]", "L") === "【線】数が届くまで閉じない\nL\n[前の1行]" && withLedgerLine("【線】だけ", "L") === "【線】だけ\nL");
+t("台帳の1行: 線の無い行・空の行は頭に", withLedgerLine("[前]", "L") === "L\n[前]" && withLedgerLine(null, "L") === "L" && withLedgerLine("", "L") === "L");
 // 2026-12-23 統括役（KB 4704e294）: 段の表で pct にした物が見張られていなかった
 const NOW = Date.parse("2026-12-23T10:00:00Z"), H = 3_600_000, D = 24 * H;
 const roster = [{ name: "R1", defaultStage: { kind: "off" } as const }, { name: "R2", defaultStage: { kind: "off" } as const }, { name: "R3", defaultStage: { kind: "all" } as const }];

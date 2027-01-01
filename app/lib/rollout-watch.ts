@@ -79,6 +79,27 @@ export function allSinceMs(name: string, versions: ReadonlyArray<{ switches: str
 export const isMatchVerdict = (v: string | null | undefined) => v === "same" || v === "same_meaning";
 export const isJudgedVerdict = (v: string | null | undefined) => v === "same" || v === "same_meaning" || v === "partial" || v === "different";
 export function rolloutWatchMode(env: Record<string, string | undefined> = process.env): "off" | "dry" | "on" { const v = String(env.ROLLOUT_WATCH ?? "").trim().toLowerCase(); return v === "on" ? "on" : v === "dry" ? "dry" : "off"; }
+/** 2027-01-01 統括役（台帳 #2236・KB ea6e70ef＝竹内さん 11/27 の選択「移して自動で戻す」: 本番で悪化したら自動で1段戻す・env は書き換えない）:
+ *  12/24〜01/01 の8晩、env ROLLOUT_WATCH が dry のまま（「12/26 朝に統括役が on を決める」が抜けた）で、戻しが一度も本番に書かれなかった
+ *  （quality_daily watch:rollout の mode が毎晩 dry・ops_anomalies rollout_down 0・12/24 は古い線で down 3 が書かれないまま）。
+ *  戻しの門を段の表で読む（スイッチ ROLLOUT_WATCH_APPLY・既定 all）。env の on はそのまま on・env の off は止める（非常口）・
+ *  それ以外（dry・空）は表の段が on なら on、off なら env のまま（dry は見るだけ・空は off）。表の行 ROLLOUT_WATCH_APPLY=off で 12/24〜01/01 の形に戻る */
+export function rolloutWatchEffectiveMode(env: Record<string, string | undefined>, applyOn: boolean): "off" | "dry" | "on" {
+  const v = String(env.ROLLOUT_WATCH ?? "").trim().toLowerCase();
+  if (v === "off") return "off";
+  if (v === "on" || applyOn) return "on";
+  return v === "dry" ? "dry" : "off";
+}
+/** 2027-01-01 統括役（#2236・KB ea6e70ef「竹内さんに知らせて台帳に積む」の後ろ半分が無かった）: 戻した時、そのスイッチの開いた台帳の行の next_step に足す1行。
+ *  頭が【線】の行は1行目（線）の次に入れる（線を押し下げない）。それ以外は頭に入れる */
+export function rollbackLedgerLine(d: Pick<WatchDecision, "name" | "from" | "to" | "why">, atJst: string): string {
+  return `[${atJst} rollout-watch] 本番の見張りが ${d.name} を ${d.from} → ${d.to ?? "?"} に1段戻した（${d.why}）。持ち主は悪化の番を外れの根で分けて直し、試験で測り直してから上げ直す`;
+}
+export function withLedgerLine(nextStep: string | null | undefined, line: string): string {
+  const cur = String(nextStep ?? "");
+  if (cur.startsWith("【線】")) { const i = cur.indexOf("\n"); return i < 0 ? `${cur}\n${line}` : `${cur.slice(0, i + 1)}${line}\n${cur.slice(i + 1)}`; }
+  return cur ? `${line}\n${cur}` : line;
+}
 
 // ── 影の判定（記録だけ・段は書かない）2026-12-24 作業員W1（統括役の頼み・段上げの判断表で見つけた形）────────────────
 //   今の線（5pt・各組20番）は、本番の番の数では差の揺れより小さい。12/24 の手元の当て: pct:50 の9本は同じ期間で差が −14〜+11pt に散り、

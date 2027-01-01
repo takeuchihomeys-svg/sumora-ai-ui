@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { STAGED_SWITCHES, codeDefaultOnDayOf, loadTimeOnlyRefusal, runWithSwitchStage, stagedOn } from "@/app/lib/switch-stage";
-import { allSinceMs, pctWindowStartMs, tableAllSinceMs, decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchMode, rolloutShadowRows, marksOfMtk, rolloutSeLineRows, prevOverOf, seLineDecision, SE_LINE_LONG_DAYS, type GroupRate, type WatchDecision, type ShadowEntry, type ShadowRow, type ShadowTurn, type SeLineEntry, type SeLineRow } from "@/app/lib/rollout-watch";
+import { allSinceMs, pctWindowStartMs, tableAllSinceMs, decideRollout, watchedSwitches, isMatchVerdict, isJudgedVerdict, rolloutWatchEffectiveMode, rollbackLedgerLine, withLedgerLine, rolloutShadowRows, marksOfMtk, rolloutSeLineRows, prevOverOf, seLineDecision, SE_LINE_LONG_DAYS, type GroupRate, type WatchDecision, type ShadowEntry, type ShadowRow, type ShadowTurn, type SeLineEntry, type SeLineRow } from "@/app/lib/rollout-watch";
 import { SWITCH_TARGET_MARK } from "../../../../scripts/lib/exam-snapshot-need"; // 2026-12-24 作業員W1: 影の判定の印（試験の辞書と同じ表・import の無い純な表）
 import { stageOf, stageOn, loadRolloutOverrides } from "@/app/lib/rollout";
 import { isTestConversation } from "@/app/lib/test-conversations";
@@ -18,14 +18,18 @@ const DAY = 86_400_000;
 async function handleGET(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || req.headers.get("authorization") !== `Bearer ${cronSecret}`) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  const mode = rolloutWatchMode();
-  if (mode === "off") return NextResponse.json({ ok: true, skipped: "ROLLOUT_WATCH が on／dry でない" });
+  // 2027-01-01 統括役（台帳 #2236・KB ea6e70ef「悪化したら自動で1段戻す・env は書き換えない」）: env の off だけは表を読む前に止める（非常口）。
+  //   門の答えは段の表を読んでから（rolloutWatchEffectiveMode・ROLLOUT_WATCH_APPLY 既定 all）。12/24〜01/01 は env dry のまま8晩、戻しが一度も書かれなかった
+  if (String(process.env.ROLLOUT_WATCH ?? "").trim().toLowerCase() === "off") return NextResponse.json({ ok: true, skipped: "ROLLOUT_WATCH=off（止めてある）" });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return NextResponse.json({ ok: false, error: "SUPABASE_SERVICE_ROLE_KEY が無い" }, { status: 500 });
   const db = createClient(url, key, { auth: { persistSession: false } });
   try {
     const now = Date.now();
     const overrides = await loadRolloutOverrides(now, { fresh: true }); // 2026-12-03 作業員D: 見張りは控えを使わず必ず読み直す（古い段から1段下げを書かない）
+    const applyOn = runWithSwitchStage({ conversationId: null, overrides, loadedAt: now, fellBack: false }, () => stagedOn("ROLLOUT_WATCH_APPLY", process.env, { kind: "all" }));
+    const mode = rolloutWatchEffectiveMode(process.env, applyOn);
+    if (mode === "off") return NextResponse.json({ ok: true, skipped: "ROLLOUT_WATCH が on／dry でなく、段の表の ROLLOUT_WATCH_APPLY も off" });
     // 2026-11-27 作業員A: 段階で読む名簿も見る（名簿が空なら前と同じ）
     // 2026-12-23 統括役（KB 4704e294）: 段の表で pct にした物も見る（前は表を読む前に名前を決めていて、表の pct:10・pct:50 が1本も見張られていなかった）
     const names = watchedSwitches(process.env, STAGED_SWITCHES, overrides, now);
@@ -127,6 +131,15 @@ async function handleGET(req: NextRequest) {
         if (ltRefuse) console.warn(`[rollout-watch] 表に書かない: ${ltRefuse}`);
         else await db.from("rollout_overrides").upsert({ switch_name: d.name, stage: d.to, reason: d.why, set_by: "rollout-watch", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
         await db.from("ops_anomalies").insert({ kind: "rollout_down", label: "スイッチを1段戻した", severity: "warn", value: d.dropPt, why: `${d.name}: ${d.from} → ${d.to}（${d.why}）${ltRefuse ? `・表に書いていない（${ltRefuse}）` : ""}`, detail: { switch: d.name, from: d.from, to: d.to, ...(ltRefuse ? { table_refused: true } : {}) } });
+        // 2027-01-01 統括役（#2236・KB ea6e70ef「竹内さんに知らせて台帳に積む」の後ろ半分）: そのスイッチの開いた台帳の行に1行（持ち主が直して測り直す）。書けなくても見張りは止めない
+        try {
+          const { data: wi } = await db.from("work_items").select("id, next_step").eq("switch_name", d.name).not("stage", "in", "(done,dropped)").limit(5);
+          const atJst = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+          for (const w of (wi ?? []) as Array<{ id: number; next_step: string | null }>) {
+            const at = new Date().toISOString();
+            await db.from("work_items").update({ next_step: withLedgerLine(w.next_step, rollbackLedgerLine(d, atJst)), progress_at: at, updated_at: at }).eq("id", w.id);
+          }
+        } catch { /* 記録だけ */ }
       }
     }
     const oldCounts = { down: decisions.filter((d) => d.action === "down").length, keep: decisions.filter((d) => d.action === "keep").length, thin: decisions.filter((d) => d.action === "thin").length };

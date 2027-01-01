@@ -66,6 +66,7 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+import { loopAutonomyVerdict, type JunctionRow, type LoopJunction } from "./loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b・ea6e70ef）: 自律の輪のつなぎ目
 import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapshot } from "./backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
@@ -136,6 +137,8 @@ export type FlowFacts = {
   untouchedTodo?: UntouchedTodo[] | null;
   /** 2027-01-01 統括役（#2234）: 放置の地図（quality_daily backlog:* の行列ごとの一番新しい日と7日前の数）。読めなければ null・読んでいなければ undefined */
   backlogMap?: { queues: ReadonlyArray<BacklogQueue>; latest: ReadonlyMap<string, BacklogDay>; weekAgo: ReadonlyMap<string, QueueSnapshot> } | null;
+  /** 2027-01-01 統括役（#2236）: 自律の輪のつなぎ目（名簿 scripts/lib/loop-autonomy.ts）と、証拠の物差しの一番新しい行（quality_daily・直近10日）。undefined＝読んでいない・null＝読めなかった */
+  loopAutonomy?: { junctions: ReadonlyArray<LoopJunction>; latest: ReadonlyMap<string, JunctionRow> } | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
@@ -1077,14 +1080,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   {
     id: "watch_running",
     label: "見張り（rollout-watch）が毎晩判断している",
-    must: "ROLLOUT_WATCH が dry か on で、毎晩 quality_daily に watch:rollout が1行あり、表の pct の物を見ている",
+    // 2027-01-01 統括役（台帳 #2236・KB ea6e70ef＝竹内さん 11/27「本番で悪化したら自動で1段戻す（env は書き換えない）」）: 前は dry（見るだけ）も緑にしていて、
+    //   12/24〜01/01 の8晩 dry のまま戻しが一度も書かれなかった事が見えなかった（「12/26 朝に統括役が on を決める」が抜けた・KB 4579727a が 12/24 に「見張り dry」と書いたまま）。
+    //   dry は竹内さんの決めが本番に届いていない形＝赤。門は段の表 ROLLOUT_WATCH_APPLY（既定 all・app/lib/rollout-watch.ts rolloutWatchEffectiveMode）
+    must: "見張りの形が on（悪化したら段の表に1段下を書く）で、毎晩 quality_daily に watch:rollout が1行あり、表の pct の物を見ている",
     owner: "統括役",
-    next: "Vercel の env ROLLOUT_WATCH（dry→on）と cron の記録を見る。見た本数が0なら watchedSwitches が表を読んでいるか確かめる（12/23 の直し）",
+    next: "形が dry: 段の表 rollout_overrides の ROLLOUT_WATCH_APPLY が off になっていないか・出し直しに #2236 の直しが入っているかを見る（env は書き換えない）。記録が無い: cron の記録を見る。見た本数が0なら watchedSwitches が表を読んでいるか確かめる（12/23 の直し）",
+    kb: ["ea6e70ef"],
     judge: (f) => {
       if (!f.watch.day) return f.tablePct > 0 ? { state: "bad", why: `見張りの記録が一度も無い（表の pct ${f.tablePct}本が誰にも見られていない）` } : { state: "unknown", why: "表に pct の物が無く、見張りの記録も無い" };
       const age = daysBetween(f.watch.day, jstDayOf(f.nowMs));
       if (age > 1) return { state: "bad", why: `見張りの最後の記録が ${f.watch.day}（${age}日前）＝止まっている` };
-      if (f.watch.mode !== "dry" && f.watch.mode !== "on") return { state: "bad", why: `見張りの形が ${f.watch.mode ?? "不明"}（dry か on でない）` };
+      if (f.watch.mode === "dry") return { state: "bad", why: `見張りの形が dry（見るだけ）＝本番で悪化しても戻さない・竹内さんの決め ea6e70ef「悪化したら自動で1段戻す」が届いていない（${f.watch.day}・判断できた ${f.watch.judged ?? 0}本）`, stall: "owner_stalled" };
+      if (f.watch.mode !== "on") return { state: "bad", why: `見張りの形が ${f.watch.mode ?? "不明"}（on でない）` };
       if (f.tablePct > 0 && !f.watch.names) return { state: "bad", why: `表に pct が ${f.tablePct}本あるのに見張った本数が0` };
       return { state: "ok", why: `${f.watch.day}・${f.watch.mode}・見た ${f.watch.names ?? 0}本・判断できた ${f.watch.judged ?? 0}本` };
     },
@@ -1501,6 +1509,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["2fc83c3a", "09fb006e", "77a90990"],
     ledgerItem: 2234,
     judge: (f) => f.backlogMap === undefined ? { state: "unknown", why: "放置の地図の数を読んでいない" } : f.backlogMap === null ? { state: "unknown", why: "quality_daily backlog:* を読めなかった" } : backlogMapVerdict(f.backlogMap.queues, f.backlogMap.latest, f.backlogMap.weekAgo, f.nowMs),
+  },
+  {
+    // 2027-01-01 統括役（台帳 #2236・竹内さん 01/01 20時台「本番まで反映されてないと見つかったら、ちゃんとそれ反映されるように必ずできるようにっていう土台」・
+    //   「自律的に質上がるようにちゃんと強化できるのが理想」・KB b034e57b・77a90990）:
+    //   実物: 竹内さんの決め ea6e70ef「悪化したら自動で1段戻す」の係は 12/24〜01/01 の8晩 dry のまま（戻し 0）・段上げ pct:10 より先は全部が統括役の手・
+    //   柱の入口は回ったかの証拠の行が無い。どのつなぎ目が人の手か・作った係の門が閉じていないかを一枚で見る所が無かった（名簿と判定は scripts/lib/loop-autonomy.ts・試験あり）
+    id: "loop_autonomy",
+    label: "自律の輪: 試験で分かった物が本番に出て、測られ、閉じるまでのつなぎ目が、人の手を待たずに動いている",
+    must: "名簿（scripts/lib/loop-autonomy.ts）の全部のつなぎ目が、自動（門が開いていて、証拠の物差しが期限内に書かれている）か、竹内さんの決め待ちか、作業員の手（直すだけ）。門が閉じた・止まった・証拠の無い・人の手のままの物が無い",
+    owner: "統括役（#2236）・つなぎ目ごとの台帳の行",
+    next: "赤の順（門が閉じた→止まった→証拠が無い→人の手）に: 門が閉じた物は竹内さんの決めの KB を読んで段の表で開ける（env は書き換えない）・止まった物は係の記録を見る・証拠の無い物は数の行を1行足す・人の手の物はその行（gapItem）で自動にする。決めの無い物は竹内さんに選択式で聞く",
+    kb: ["b034e57b", "77a90990", "ea6e70ef"],
+    ledgerItem: 2236,
+    judge: (f) => f.loopAutonomy === undefined ? { state: "unknown", why: "自律の輪の証拠を読んでいない" } : f.loopAutonomy === null ? { state: "unknown", why: "quality_daily の証拠の物差しを読めなかった" } : (() => { const v = loopAutonomyVerdict(f.loopAutonomy.junctions, f.loopAutonomy.latest, f.nowMs); return { state: v.state, why: v.why }; })(),
   },
   {
     // 2027-01-01 統括役（台帳 #2190 ②・竹内さん 01/01 2時台「外れてる部分や弱い部分とかをちゃんと深掘りして…絶対それするように、ちゃんと仕組みとして」・KB 0145d1dc）:

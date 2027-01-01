@@ -9,6 +9,7 @@ import { cronCadence } from "../stall-detectors";
 import { cronRouteLimits } from "../../check-improve-flow"; // 2026-12-31 統括役（#2165・cron_near_limit）: cron の上限の秒・別の1行
 import { localDsBalanceFacts } from "../../check-improve-flow"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の線の事実（控えを読むだけ）・別の1行
 import { dsBalanceVerdict } from "../improve-flow-bottlenecks"; // 2027-01-01 作業員W2（#2199）
+import { LOOP_JUNCTIONS } from "../loop-autonomy"; // 2027-01-01 統括役（#2236）: 自律の輪
 import { BACKLOG_QUEUES, type BacklogQueue, type QueueSnapshot } from "../backlog-queues"; // 2027-01-01 統括役（#2234）: 放置の地図
 import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1888）: 直し済みの cron の印
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
@@ -85,7 +86,7 @@ const pfCounts = (gap: number): FieldCounts => ({ problems: 623, spec: 669, both
 ] });
 const green: FlowFacts = {
   nowMs: NOW,
-  watch: { day: "2026-12-23", mode: "dry", names: 32, judged: 9 },
+  watch: { day: "2026-12-23", mode: "on", names: 32, judged: 9 },
   tablePct: 32,
   exam: { fileLabels: ["a", "b"], dbLabels: ["a", "b"], noKeyLines: 0 },
   yuma: { names: [], turns7d: 0 },
@@ -112,6 +113,7 @@ const green: FlowFacts = {
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）
   untouchedTodo: [],
+  loopAutonomy: { junctions: LOOP_JUNCTIONS.filter((j) => j.id === "rollback"), latest: new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "on" } }]]) }, // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
   backlogMap: { queues: GREEN_BACKLOG_QUEUES, latest: new Map(GREEN_BACKLOG_QUEUES.map((q) => [q.id, { day: "2026-12-23", snap: greenSnap(q.id) }])), weekAgo: new Map() }, // 2027-01-01 統括役（#2234）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形
@@ -261,6 +263,8 @@ t("見張りの記録が2日前＝赤", () => assert.equal(st({ ...green, watch:
 t("見張りが表の pct を見ていない（見た0本）＝赤", () => assert.equal(st({ ...green, watch: { ...green.watch, names: 0 } }, "watch_running").state, "bad"));
 t("見張りの形が off＝赤", () => assert.equal(st({ ...green, watch: { ...green.watch, mode: "off" } }, "watch_running").state, "bad"));
 t("昨日の夜の記録（JST の前の日）は緑", () => assert.equal(st({ ...green, watch: { ...green.watch, day: "2026-12-22" } }, "watch_running").state, "ok"));
+// 2027-01-01 統括役（#2236・KB ea6e70ef）: 実物＝12/24〜01/01 の8晩 dry のまま戻し 0 で緑だった
+t("実物②: 見張りが dry（見るだけ）＝赤・竹内さんの決めが届いていない", () => { const r = st({ ...green, watch: { ...green.watch, mode: "dry" } }, "watch_running"); assert.equal(r.state, "bad"); assert.match(r.why, /ea6e70ef/); });
 // 12/23 の実物 ②: 鍵の無い係が流した結果が DB に残らなかった
 t("実物②: DB に無い結果がある＝赤", () => { const r = st({ ...green, exam: { fileLabels: ["a", "w1-holdnew-tsc1"], dbLabels: ["a"], noKeyLines: 0 } }, "exam_results_in_db"); assert.equal(r.state, "bad"); assert.ok(r.why.includes("w1-holdnew-tsc1")); });
 t("係の記録に「DBには残せません」＝赤", () => assert.equal(st({ ...green, exam: { ...green.exam, noKeyLines: 3 } }, "exam_results_in_db").state, "bad"));
@@ -2714,4 +2718,20 @@ t("放置の地図（#2234）: 数が新しく閉じる速さが追いつく＝�
   assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "backlog_map")!.ledgerItem, 2234);
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/backlogMap: await backlogMapFacts\(sb, nowMs\)/.test(src) && /queues: BACKLOG_QUEUES/.test(src), "facts は本番の名簿で集める");
+});
+
+t("自律の輪（#2236）: 自動のつなぎ目が今夜 on＝緑・本番の名簿で見張りが dry＝赤（門が閉じた物が先頭・ea6e70ef）・読めない＝？・放置の地図のすぐ後・facts は本番の名簿", () => {
+  assert.equal(st(green, "loop_autonomy").state, "ok", st(green, "loop_autonomy").why);
+  const latest = new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "dry" } }], ["auto_stage_refusals", { day: "2026-12-23" }], ["forecast:checked", { day: "2026-12-23" }], ["auto_final_check_queue", { day: "2026-12-23" }], ["miss_layer:coverage", { day: "2026-12-23" }]]);
+  const real = st({ ...green, loopAutonomy: { junctions: LOOP_JUNCTIONS, latest } }, "loop_autonomy");
+  assert.equal(real.state, "bad");
+  assert.match(real.why, /^自律 2\/8・本番で悪化したら1段戻す: 門が閉じている（watch:rollout の mode=dry・要る on・竹内さんの決め ea6e70ef が届いていない）/);
+  assert.match(real.why, /竹内さんの決め待ち: 本番の数で pct:10→50→all に上げる/);
+  assert.equal(st({ ...green, loopAutonomy: undefined }, "loop_autonomy").state, "unknown");
+  assert.equal(st({ ...green, loopAutonomy: null }, "loop_autonomy").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("loop_autonomy"), ids.indexOf("backlog_map") + 1, "放置の地図のすぐ後");
+  assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "loop_autonomy")!.ledgerItem, 2236);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/loopAutonomy: await loopAutonomyFacts\(sb, nowMs\)/.test(src) && /junctions: LOOP_JUNCTIONS/.test(src), "facts は本番の名簿で集める");
 });
