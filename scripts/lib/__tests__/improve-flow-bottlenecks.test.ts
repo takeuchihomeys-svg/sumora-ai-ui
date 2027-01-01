@@ -92,7 +92,7 @@ const green: FlowFacts = {
   recordOnlyOff: [],
   morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
   talkingWhileSkipped: [],
-  ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
+  ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z", aiVerdict: "予想: A｜軸: B｜原則: 〔KB: なし〕｜自信: 低" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
   ownerAnswers: [], // 2026-12-26 統括役（#1888）: 答えた問いの台帳の行（無ければ緑）
   fourCounts: { row: { day: "2026-12-23", parts: 152, held: 61, usedCounted: 27, gapUsed: 34, reflectCounted: 22, reflectLiftOnly: 39, liftJudged: 18, liftUp: 7, liftDown: 4 } }, // 2026-12-26 統括役（#1838・#1770）: 4つの数の行（その日の行があれば緑）
   // 2026-12-27 統括役（#1879）: 連携の切れの輪が2晩分を台帳へ写し終えた形（作る・書き直す・閉じるが残っていない＝緑）
@@ -377,6 +377,20 @@ t("問いを足して見せ直し・控えを入れれば緑（答え待ちの�
   // 答え待ちが無く未回答も無ければ緑・控えの日付が2日以内なら残っていても待つ
   assert.equal(st({ ...green, ownerQuestions: { open: [], lastCreatedAt: null, waitingOwner3d: 0, pending: { rows: 3, at: "2026-12-22T13:00:00Z" } } }, "owner_questions_stock").state, "ok");
   assert.equal(st({ ...green, ownerQuestions: null }, "owner_questions_stock").state, "unknown");
+});
+// 2027-01-01 統括役（#2005 (5'')）: 12/31 の 69749c06 は決めを引かずに作られ、予想の行も読めない形だった
+t("聞く前に決めを引いた印: 印が無い・読めない予想の行は赤・予想の無い問いは数えない・古い読みは unknown", () => {
+  const base = green.ownerQuestions!;
+  const mk = (open: Array<{ id8: string; touchedAt: string; aiVerdict?: string | null }>) => ({ ...green, ownerQuestions: { ...base, open } });
+  const at = "2026-12-22T03:00:00Z";
+  const marked = "予想: 約束の返信が先｜軸: 入居日の聞かれ方｜原則: 〔KB: 3b053f2f P1 退去予定〕退去予定と同じ扱い｜自信: 中";
+  assert.equal(st(mk([{ id8: "a", touchedAt: at, aiVerdict: marked }, { id8: "b", touchedAt: at, aiVerdict: null }]), "owner_question_kb_mark").state, "ok");
+  const r = st(mk([{ id8: "a", touchedAt: at, aiVerdict: "予想: A｜軸: B｜原則: 退去予定と同じ扱い｜自信: 中" }, { id8: "c", touchedAt: at, aiVerdict: "予想: A｜軸: B｜原則の候補が2つ: X・Y｜自信: 中" }]), "owner_question_kb_mark");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("印の無い未回答 1問（a）") && r.why.includes("読めない未回答 1問（c）"), r.why);
+  assert.equal(st(mk([{ id8: "a", touchedAt: at }]), "owner_question_kb_mark").state, "unknown");
+  assert.equal(st({ ...green, ownerQuestions: null }, "owner_question_kb_mark").state, "unknown");
+  assert.equal(st(mk([]), "owner_question_kb_mark").state, "ok");
 });
 // 12/23 昼の実物 ⑨: 指摘の帳面 396行のうち301行が受けたまま（11/10〜）・7日で帳面に入った行は0・同じ7日で竹内さんの決定は設計知見に入っていた
 t("実物⑨: 決定を設計知見に入れたのに帳面は0・受けたままが3日を超える＝赤（両方の理由）", () => {

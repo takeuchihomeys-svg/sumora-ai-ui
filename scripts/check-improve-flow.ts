@@ -532,7 +532,7 @@ export async function talkingWhileSkipped(sb: SupabaseClient, nowMs: number): Pr
 /** 竹内さんへの確認事項の台帳（小さい表・数百行）・答え待ちの作業の数（頭の数だけ）・晩の口の控えのうち台帳に無い行（KB e7d32d21） */
 export async function ownerQuestionFacts(sb: SupabaseClient, nowMs: number, pendingFile = join(examCacheRoot(), "owner-questions-pending.json")): Promise<FlowFacts["ownerQuestions"]> {
   const [openQ, lastQ, waitQ, keysQ] = await Promise.all([
-    sb.from("owner_questions").select("id, created_at, updated_at").eq("status", "open").limit(2000),
+    sb.from("owner_questions").select("id, created_at, updated_at, ai_verdict").eq("status", "open").limit(2000), // ai_verdict: 2027-01-01 統括役（#2005 (5'')）決めを引いた印
     sb.from("owner_questions").select("created_at").order("created_at", { ascending: false }).limit(1),
     sb.from("work_log").select("id", { count: "exact", head: true }).eq("status", "waiting_owner").gte("created_at", new Date(nowMs - 3 * D).toISOString()),
     sb.from("owner_questions").select("dedupe_key").not("dedupe_key", "is", null).limit(5000),
@@ -548,7 +548,7 @@ export async function ownerQuestionFacts(sb: SupabaseClient, nowMs: number, pend
     } catch { pending = { rows: 0, at: null }; }
   }
   return {
-    open: ((openQ.data ?? []) as Array<{ id: string; created_at: string; updated_at: string | null }>).map((r) => ({ id8: String(r.id).slice(0, 8), touchedAt: r.updated_at ?? r.created_at })),
+    open: ((openQ.data ?? []) as Array<{ id: string; created_at: string; updated_at: string | null; ai_verdict?: string | null }>).map((r) => ({ id8: String(r.id).slice(0, 8), touchedAt: r.updated_at ?? r.created_at, aiVerdict: r.ai_verdict ?? null })),
     lastCreatedAt: ((lastQ.data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null,
     waitingOwner3d: waitQ.count ?? 0,
     pending,

@@ -42,6 +42,7 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   all_tests_main_green: "main_failing",
   off_backlog_shrinking: "not_on",
   owner_pointers_flow: "owner_stalled", // 受けたままの指摘
+  owner_question_kb_mark: "owner_stalled", // 2027-01-01 統括役（#2005 (5'')）: 聞く前に決めを引いていない確認事項
   abandoned_work_items: "owner_stalled",
   work_log_unclosed: "owner_stalled",
   owner_request_managed: "owner_stalled",

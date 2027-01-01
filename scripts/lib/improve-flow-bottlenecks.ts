@@ -27,6 +27,7 @@ import { noCtxVerdicts, type NoCtxSeen } from "./settings-reach";
 import { stallTypeLines, latestFixNote, cronFixState, jstMd as fixMd, type StallType, type CronFixNote } from "./stall-types";
 import { fourCountsVerdict, type FourCountsFact } from "./four-counts-flow";
 import { SHADOW_GATE_MIN_LOST, SHADOW_GATE_PROD_MIN, shadowOnLostNeedsAction, type ShadowOnLost } from "../../app/lib/shadow-stage-gate"; // 2027-01-01 統括役（#2183・KB ef2faeff）: 本番の影で負けたのに on のスイッチ
+import { hasKbMark, kbMarkTally } from "./owner-question-principles"; // 2027-01-01 統括役（#2005 (5'')）: 聞く前に設計知見の決めを引いた印
 import { intakeSkipOf, type IntakeFact } from "./shadow-exam-intake"; // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込みの回の記録（足せなかった番の数え方も同じ1か所）
 import { reachGapVerdict, type ReachGapPlan } from "./reach-gap-rows"; // 2026-12-27 統括役（#1879・KB 1bb0fcab）: 連携の切れを台帳へ入れて数で閉じる輪 // 2026-12-26 統括役（#1838・#1770・KB 4b0a6d3c ⑦）: 4つの数が毎晩出ているか
 import { rankHitsVerdict, type RankHitsFacts } from "./pillar-rank-hits"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 柱の並べの当たり
@@ -95,7 +96,7 @@ export type FlowFacts = {
   talkingWhileSkipped: Array<{ id8: string; status: string; lastAt: string }> | null;
   /** 竹内さんへの確認事項の台帳（owner_questions）: 未回答の問いの最後に見せた・触った時刻（updated_at）・最後に足した時刻・
    *  答え待ちの作業の記録（work_log の waiting_owner・3日）・晩の口の控え（owner-questions-pending.json のうち台帳に無い行）。読めなければ null */
-  ownerQuestions: { open: Array<{ id8: string; touchedAt: string }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
+  ownerQuestions: { open: Array<{ id8: string; touchedAt: string; aiVerdict?: string | null }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
   /** 7日に答えた確認事項 × source_ref の台帳の行（2026-12-26 統括役 #1888）。読めなければ null */
   ownerAnswers?: AnswerItemFact[] | null;
   /** 2026-12-26 統括役（#1838・#1770）: quality_daily の own:_reach:summary の一番新しい行（null＝読めなかった・row: null＝行が無い） */
@@ -1270,6 +1271,30 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (stale.length) bad.push(`7日を超えて見せていない未回答 ${stale.length}問（一番古いのは ${md(stale[0])}）`);
       if (bad.length) return { state: "bad", why: bad.join("／") };
       return { state: "ok", why: `未回答 ${q.open.length}問はどれも7日以内に見せた・控えの残り無し${q.waitingOwner3d ? `・答え待ちの作業 ${q.waitingOwner3d}行は台帳の問いと一緒に動いている` : ""}` };
+    },
+  },
+  {
+    // 2027-01-01 統括役（#2005 (5'')）: 12/31 の確認事項 69749c06 は、設計知見の決め（退去予定の扱い 3b053f2f ほか近い3本）を引かずに予想と問いが作られ、
+    //   決めで答えが出る所まで竹内さんに聞きかけた。聞く前に原則の欄へ〔KB: id8 P段 題〕（近い決め・raw 0.40 以上・近い順に3つまで）か〔KB: なし〕を付ける。
+    //   予想の行が無い問い（ai_verdict が空）はこの行では数えない（予想の有無は別の決まり）。読めない予想の行は赤（12/31 に手で書いた形が読めなかった）
+    id: "owner_question_kb_mark",
+    label: "竹内さんへの未回答の確認事項が、聞く前に設計知見の決めを引いた印を持っている（決めで答えが出る問いを聞いていない）",
+    must: "未回答の確認事項のうち予想の行（ai_verdict）がある物は、読める形で、原則の欄に〔KB: id8 P段 題〕か〔KB: なし〕の印がある",
+    owner: "統括役",
+    next: "scripts/owner-question-principles.ts で近い決めの候補を見る→--fix で原則の欄に印を書く（予想・軸・自信は変えない）→決めで答えが出る問いは竹内さんに聞かずに閉じる（答えに決めの id を書く）。読めない予想の行は「予想: …｜軸: …｜原則: …｜自信: 高|中|低」の形に直してから --fix",
+    judge: (f) => {
+      const q = f.ownerQuestions;
+      if (!q) return { state: "unknown", why: "確認事項の台帳を読めなかった" };
+      if (q.open.some((o) => o.aiVerdict === undefined)) return { state: "unknown", why: "確認事項の予想の行を読めなかった（古い読み）" };
+      const withPred = q.open.filter((o) => o.aiVerdict != null && String(o.aiVerdict).trim() !== "");
+      const unreadable = withPred.filter((o) => kbMarkTally([{ ai_verdict: o.aiVerdict }]).noVerdict === 1);
+      const unmarked = withPred.filter((o) => kbMarkTally([{ ai_verdict: o.aiVerdict }]).unmarked === 1);
+      const bad: string[] = [];
+      if (unmarked.length) bad.push(`決めを引いた印の無い未回答 ${unmarked.length}問（${head(unmarked.map((o) => o.id8), 5)}）`);
+      if (unreadable.length) bad.push(`予想の行が読めない未回答 ${unreadable.length}問（${head(unreadable.map((o) => o.id8), 5)}）`);
+      if (bad.length) return { state: "bad", why: bad.join("／") };
+      const marked = withPred.filter((o) => hasKbMark(o.aiVerdict)).length;
+      return { state: "ok", why: `予想のある未回答 ${withPred.length}問はどれも決めを引いた印がある（印 ${marked}・予想の無い問い ${q.open.length - withPred.length}）` };
     },
   },
   {
