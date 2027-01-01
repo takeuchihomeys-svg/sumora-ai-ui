@@ -103,5 +103,18 @@ it("今日の資料は「本日お送りした」・前の見積は「先日」"
   eq(relativeDatesWriterNote([entry("properties_sent", "2026-10-23T09:00:00+09:00")], NOW, OFF), "");
 });
 
+// 2027-01-02 作業員W2（#2253 の5歩目）: 足した番だけ印 relative_dates_note（字数）・off と空の番は印なし
+it("印: 足した番だけ relative_dates_note・off と空の番は付かない", () => {
+  const m1: Record<string, number> = {};
+  const s = relativeDatesBrainNoteFor({ ledgerEntries: [entry("properties_sent", "2026-10-20T12:00:00+09:00")], sentProps: [], openPromises: [], lastCustomerAt: null, marks: m1 }, NOW, ON);
+  eq(!!s, true, "on は1行");
+  eq(m1.relative_dates_note, s.length);
+  const m2: Record<string, number> = {};
+  relativeDatesBrainNoteFor({ ledgerEntries: [entry("properties_sent", "2026-10-20T12:00:00+09:00")], sentProps: [], openPromises: [], lastCustomerAt: null, marks: m2 }, NOW, OFF);
+  eq(m2, {}, "off");
+  const m3: Record<string, number> = {};
+  const e = relativeDatesBrainNoteFor({ ledgerEntries: [], sentProps: [], openPromises: [], lastCustomerAt: null, marks: m3 }, NOW, ON);
+  eq(m3, e ? { relative_dates_note: e.length } : {}, "印は足した行の字数だけ（空なら付かない）");
+});
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { console.log(failures.join("\n")); process.exit(1); }

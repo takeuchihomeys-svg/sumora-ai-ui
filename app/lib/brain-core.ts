@@ -4750,7 +4750,7 @@ ${l}`; materialMarks.silent_since_ours = l.length; } }
       }).join(" / ")}`
     : "";
   // 2026-10-23 日付の距離（relative-dates.ts・BRAIN_RELATIVE_DATES=on の時だけ・off は空）: 毎回変わる材料の最後の方（場面の証拠の後ろ）に足す
-  sceneEvidenceText += relativeDatesBrainNoteFor({ ledgerEntries: brainLedger.entries, sentProps, csViewings: customerState?.viewings ?? null, rawViewings: viewings, openPromises: promiseTrack.open, lastCustomerAt: lastCustomerMsg?.created_at ?? null });
+  sceneEvidenceText += relativeDatesBrainNoteFor({ ledgerEntries: brainLedger.entries, sentProps, csViewings: customerState?.viewings ?? null, rawViewings: viewings, openPromises: promiseTrack.open, lastCustomerAt: lastCustomerMsg?.created_at ?? null, marks: markSink }); // 2027-01-02 作業員W2（#2253・#211）: 足した番の印 relative_dates_note（記録だけ）
   // 内覧済み顧客の特別扱い（修正5）: 完了内覧がある顧客は対面済み
   // 2026-09-26 段3 竹内「内覧終了して別の物件に切り替えるなら切り替える・その物件も候補にしてほかも探す」:
   //   旧「①他社への並行問い合わせが実質終了 … application_push を優先」は実態と逆だった（設計知見「1つの物件へのとらわれは…」）。
