@@ -1242,4 +1242,8 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "外れや弱い所を手で気づくのを待たずに毎朝どう深掘りするか", gold: ["0145d1dc"], from: "decision-0101" },
   { q: "竹内さん本人の返信の一致の外れを理由ごとに毎朝数えて台帳の行と持ち主に結ぶには", gold: ["0145d1dc"], from: "decision-0101" },
   { q: "見つけた弱い所の行が統括役の答え待ちで止まった時、流れの点検はどうするか", gold: ["0145d1dc"], ho: true, from: "decision-0101" },
+  // d1b73415・e3dbae0a（01/01 08時台 竹内さんの選択式・DeepSeek のアカウントは1つ＝tiktok-automation と別の PC の Cursor も同じ残高・鍵は案件ごとに分けない）
+  { q: "DeepSeek の残高が記録より多く減っている時、まず sumora の記録漏れと決めてよいか", gold: ["d1b73415", "e3dbae0a"], from: "decision-0101" },
+  { q: "tiktok-automation や別の PC の Cursor は DeepSeek の同じアカウントを使っているか", gold: ["d1b73415"], from: "decision-0101" },
+  { q: "DeepSeek の鍵を案件ごとに分けて費用を数える提案をもう一度出してよいか", gold: ["e3dbae0a"], ho: true, from: "decision-0101" },
 ];
