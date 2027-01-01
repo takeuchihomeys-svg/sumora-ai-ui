@@ -57,6 +57,7 @@ import { judgeFlow, flowMorningLines, flowLedgerTitle, recordOnlyOffFromSource, 
 // 12/24 19時 W2（#1628 PDCA）: A の段の点検（EXAM_PDCA_CHECKS）も事実がそろえば緑・段の行（exam_pdca_P〜A）は点検が動けば緑
 import { EXAM_THINKING_PRINCIPLES, EXAM_PDCA_CHECKS, examThinkingFlowId, type ExamThinkingFacts } from "../exam-thinking-canon";
 import { RESEARCH_CHECKS, researchFlowId } from "../research-checks-canon"; // 12/24 W2（#1648）
+import type { FloorHit } from "../importance-floor"; // 2027-01-01 統括役（#2242）
 import { CITE_FORMS, CITE_FORMS_STALE_H, citeFormsVerdict } from "../exam-problem-decisions"; // 12/31 W2（#2061）: 決めを引く形の数え
 import { goldCiteFormsFacts } from "../../check-improve-flow"; // 12/31 W2（#2061）: 退役の見張りの記録の読み
 function greenExamThinking(nowMs: number): ExamThinkingFacts {
@@ -113,7 +114,8 @@ const green: FlowFacts = {
   closedNoMeasure: [], // 2026-12-26 統括役（#1838）
   ledgerBalance: { days: 7, created: 3, closed: 4, done: 3, dropped: 1, open: 10, perDay: [], overRun: 0 }, // 2027-01-01 統括役（#2233 S1）
   untouchedTodo: [],
-  loopAutonomy: { junctions: LOOP_JUNCTIONS.filter((j) => j.id === "rollback"), latest: new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "on" } }]]) }, // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
+  loopAutonomy: { junctions: LOOP_JUNCTIONS.filter((j) => j.id === "rollback"), latest: new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "on" } }]]) },
+  importanceFloor: [], // 2027-01-01 統括役（#2242）: 緑＝竹内さんが答えた問いが指す開いた行なし // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
   backlogMap: { queues: GREEN_BACKLOG_QUEUES, latest: new Map(GREEN_BACKLOG_QUEUES.map((q) => [q.id, { day: "2026-12-23", snap: greenSnap(q.id) }])), weekAgo: new Map() }, // 2027-01-01 統括役（#2234）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形
@@ -2734,4 +2736,23 @@ t("自律の輪（#2236）: 自動のつなぎ目が今夜 on＝緑・本番の�
   assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "loop_autonomy")!.ledgerItem, 2236);
   const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
   assert.ok(/loopAutonomy: await loopAutonomyFacts\(sb, nowMs\)/.test(src) && /junctions: LOOP_JUNCTIONS/.test(src), "facts は本番の名簿で集める");
+});
+
+t("重要度の床（#2242）: 答えた行なし＝緑・実物（#996 型が並び 135＝帯の外・答えが来たのに竹内さん待ち・柱の外）＝赤・読めない＝？・柱の並べのすぐ後・facts は floorFacts", () => {
+  assert.equal(st(green, "important_sunk").state, "ok", st(green, "important_sunk").why);
+  const hit = (o: Partial<FloorHit>): FloorHit => ({ id: 996, place: "kid", pillar: 1783, via: null, qid: "57602ba9", answeredAt: "2026-12-28T03:00:00Z", stage: "todo", owner: "統括役", order: 135, idleDays: 4, inBand: false, later: false, ...o });
+  const real = st({ ...green, importanceFloor: [hit({}), hit({ id: 666, stage: "waiting_owner", order: -40, inBand: true, idleDays: 5 }), hit({ id: 30, place: "off_pillar", pillar: null, order: null })] }, "important_sunk");
+  assert.equal(real.state, "bad");
+  assert.match(real.why, /竹内さんが答えた問いが指す開いた行 3本（柱の子 2・柱の子の下 0・柱の外 1）のうち沈み 3本/);
+  assert.match(real.why, /#666（waiting_owner・統括役・答え 57602ba9 から 5日・答えが来たのに竹内さん待ち）/);
+  assert.match(real.why, /#996（todo・統括役・答え 57602ba9 から 4日・並び 135＝床の帯の外）/);
+  const inBand = st({ ...green, importanceFloor: [hit({ order: -40, inBand: true, idleDays: 1 }), hit({ id: 997, order: -39, inBand: true, idleDays: 9 })] }, "important_sunk");
+  assert.equal(inBand.state, "ok", inBand.why);
+  assert.equal(st({ ...green, importanceFloor: undefined }, "important_sunk").state, "unknown");
+  assert.equal(st({ ...green, importanceFloor: null }, "important_sunk").state, "unknown");
+  const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);
+  assert.equal(ids.indexOf("important_sunk"), ids.indexOf("pillar_next_ranked") + 1, "柱の並べのすぐ後");
+  assert.equal(IMPROVE_FLOW_BOTTLENECKS.find((r) => r.id === "important_sunk")!.ledgerItem, 2242);
+  const src = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(/importanceFloor: await floorFacts\(sb, nowMs\)/.test(src), "facts は floorFacts");
 });

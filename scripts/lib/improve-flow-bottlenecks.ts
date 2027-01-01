@@ -66,6 +66,7 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+import { floorVerdict, type FloorHit } from "./importance-floor"; // 2027-01-01 統括役（#2242・KB 47a264e1）: 重要度の床
 import { loopAutonomyVerdict, type JunctionRow, type LoopJunction } from "./loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b・ea6e70ef）: 自律の輪のつなぎ目
 import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapshot } from "./backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
@@ -139,6 +140,8 @@ export type FlowFacts = {
   backlogMap?: { queues: ReadonlyArray<BacklogQueue>; latest: ReadonlyMap<string, BacklogDay>; weekAgo: ReadonlyMap<string, QueueSnapshot> } | null;
   /** 2027-01-01 統括役（#2236）: 自律の輪のつなぎ目（名簿 scripts/lib/loop-autonomy.ts）と、証拠の物差しの一番新しい行（quality_daily・直近10日）。undefined＝読んでいない・null＝読めなかった */
   loopAutonomy?: { junctions: ReadonlyArray<LoopJunction>; latest: ReadonlyMap<string, JunctionRow> } | null;
+  /** 2027-01-01 統括役（#2242・KB 47a264e1）: 竹内さんが答えた問い（45日）の source_ref が指す開いた行。undefined＝読んでいない・null＝読めなかった */
+  importanceFloor?: ReadonlyArray<FloorHit> | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
@@ -1774,6 +1777,20 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!r.candidates.length) return { state: "ok", why: `手の帯の後ろに点 ${PROMOTE_MIN_SCORE} 以上の重い行なし${uns}` };
       return { state: "bad", why: `手の帯の軽い行の後ろに重い行 ${r.candidates.length}本（うち竹内さんの決めにつながる ${r.decisionBehind}本・${r.candidates.slice(0, 4).map((c) => `#${c.id} 点 ${c.score}`).join("・")}）＝重い物が後ろに残る${uns}` };
     },
+  },
+  {
+    // 2027-01-01 統括役（竹内さん 01/01 20時台「抜けてしまうのってさ、重要度がめっちゃ低いからが原因になっちゃうから。ここで直したとしてもさ、また抜けてしまう可能性ある…
+    //   めっちゃ重要なところちゃんと分かるようにせなあかへん」・KB 47a264e1・台帳 #2242）:
+    //   12/26 の直し（上の pillar_next_ranked＝決めの重さを点に足す・931ffc7f）の後も、竹内さんが答えた行が沈み直した（#996 並び 135・#666 並び 280・#77 は 33日動かない）。
+    //   訳は点の足し算（半分が「重要」）・前へ出すのが人の手・答えが印に無いの3つ。床（scripts/lib/importance-floor.ts）は答えた行を点でなく並びの帯で前へ置き、ここは沈みを赤にする
+    id: "important_sunk",
+    label: "竹内さんが答えた問いが指す行が沈んでいない（柱の今のすぐ後ろの床の帯にあり、柱ごとの床の先頭が3日以内に動き、竹内さん待ち・柱の外・柱の子の下に残っていない）",
+    must: "3時間ごとの流れの点検 --ledger と朝の self-improve --write の並べ（scripts/lib/pillar-rank-run.ts・IMPORTANCE_FLOOR）が、45日以内に答えの付いた問いの source_ref が指す柱の子を床の帯（並び -40〜-11）へ置き、柱の今（作り中・試験中の今）は床の前に残す。答えの後3日で床の先頭が動き、竹内さん待ちのまま・柱の外・柱の子の下の行が 0",
+    owner: "統括役（#2242）",
+    next: "赤の行を見る → 竹内さん待ちは答えを読んで todo に戻す／柱の外・柱の子の下は柱の子にする（parent_id）か答えを親の行へ写す／床の先頭が動かない柱は持ち主に聞き、次の空きで先に渡す。並べが回っていない時は scripts/pillar-intake.ts --rank --dry で床の動きを見る",
+    kb: ["47a264e1", "931ffc7f", "8a553342"],
+    ledgerItem: 2242,
+    judge: (f) => f.importanceFloor === undefined ? { state: "unknown", why: "竹内さんの答えと台帳を読んでいない" } : (() => { const v = floorVerdict(f.importanceFloor); return { state: v.state, why: v.why }; })(),
   },
   {
     // 2026-12-26 統括役（竹内さん 12/26 16時台「第二の竹内…から協力してさ、改善していったらいい」→ KB e237c114「第2の竹内が竹内さんの順で並べ…」・

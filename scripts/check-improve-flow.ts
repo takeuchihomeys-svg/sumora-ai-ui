@@ -53,7 +53,7 @@ import { BACKLOG_QUEUES, backlogDaysOf } from "./lib/backlog-queues"; // 2027-01
 import { ledgerFlowBalance, untouchedTodos, type FlowBalance, type UntouchedTodo } from "./lib/ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 同じ台帳の読みで流入と流出・一度も進まない未着手
 import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts } from "./lib/close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）
 import { intakeFloating } from "./lib/pillar-intake-run";
-import { rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
+import { floorFacts, rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run"; // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
 import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
 import { rankHitsFacts, rankHitsLine, runRankHits } from "./lib/pillar-rank-hits-run"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 並べの写しと当たり
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
@@ -1436,6 +1436,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     closedWaiting: pillarLedger?.closedWaiting ?? null,
     weakLink,
     pillarRank,
+    importanceFloor: await floorFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2242・KB 47a264e1）: 台帳（id・題・段・親・並び・持ち主・進み）と答えの付いた問い（45日・3列）
     decisionFloating,
     switchOrphan: await switchOrphanFacts(sb).catch(() => null), // 2026-12-31 統括役（#1608 ①）: quality_daily の1行
     metricFloating: await metricFloatingFacts(sb).catch(() => null), // 2026-12-31 統括役（#1608 の部品の2つ目）: quality_daily の1行

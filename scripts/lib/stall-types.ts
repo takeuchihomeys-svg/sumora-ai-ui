@@ -92,6 +92,7 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   decision_floating: "not_built",
   //   重い行が手で決めた軽い行の後ろに残る＝並べる持ち主（統括役・pillar-intake --rank）の手が止まっている
   pillar_next_ranked: "owner_stalled",
+  important_sunk: "owner_stalled", // 2027-01-01 統括役（#2242・KB 47a264e1）: 竹内さんが答えた行の列が進まない・柱へつながっていない
   // 12/30 統括役（#2079 の線）: 試験が終わったのに振り返りの1枚が無い＝作った係の手（exam-conductor の reviewAfterExam）が係に届いていない
   //   （束が main に入っていない・exam-night を早送りしていない・係を起動し直していない・EXAM_REVIEW_AUTO=off）。理由の文の「動いていない」で持ち主の止まりに当てない
   exam_review_every_pair: "not_shipped",

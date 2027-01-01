@@ -104,6 +104,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   BRAIN_SHADOW_OPENAI_STAGE_UP: "影の比べの送り先だけ（段上げの候補の1本を本番と同じ OpenAI で off と on・provider=openai の行・本番の答え・材料は変えない・効きは朝の1行の作った／見送りの数・2027-01-01 作業員W1 #2185）",
   NEW_ARRIVAL_SENT_ROOM_ONLY: "売上サポの🆕新着の数え方だけ（スタッフの画面の数・ブレインの材料に入らない・効きは scripts/audit-new-arrival-room-only.ts・2026-12-06 作業員A）",
   ROLLOUT_STALE_OK: "段の表（rollout_overrides）の読み方だけ（前に読めた表を5分まで使う・冷えた起動の待ち・先読み）。部品の中身やブレインの材料は変えない・2026-12-03 作業員D",
+  IMPORTANCE_FLOOR: "台帳の柱の列の並べ（竹内さんが答えた問いが指す行を床の帯へ置くか）だけ。ブレインの材料・文・AIX は変えない＝見込みの物差しを付けない（2027-01-01 統括役・台帳 #2242・KB 47a264e1）",
   ROLLOUT_WATCH_APPLY: "夜の見張り rollout-watch の戻しの門（悪化が2晩続いた時に段の表へ1段下を書くか）だけ。部品の中身やブレインの材料は変えない＝見込みの物差しを付けない（2027-01-01 統括役・台帳 #2236・KB ea6e70ef）",
   ROLLOUT_WATCH_SE_LINE: "夜の見張り rollout-watch の下げる線の決め方だけ（max(今の線, 2.5×SE) を2晩続けて・印の番は段の時から積む）。部品の中身やブレインの材料は変えない＝見込みの物差しを付けない（2026-12-24 W1・台帳 #1591）",
   FORECAST_WATCH_TURNS: "見込みの物差しの選び方と、細い見込みを pending から外す事だけ（見張りの番 watch:match_7d で判定・core:conductor_aix は記録だけ）。部品の中身やブレインの材料は変えない＝見込みの物差しを付けない（2026-12-24 W1・台帳 #1591）",
