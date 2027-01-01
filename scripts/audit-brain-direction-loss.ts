@@ -33,6 +33,7 @@ import { nearestRecordedWriter } from "../app/lib/example-writer-recorded";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { planLedgerAdds, ledgerMaxArg, QUALITY_CHAIN_LEDGER_OWNER } from "./lib/quality-chain-health";
 import { WEAKENERS, lostHands, textHas, handPosInDirection, directionWinner, lengthMax, ONE_ONLY_RE, dirHands, ex3, addToCursor, nextCursorOf, writerSplitOf, type Hand, type LossItem, type Cursor } from "./lib/brain-direction-weakeners";
+import { rootKeysMerge, detKeyOf } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const arg = (k: string, d = "") => (process.argv.find((a) => a.startsWith(`--${k}=`)) ?? `--${k}=${d}`).split("=").slice(1).join("=");
@@ -263,7 +264,9 @@ async function main() {
       const plan = planLedgerAdds(want, new Set(ledStage.keys()), max);
       let added = 0;
       for (const c of plan.add) {
-        const { data, error } = await sb.from("work_items").insert({ title: c.title, area: "返信", origin: "found_gap", stage: "todo", owner, next_step: c.next, requested_at: new Date().toISOString() }).select("id").single();
+        // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 行の根の鍵＝その型の検出器（W 行の id）
+        const rootKeys = rootKeysMerge([], [detKeyOf(c.key.split(":")[0])]);
+        const { data, error } = await sb.from("work_items").insert({ title: c.title, area: "返信", origin: "found_gap", stage: "todo", owner, next_step: c.next, requested_at: new Date().toISOString(), ...(rootKeys.length ? { root_keys: rootKeys } : {}) }).select("id").single();
         if (error) { console.log(`台帳 ${c.key}: ${error.message}`); continue; }
         await sb.from("work_item_events").insert({ item_id: data.id, from_stage: null, to_stage: "todo", actor: "晩の仕事（audit-brain-direction-loss）", note: `audit-brain-direction-loss の自動の足し（${days}日 ${c.n}件・例 ${c.examples}・持ち主 ${owner}）` });
         added++;

@@ -7,12 +7,13 @@
 // 読む物（軽い列だけ・全部で約 8,000行＝9〜22時は回さない・夜に回す）:
 //   work_items（全部の行・題・段・親・kb_ids・日時・次の一手の1行目）／system_design_thinking（id・段・現行・退役の先・題＝pillar-rank の決めの重さ）／
 //   takeuchi_records（決め・答え・指示・退役していない物・quote と kb_ids）／takeuchi_thoughts（退役していない・埋め込みは読まない）／
-//   owner_questions（採点のある物＝当たり・外れ:*）／brain_weaknesses（開いた物の key・出た回数）／quality_daily（最新の日の root_layer の鍵と件数）。
+//   owner_questions（採点のある物＝当たり・外れ:*）／brain_weaknesses（開いた物の key・出た回数）／quality_daily（最新の日の root_layer と aix_root の scope=all の鍵と件数）・work_items.root_keys（列があれば列で外れを数える）。
 //   スイッチ名がコードにあるかは git grep（app/）
 // 並び（名簿 ledger の quality.order）: pillar-rank の rankScore ＋ その行の根が説明する外れの件数（題か次の一手に弱い所の key・外れの根の鍵がある物）
 // 出す物: 行ごとの見立て（題は書かない＝id と証拠の型と先の #id だけ）・見立て×確かさ×動ける範囲の数・問いの下書き・見つけた穴
-// 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20] [--no-records（昼の下見）] [--release-act]
-//   --release-act: 一人で動ける見立て（act・reversible_only）を下書きから外す。既定は止める（動ける範囲の決め e5927f92 と 09fb006e の竹内さんの答え待ち・統括役 01/01 21時台）
+// 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20] [--no-records（昼の下見）] [--hold-act]
+//   --hold-act: 一人で動ける見立て（act・reversible_only）も選択式の下書きにする（動ける範囲の答え待ちの時だけ）。
+//   既定は外す＝動かす側（竹内さん 01/01 20時台「おすすめですすめていって」＝09fb006e のア・統括役の知らせ）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -20,6 +21,7 @@ import { st2LedgerPlan, id8Of, ST2_UNTOUCHED_DAYS, type St2Kb, type St2LedgerRow
 import { thoughtEmbedText } from "./lib/second-takeuchi-thoughts";
 import { rankScore, rankCtxOf } from "./lib/pillar-rank";
 import { rootCountsOf, missOfRow } from "./lib/root-keys";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const QUEUE = arg("queue", "ledger");
@@ -28,8 +30,8 @@ const DAYS = Math.max(1, Number(arg("days", String(ST2_UNTOUCHED_DAYS))) || ST2_
 const MAX = Math.max(1, Math.min(40, Number(arg("max", "20")) || 20));
 /** 竹内さんの言葉（約 2,000行の本文）を読まない（昼の下見用・言葉の重なりの証拠が出ない） */
 const NO_RECORDS = process.argv.includes("--no-records");
-/** 答えが来るまでは一人で動ける見立ても選択式の下書きにする（既定＝止める・--release-act で外す） */
-const HOLD_ACT = !process.argv.includes("--release-act");
+/** 一人で動ける見立ても選択式の下書きにするか（既定＝外す・--hold-act の時だけ止める。--release-act は前の名残で外すのと同じ） */
+const HOLD_ACT = process.argv.includes("--hold-act") && !process.argv.includes("--release-act");
 
 async function readAll<T>(sb: SupabaseClient, table: string, cols: string, build?: (q: any) => any): Promise<T[]> {
   const out: T[] = [];
@@ -67,7 +69,7 @@ async function main() {
   const day = new Date(nowMs + 9 * 3_600_000).toISOString().slice(0, 10);
 
   type WiRow = St2LedgerRow & { next_step: string | null };
-  const wi = (await readAll<WiRow>(sb, "work_items", "id, title, stage, origin, owner, parent_id, switch_name, kb_ids, created_at, done_at, updated_at, progress_at, next_step, blocker"))
+  const wi = (await readAll<WiRow>(sb, "work_items", "id, title, stage, origin, owner, parent_id, switch_name, kb_ids, root_keys, created_at, done_at, updated_at, progress_at, next_step, blocker"))
     .map((r) => ({ ...r, id: Number(r.id), parent_id: r.parent_id != null ? Number(r.parent_id) : null, next_step: (r.next_step ?? "").split("\n")[0].slice(0, 300) }));
   const kbRows = await readAll<{ id: string; priority: number | null; is_current: boolean | null; retired_by: string | null; superseded_by: string | null; title: string | null }>(sb, "system_design_thinking", "id, priority, is_current, retired_by, superseded_by, title");
   const kb = new Map<string, St2Kb>(kbRows.map((k) => [id8Of(k.id), { id8: id8Of(k.id), priority: k.priority, current: k.is_current !== false, retiredBy: k.retired_by ?? k.superseded_by ?? null }]));
@@ -82,12 +84,17 @@ async function main() {
   const lastDay = await sb.from("quality_daily").select("day").like("metric", "root_layer:%").order("day", { ascending: false }).limit(1);
   if (lastDay.error) throw new Error(`quality_daily: ${lastDay.error.message}`);
   const rootRows = lastDay.data?.[0]?.day
-    ? ((await sb.from("quality_daily").select("metric, value, detail").eq("day", lastDay.data[0].day).eq("scope", "all").like("metric", "root_layer:%").limit(1000)).data ?? [])
+    ? await fetchAllRows<{ metric: string; value: number | string | null; detail: { ledger?: string | null } | null }>((a, b) => sb.from("quality_daily").select("metric, value, detail").eq("day", lastDay.data[0].day).eq("scope", "all").like("metric", "root_layer:%").order("metric").range(a, b), { label: "quality_daily root_layer", enabled: true })
     : [];
   // 外れの根の鍵ごとの件数（scripts/lib/root-keys.ts＝行を作る道具が書く鍵と同じ形: det:<検出器>・root:<層>:<型>・weak:<弱い所の key>）。
   // 2027-01-01 作業員W1（#2235 問1）: work_items.root_keys の列が入るまでは、題と次の一手の語で当てる（missOfRow が列を先に読む）。
   //   scope=all だけを数える（takeuchi の行を足すと同じ外れを二重に数える）
-  const rootCounts = rootCountsOf(rootRows as Array<{ metric: string; value: number | string | null; detail: { ledger?: string | null } | null }>, weak);
+  // AIX の外れの根（aix_root の最新の日・scope=all）も同じ鍵で数える（検出器は返信と同じ det に寄せて足す）
+  const aixDay = await sb.from("quality_daily").select("day").like("metric", "aix_root:%").order("day", { ascending: false }).limit(1);
+  const aixRows = aixDay.data?.[0]?.day
+    ? await fetchAllRows<{ metric: string; value: number | string | null; detail: { ledger?: string | null } | null }>((a, b) => sb.from("quality_daily").select("metric, value, detail").eq("day", aixDay.data[0].day).eq("scope", "all").like("metric", "aix_root:%").order("metric").range(a, b), { label: "quality_daily aix_root", enabled: true })
+    : [];
+  const rootCounts = rootCountsOf([...rootRows, ...aixRows] as Array<{ metric: string; value: number | string | null; detail: { ledger?: string | null } | null }>, weak);
   const missOf = (r: St2LedgerRow) => { const m = missOfRow(r, rootCounts); return { n: m.n, refs: m.refs }; };
   const rankCtx = rankCtxOf(wi, kbRows.map((k) => ({ id: k.id, priority: k.priority, title: k.title })));
   const rankOf = (r: St2LedgerRow) => rankScore({ title: r.title ?? "", origin: r.origin, created_at: r.created_at, stage: r.stage, kb_ids: r.kb_ids ?? [] }, nowMs, rankCtx);

@@ -53,17 +53,18 @@ async function main() {
     const m = await fetchAllRowsResult<FrMsg & { conversation_id: string }>((f, t) => sb.from("messages").select("conversation_id, sender, text, created_at").in("conversation_id", ch).lt("created_at", untilIso).order("id").range(f, t) as never, { max: 40_000, label: "messages（事実の根）" });
     if (m.error) throw new Error(`messages: ${m.error.message}`);
     for (const x of m.data ?? []) { const a = msgs.get(x.conversation_id) ?? []; a.push(x); msgs.set(x.conversation_id, a); }
-    const s = await sb.from("sent_properties").select("conversation_id, property_name, room_no, rent, sent_at").in("conversation_id", ch).range(0, 4999);
+    // 2027-01-01 作業員W1（supabase-limit-guard の赤・自分の #2221 の書き方）: 1回の .range(0, 4999) は静かに切れる形＝fetchAllRowsResult で id の順に全部読む
+    const s = await fetchAllRowsResult<FrRecords["sent"][number] & { conversation_id: string }>((f, t) => sb.from("sent_properties").select("conversation_id, property_name, room_no, rent, sent_at").in("conversation_id", ch).order("id").range(f, t) as never, { max: 20_000, label: "sent_properties", enabled: true });
     if (s.error) throw new Error(`sent_properties: ${s.error.message}`);
     for (const x of (s.data ?? []) as Array<FrRecords["sent"][number] & { conversation_id: string }>) (recs.get(x.conversation_id)!.sent as unknown[]).push(x);
-    const v = await sb.from("viewing_history").select("conversation_id, scheduled_date, scheduled_time, property_name, created_at").in("conversation_id", ch).range(0, 4999);
+    const v = await fetchAllRowsResult<FrRecords["viewings"][number] & { conversation_id: string }>((f, t) => sb.from("viewing_history").select("conversation_id, scheduled_date, scheduled_time, property_name, created_at").in("conversation_id", ch).order("id").range(f, t) as never, { max: 20_000, label: "viewing_history", enabled: true });
     if (v.error) throw new Error(`viewing_history: ${v.error.message}`);
     for (const x of (v.data ?? []) as Array<FrRecords["viewings"][number] & { conversation_id: string }>) (recs.get(x.conversation_id)!.viewings as unknown[]).push(x);
     const n = await sb.from("conversations").select("id, customer_name, call_name").in("id", ch);
     if (n.error) throw new Error(`conversations: ${n.error.message}`);
     for (const x of (n.data ?? []) as Array<{ id: string; customer_name: string | null; call_name: string | null }>) (recs.get(x.id)!.names as unknown[]).push(x.customer_name, x.call_name);
-    const e = await sb.from("ai_reply_examples").select("conversation_id, created_at, sent_at, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, lsh:reply_context_snapshot->>lastStaffMsgHead, bdir:reply_context_snapshot->>brainReplyDirection")
-      .in("conversation_id", ch).gte("created_at", fromIso).lt("created_at", untilIso).range(0, 4999);
+    const e = await fetchAllRowsResult<FrExample & { conversation_id: string; created_at: string; sent_at: string | null }>((f, t) => sb.from("ai_reply_examples").select("conversation_id, created_at, sent_at, mats:reply_context_snapshot->>materials, scm:reply_context_snapshot->>sceneMaterials, lsh:reply_context_snapshot->>lastStaffMsgHead, bdir:reply_context_snapshot->>brainReplyDirection")
+      .in("conversation_id", ch).gte("created_at", fromIso).lt("created_at", untilIso).order("id").range(f, t) as never, { max: 20_000, label: "ai_reply_examples", enabled: true });
     if (e.error) throw new Error(`ai_reply_examples: ${e.error.message}`);
     for (const x of (e.data ?? []) as Array<FrExample & { conversation_id: string; created_at: string; sent_at: string | null }>) { const a = exs.get(x.conversation_id) ?? []; a.push({ ...x, at: x.sent_at ?? x.created_at }); exs.set(x.conversation_id, a); }
   }

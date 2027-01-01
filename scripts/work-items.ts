@@ -19,6 +19,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
 import { LINE_MARK, LINE_RULE_SINCE, fetchLineLatest, lineRequired, lineTarget, lineVerdictOf, lineVerdictText, parseLine } from "./lib/close-line"; // 2026-12-30 統括役（#2093）: 線の門
 import { LEDGER_AREAS, ledgerAreaForWrite, ledgerAreaOf } from "../app/lib/ledger-area-dict"; // 2026-12-30 統括役（#1886 ② の取りこぼし）: --add の分野も辞書を通す
+import { rootKeysMerge, rootKeyNorm, ROOT_KEYS_MAX } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 根の鍵は書く側と数える側で1つの形
 
 /** --add の分野（純関数・2026-12-30 統括役・#1886 ② の取りこぼし）: 12/30 07:31 の整理の点検で辞書に無い分野が 1→4（「DB の整理整頓（柱9）」「試験の仕組み（柱8）」）＝
  *  書く台本は ledgerAreaForWrite を通すのに、手で足すこの道具だけ通していなかった。言い換え→正式の名前・空と種類の名前→題から推す（書く台本と同じ）。
@@ -159,6 +160,12 @@ async function cmdAdd() {
   //   （audit-night-cost 等の見張りが --add で弱い所の行を作るので、ここで断ると晩の点検が落ちる）
   const nextArg = arg("next"), lineArg = arg("line").trim();
   const nextStep = lineArg ? `${LINE_MARK}${lineArg}${nextArg ? `\n${nextArg}` : ""}` : nextArg || null;
+  // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: --root-keys=det:B21,root:<層>:<型>,aix:<層>:<型>,weak:<key> で根の鍵を持たせる（scripts/lib/root-keys.ts の形・形の違う鍵と上限越えは断る）
+  const rootKeysIn = list(arg("root-keys"));
+  const rootKeysBad = rootKeysIn.filter((k) => !rootKeyNorm(k));
+  if (rootKeysBad.length) throw new Error(`根の鍵の形が違う: ${rootKeysBad.join("・")}（det:<検出器>・root:<層>:<型>・aix:<層>:<型>・weak:<key>）`);
+  const rootKeys = rootKeysMerge([], rootKeysIn);
+  if (rootKeys.length < new Set(rootKeysIn.map((k) => rootKeyNorm(k))).size) throw new Error(`根の鍵が多すぎる（1行 ${ROOT_KEYS_MAX} まで・束の行に分ける）`);
   const ar = addAreaOf(arg("area") || null, title, flag("area-new") && !!arg("note"));
   if (ar.refuse) throw new Error(ar.refuse);
   if (ar.note) console.log(ar.note);
@@ -166,6 +173,7 @@ async function cmdAdd() {
     title, area: ar.area, origin: arg("origin") || null, stage, owner: arg("owner") || null, switch_name: arg("switch") || null, switch_default: arg("switch-default") || null,
     priority: arg("priority") ? Number(arg("priority")) : null, requested_quote: arg("quote") || null, requested_at: arg("requested-at") || new Date().toISOString(),
     next_step: nextStep, work_log_task: arg("work-log-task") || null, kb_ids: list(arg("kb")), quality_target: arg("quality") || null,
+    ...(rootKeys.length ? { root_keys: rootKeys } : {}),
   };
   const pl = parseLine(row.next_step);
   if (lineTarget(row) && !pl.has) {

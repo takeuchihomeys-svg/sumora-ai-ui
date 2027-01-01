@@ -9,13 +9,17 @@
 //   ① 形: 行1本 → 鍵の集合（順は決まった並び・重ねない・上限つき）。流れの分かれ道ではない。数える時は鍵ごとの件数を足す
 //   ② 前提: 入口＝行を作る道具（found-gap-ledger・weakness-bridge-run・audit-brain-direction-loss 等）が持っている根の名・外れの根の数え（root-cause-diff の型の鍵）。
 //      出口＝行の root_keys（書く）と外れの件数（数える）。例外: 層の合計（root_layer:<層>）と進み（root_layer:progress）と直った型（root_layer_fixed・past）は鍵にしない
-//   ③ 入れ物: 鍵は3種の頭つきの文字: root:<層>:<型>（型の鍵そのまま）／det:<検出器>（B21・X02 等・層をまたいで1つ）／weak:<弱い所の key>。
-//      検出器の型（root_layer:override:B21 と root_layer:read:B21）は det:B21 に寄せる（同じ直しで両方が減る＝二重に数えない）
+//   ③ 入れ物: 鍵は4種の頭つきの文字: root:<層>:<型>（返信の外れの根・root_layer の型の鍵そのまま）／aix:<層>:<型>（AIX の外れの根・aix_root の型の鍵）／
+//      det:<検出器>（B21・X02・W05 等・層と返信／AIX をまたいで1つ）／weak:<弱い所の key>。
+//      検出器の型（root_layer:override:B21・root_layer:read:B21・aix_root:override:B21）は det:B21 に寄せる（同じ直しで全部が減る＝二重に数えない）
+//   2027-01-01 21時台（統括役の知らせ・竹内さん「おすすめですすめていって」）: 本番に列ができた（root_keys TEXT[] NOT NULL DEFAULT '{}'・GIN）。
+//      書く側: work-items --add --root-keys・found-gap-ledger の rootKeys・weakness-bridge-run（弱い所の束）・audit-brain-direction-loss（W 行）・
+//      audit-aix-takeuchi-root（AIX の根）・pillar-intake の束（中身の鍵を合わせる）。根の名を持たない書き手（試験・決め・流れの点検など）は空のまま
 //   ④ 言い直し: 行が「どの外れの根を直すか」を列で持てば、題の書き方に頼らず外れの件数で並べられる。書く側と数える側が同じ関数なので鍵の形が割れない
 
 /** 1行に持つ鍵の上限（束の行でも 12 で十分・長い配列は読む側の費用になる） */
 export const ROOT_KEYS_MAX = 12;
-export const ROOT_KEY_KINDS = ["det", "root", "weak"] as const;
+export const ROOT_KEY_KINDS = ["det", "root", "aix", "weak"] as const;
 export type RootKeyKind = (typeof ROOT_KEY_KINDS)[number];
 
 const DET_RE = /^[A-Z][A-Z0-9]{1,5}$/;
@@ -28,17 +32,17 @@ const nfkc = (s: string) => s.normalize("NFKC").trim();
 export function rootKeyNorm(k: string | null | undefined): string | null {
   if (!k) return null;
   const s = nfkc(k);
-  const m = s.match(/^(det|root|weak):(.+)$/);
+  const m = s.match(/^(det|root|aix|weak):(.+)$/);
   if (!m) return null;
   const [, kind, rest] = m;
   if (kind === "det") return DET_RE.test(rest) ? `det:${rest}` : null;
   if (kind === "weak") return WEAK_RE.test(rest) ? `weak:${rest}` : null;
-  // root:<層>:<型>: 型が検出器の鍵なら det へ寄せる（層をまたいで1つ）
+  // root:<層>:<型>・aix:<層>:<型>: 型が検出器の鍵なら det へ寄せる（層と返信／AIX をまたいで1つ）
   if (!ROOT_TYPE_RE.test(rest)) return null;
   const parts = rest.split(":");
   const last = parts[parts.length - 1];
   if (parts.length === 2 && DET_RE.test(last)) return `det:${last}`;
-  return `root:${rest}`;
+  return `${kind}:${rest}`;
 }
 
 const kindRank = (k: string) => ROOT_KEY_KINDS.indexOf(k.split(":")[0] as RootKeyKind);
@@ -55,17 +59,34 @@ export function rootKeysMerge(existing: ReadonlyArray<string> | null | undefined
 /** 書く側の入口: 検出器の鍵・外れの根の型・弱い所の key から鍵を作る（行を作る道具が持っている名をそのまま渡す） */
 export const detKeyOf = (code: string) => rootKeyNorm(`det:${code}`);
 export const weakKeyOf = (key: string) => rootKeyNorm(`weak:${key}`);
-/** quality_daily の metric（root_layer:<層>:<型>）から鍵。層の合計・進み・直った型・過去の型は鍵にしない（今の外れでない） */
+/** quality_daily の metric（root_layer:<層>:<型>＝返信・aix_root:<層>:<型>＝AIX）から鍵。層の合計・進み・直った型・過去の型は鍵にしない（今の外れでない） */
 export function rootKeyOfLayerMetric(metric: string | null | undefined): string | null {
-  const m = (metric ?? "").match(/^root_layer:([a-z_]+):(.+)$/);
+  const m = (metric ?? "").match(/^(root_layer|aix_root):([a-z_]+):(.+)$/);
   if (!m) return null;
-  return rootKeyNorm(`root:${m[1]}:${m[2]}`);
+  return rootKeyNorm(`${m[1] === "aix_root" ? "aix" : "root"}:${m[2]}:${m[3]}`);
+}
+/** AIX の根の鍵（audit-aix-takeuchi-root の層と型の鍵）。検出器なら det */
+export const aixKeyOf = (layer: string, key: string) => rootKeyNorm(`aix:${layer}:${key}`);
+
+/**
+ * 多い順に上限まで採ってからそろえる（束の行の鍵: 字の順で切ると多い物が落ちる）。pairs は {鍵, 件数}
+ */
+export function rootKeysTopOf(pairs: ReadonlyArray<{ key: string | null; n: number | null }>, max = ROOT_KEYS_MAX): string[] {
+  const seen = new Set<string>();
+  const picked: string[] = [];
+  for (const p of [...pairs].sort((a, b) => Number(b.n ?? 0) - Number(a.n ?? 0))) {
+    const k = rootKeyNorm(p.key);
+    if (!k || seen.has(k)) continue;
+    seen.add(k); picked.push(k);
+    if (picked.length >= max) break;
+  }
+  return rootKeysMerge(picked);
 }
 
 export type RootLayerRow = { metric: string; value: number | string | null; detail?: { ledger?: string | null } | null };
 export type WeakRow = { key: string | null; occurrences: number | null };
 /**
- * 鍵ごとの外れの件数（数える側）。quality_daily は同じ日の scope=all の root_layer の行だけを渡す（takeuchi の行を混ぜると二重になる）。
+ * 鍵ごとの外れの件数（数える側）。quality_daily は最新の日の scope=all の root_layer（返信）と aix_root（AIX）の行だけを渡す（takeuchi の行を混ぜると二重になる）。
  * 検出器の型は det:<鍵> に寄せて足す（detail.ledger があればそれを先に使う）。弱い所は出た回数
  */
 export function rootCountsOf(layerRows: ReadonlyArray<RootLayerRow>, weak: ReadonlyArray<WeakRow> = []): Map<string, number> {
@@ -92,7 +113,7 @@ export function rootKeysFromText(text: string | null | undefined, counts: Readon
     const rest = restParts.join(":");
     if (kind === "det") { if (new RegExp(`(^|[^A-Za-z0-9])${rest}([^A-Za-z0-9]|$)`).test(s)) hits.push(k); }
     else if (kind === "weak") { if (rest.length >= 6 && s.includes(rest)) hits.push(k); }
-    else if (kind === "root") {
+    else if (kind === "root" || kind === "aix") {
       const tail = restParts.slice(-2).join(":");
       // 型の名が短い・ありふれた物（wording:- 等）は当てない
       if (/[a-z]{3,}_[a-z]/.test(tail) && s.includes(tail)) hits.push(k);

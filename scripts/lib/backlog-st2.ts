@@ -43,10 +43,14 @@ export const ST2_OVERLAP_MIN = 3;
 export const ST2_OVERLAP_MIN_WORDS = 2;
 /** 週1の選択式に出す問いの上限（#2227 の 10〜20番）と、任せた物の抜き取りの枠 */
 export const ST2_WEEKLY_MAX = 20;
-export const ST2_AUDIT_MAX = 4;
 /**
- * 一人で動ける範囲の答え待ち（統括役 01/01 21時台）: 「動ける範囲」の e5927f92 と 09fb006e のどちらかを竹内さんが選ぶまでは、
- * 台帳の閉じは全部選択式の下書き（act でも DB は動かさない）。答えが来たら台本の --release-act で外す（既定は止める側）
+ * 任せた物の抜き取りの問いの上限（問い＝見立て×証拠の型ごとに1問・抜き取った行を全部その問いに並べる）。
+ * 2027-01-01 竹内さん（統括役の問2 の答え ア）: act から5件に1件を週1の選択式に出す。1行1問だと 83本で17問になり聞く物を押し出すので、型ごとにまとめる
+ */
+export const ST2_AUDIT_MAX = 8;
+/**
+ * 一人で動ける範囲の答え待ちの時に使う止め（holdAct）。2027-01-01 20時台に竹内さんが「おすすめですすめていって」＝ア（09fb006e を残し、e5927f92 は新しい決めで退役）と答えたので
+ * 既定は外す（台本の既定は動かす側・--hold-act の時だけ止める）。竹内さんの頼みの行と消す物だけが owner_confirm、分かる×束ねる・残すは act（戻せる形）
  */
 export const ST2_HOLD_ACT_KB: ReadonlyArray<string> = ["e5927f92", "09fb006e"];
 /** 外れ1件の点（柱の列の点に足す）。根本の重み（pillar-rank の root 30）と並ぶよう、6件で根本1つ分 */
@@ -371,19 +375,27 @@ export function st2QuestionDrafts(rows: ReadonlyArray<St2PlanRow>, opt: { max?: 
       lane: r0.authority === "owner_confirm" ? "owner_confirm" : "ask_batch", ids,
     });
   }
+  // 任せた物の抜き取り: act から5件に1件（auditSampleOf）。問いは見立て×証拠の型ごとに1問（抜き取った行を全部並べる）・多い型から ST2_AUDIT_MAX 問まで
   const acted = opt.holdAct ? [] : rows.filter((r) => r.authority === "act").map((r) => r.id);
-  const sample = auditSampleOf(acted).slice(0, opt.auditMax ?? ST2_AUDIT_MAX);
-  const audit: St2QuestionDraft[] = sample.map((id) => {
-    const r = rows.find((x) => x.id === id)!;
-    return {
-      kind: "question", topic: "台帳の放置・任せた見立ての抜き取り",
-      question: `台帳 #${id} は第2の竹内が「${ACTION_JA[r.action]}」（${r.reason}）と見立て、統括役が動きました。合っていますか？`,
-      options: ["ア: 合っている", "イ: 違う（残す）", "ウ: 違う（やめる）"], recommended: "ア",
-      why: "任せた物の抜き取り（auditSampleOf・KB 09fb006e）: 答えを第2の竹内の採点に戻す",
-      ai_verdict: `予想: ア（${r.reason}）｜自信: ${r.confidence}｜材料: ${[...new Set(r.evidence.map((e) => e.type))].join("・")}`,
-      source_kind: "st2_backlog", source_ref: `ledger:#${id}`, dedupe_key: `st2-ledger-audit-${id}-${opt.day}`, priority: 2, lane: "audit", ids: [id],
-    };
-  });
+  const sampled = auditSampleOf(acted).map((id) => rows.find((x) => x.id === id)!);
+  const auditGroups = new Map<string, St2PlanRow[]>();
+  for (const r of sampled) auditGroups.set(`${r.action}|${r.basis}`, [...(auditGroups.get(`${r.action}|${r.basis}`) ?? []), r]);
+  const audit: St2QuestionDraft[] = [...auditGroups.entries()]
+    .sort((a, b) => b[1].length - a[1].length || top(b[1]) - top(a[1]) || a[0].localeCompare(b[0]))
+    .slice(0, opt.auditMax ?? ST2_AUDIT_MAX)
+    .map(([key, xs]) => {
+      const r0 = xs[0];
+      const ids = xs.map((x) => x.id).sort((a, b) => a - b);
+      const each = xs.length > 1 ? xs.map((x) => `#${x.id}${x.target != null ? `→#${x.target}` : ""}`).join("・") : `#${r0.id}`;
+      return {
+        kind: "question" as const, topic: `台帳の放置・任せた見立ての抜き取り・${ACTION_JA[r0.action]}`,
+        question: `台帳 ${each}（${ids.length}本・任せた物から5件に1件）は第2の竹内が「${ACTION_JA[r0.action]}」（${xs.length > 1 ? r0.basis : r0.reason}）と見立て、統括役が動きました。合っていますか？`,
+        options: ["ア: 合っている", "イ: 違う（残す）", "ウ: 違う（やめる）"], recommended: "ア",
+        why: "任せた物の抜き取り（auditSampleOf＝5件に1件・KB 09fb006e・竹内さん 01/01 の答え ア）: 答えを第2の竹内の採点に戻す",
+        ai_verdict: `予想: ア（${r0.reason}）｜自信: ${r0.confidence}｜材料: ${[...new Set(xs.flatMap((x) => x.evidence.map((e) => e.type)))].join("・")}`,
+        source_kind: "st2_backlog" as const, source_ref: `ledger:#${ids.join(",#")}`, dedupe_key: `st2-ledger-audit-${key.replace(/[|]/g, "-")}-${opt.day}`, priority: 2, lane: "audit" as const, ids,
+      };
+    });
   const held: St2QuestionDraft[] = [...heldGroups.entries()]
     .sort((a, b) => top(b[1]) - top(a[1]) || b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .map(([key, xs]) => {

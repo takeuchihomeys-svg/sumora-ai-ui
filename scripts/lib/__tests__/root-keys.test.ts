@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/root-keys.test.ts
 // 鍵の形は本番の quality_daily の metric の形（root_layer:<層>:<型>・検出器 B21 等）だけを使う。題は作った文
 import assert from "node:assert/strict";
-import { rootKeyNorm, rootKeysMerge, detKeyOf, weakKeyOf, rootKeyOfLayerMetric, rootCountsOf, rootKeysFromText, missOfRow, ROOT_KEYS_MAX } from "../root-keys";
+import { rootKeyNorm, rootKeysMerge, detKeyOf, weakKeyOf, aixKeyOf, rootKeysTopOf, rootKeyOfLayerMetric, rootCountsOf, rootKeysFromText, missOfRow, ROOT_KEYS_MAX } from "../root-keys";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -86,6 +86,29 @@ t("行の外れの件数: 列が先（題の語より）・列が無ければ語
   assert.deepEqual([none.n, none.source, none.refs], [0, "none", []]);
   const bad = missOfRow({ root_keys: ["B21", "weak:abc"], title: "X02" }, c);
   assert.equal(bad.source, "text", "形の合わない列の鍵だけなら語で当てる");
+});
+
+t("AIX の根（aix_root）: aix:<層>:<型>・検出器は返信と同じ det に寄せて足す・合計と進みは鍵にしない", () => {
+  assert.equal(rootKeyOfLayerMetric("aix_root:read:read:viewing_invite-to-reply"), "aix:read:read:viewing_invite-to-reply");
+  assert.equal(rootKeyOfLayerMetric("aix_root:override:B21"), "det:B21");
+  assert.equal(rootKeyOfLayerMetric("aix_root:read"), null);
+  assert.equal(rootKeyOfLayerMetric("aix_root:progress"), null);
+  assert.equal(aixKeyOf("staff_only", "staff_only:reply"), "aix:staff_only:staff_only:reply");
+  assert.equal(aixKeyOf("override", "B08"), "det:B08");
+  const c = rootCountsOf([...LAYER, { metric: "aix_root:override:B21", value: 10, detail: { ledger: "B21" } }, { metric: "aix_root:read:read:viewing_invite-to-reply", value: 9, detail: null }]);
+  assert.equal(c.get("det:B21"), 20, "返信 7＋3・AIX 10");
+  assert.equal(c.get("aix:read:read:viewing_invite-to-reply"), 9);
+  assert.deepEqual(rootKeysFromText("内覧の誘いが返信に read:viewing_invite-to-reply", c), ["aix:read:read:viewing_invite-to-reply"]);
+  assert.deepEqual(rootKeysMerge(["weak:reply.viewing_date_missing", "aix:read:read:viewing_invite-to-reply", "root:gen:gen:dropped_next", "det:B21"]),
+    ["det:B21", "root:gen:gen:dropped_next", "aix:read:read:viewing_invite-to-reply", "weak:reply.viewing_date_missing"], "並びは det→root→aix→weak");
+});
+
+t("多い順に上限まで（束の行の鍵）: 字の順で切らない・重ねない・悪い鍵は飛ばす", () => {
+  const pairs = Array.from({ length: 20 }, (_, i) => ({ key: `weak:zz.key_number_${String(i).padStart(2, "0")}`, n: i }));
+  const top = rootKeysTopOf([...pairs, { key: "weak:abc", n: 999 }, { key: "weak:zz.key_number_19", n: 1 }], 3);
+  assert.deepEqual(top, ["weak:zz.key_number_17", "weak:zz.key_number_18", "weak:zz.key_number_19"], "多い3つ（並びは字の順）");
+  assert.equal(rootKeysTopOf(pairs).length, ROOT_KEYS_MAX);
+  assert.deepEqual(rootKeysTopOf([]), []);
 });
 
 console.log(`ok ${ok}`);

@@ -338,6 +338,22 @@ t("答え待ちで止める（holdAct）: 一人で動ける見立ても選択�
   assert.equal(qm.filter((q) => q.lane === "held_act").length, 5, "止めた物は上限の外");
 });
 
+t("任せた物の抜き取り: act から5件に1件（竹内さん 01/01 の答え ア）・見立て×証拠の型ごとに1問・抜き取った行を全部並べる・聞く物を押し出さない", () => {
+  const act = (id: number, basis: "bundle_parent" | "kb_current", action: "bundle" | "keep"): St2PlanRow => ({ id, parent_id: 7000, action, target: action === "bundle" ? 1854 : null, reason: "作った訳", basis, certainty: "分かる", confidence: "高", authority: "act", ownerRequest: false, evidence: [{ type: basis, ref: "-" }], ageDays: 20, order: 0, rank: 0, miss: 0, st2: {} } as St2PlanRow);
+  const rows = [...Array.from({ length: 12 }, (_, i) => act(100 + i, "bundle_parent", "bundle")), ...Array.from({ length: 3 }, (_, i) => act(200 + i, "kb_current", "keep"))];
+  const asks: St2PlanRow[] = Array.from({ length: 30 }, (_, i) => ({ id: 3000 + i, parent_id: 5000 + i, action: "ask", target: null, reason: "材料なし", basis: "none", certainty: "分からない", confidence: "低", authority: "ask_batch", ownerRequest: false, evidence: [{ type: "none", ref: "-" }], ageDays: 20, st2: {} } as St2PlanRow));
+  const qs = st2QuestionDrafts([...rows, ...asks], { day: "2027-01-01" });
+  const audit = qs.filter((q) => q.lane === "audit");
+  // 15本を id の順に並べて 0・5・10 番目＝#100・#105・#110（3本とも 束の中 の型）
+  const sampled = audit.flatMap((q) => q.ids).sort((a, b) => a - b);
+  assert.deepEqual(sampled, [100, 105, 110], "15本から5件に1件＝3本");
+  assert.equal(audit.length, 1, "同じ型は1問");
+  assert.deepEqual(audit.find((q) => q.ids.includes(100))!.ids, sampled.filter((id) => id < 200), "同じ型の抜き取りは1問に並べる");
+  assert.equal(qs.length, ST2_WEEKLY_MAX, "上限は変えない");
+  assert.equal(qs.filter((q) => q.lane === "ask_batch").length, ST2_WEEKLY_MAX - audit.length, "抜き取りは型ごとの数だけ枠を使う");
+  assert.equal(st2QuestionDrafts([...rows, ...asks], { day: "2027-01-01", holdAct: true }).filter((q) => q.lane === "audit").length, 0, "止めた時は抜き取らない");
+});
+
 t("並び＝質への効き目の順: 柱の列の点＋外れの件数×ST2_MISS_PER・高い順・同点は古い順。外れは証拠にも残す", () => {
   const rows = [
     row({ id: 400, parent_id: 1783, title: "手元の main を最新に合わせる", created_at: at("11-18T10:00") }),

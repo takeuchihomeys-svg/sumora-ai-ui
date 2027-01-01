@@ -37,6 +37,7 @@ import {
   judgeAixTurn, retireCandidates, matchRate, matchMisses, groupsOf, reconnectCandidates, btn, AIX_LAYERS, AIX_ROOT_DEF, AIX_ROOT_V1_KEEP_UNTIL,
   type AixTurn, type AixVerdict, type OldCtx, type FeedbackRow, type Writer,
 } from "./lib/aix-root-layer";
+import { rootKeysMerge, aixKeyOf } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）
 import { OVERRIDE_LEDGER } from "./lib/brain-override-ledger";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { planLedgerAdds, ledgerMaxArg, QUALITY_CHAIN_LEDGER_OWNER } from "./lib/quality-chain-health";
@@ -293,7 +294,9 @@ async function main() {
     let added = 0;
     for (const g of plan.add) {
       const next = g.layer === "old_data" ? "退役の案の一覧に出す（消さない）→竹内さんの判断" : g.layer === "override" ? "材料に下げる案（既定 off・夜の試験→段上げ）" : g.layer === "material" ? "材料を届ける直し（既定 off）" : "画面・ピッカーの並びの直しの案";
-      const { data, error } = await sb.from("work_items").insert({ title: `${LEDGER_HEAD}${g.key}（${g.layer}）`, area: "AIX", origin: "found_gap", stage: "todo", owner, next_step: next, requested_at: new Date().toISOString() }).select("id").single();
+      // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 行の根の鍵＝AIX の根（aix_root の層と型・検出器なら det）
+      const rootKeys = rootKeysMerge([], [aixKeyOf(g.layer, g.key)]);
+      const { data, error } = await sb.from("work_items").insert({ title: `${LEDGER_HEAD}${g.key}（${g.layer}）`, area: "AIX", origin: "found_gap", stage: "todo", owner, next_step: next, requested_at: new Date().toISOString(), ...(rootKeys.length ? { root_keys: rootKeys } : {}) }).select("id").single();
       if (error) { console.log(`台帳 ${g.key}: ${error.message}`); continue; }
       await sb.from("work_item_events").insert({ item_id: data.id, from_stage: null, to_stage: "todo", actor: "晩の仕事（audit-aix-takeuchi-root）", note: `audit-aix-takeuchi-root の自動の足し（竹内さんの番 ${days}日 ${g.n}件・例 ${g.examples}・持ち主 ${owner}）` });
       added++;

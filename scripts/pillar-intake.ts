@@ -23,6 +23,7 @@ import { cosine } from "../app/lib/design-knowledge-rag";
 import { fetchAllRows } from "./lib/fetch-all-rows";
 import { bundleKeys, closedBeforeLine, countOf, pickPillarBalanced, rankRows, DONE_LINE_SINCE, type Neighbor, type PillarLedgerRow } from "./lib/pillar-intake";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
+import { rootKeysMerge } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）
 
 type Row = { id: number; title: string; area: string | null; origin: string | null; stage: string; owner: string | null; switch_name: string | null; parent_id: number | null; pillar_order: number | null; created_at: string; next_step: string | null };
 type Plan = {
@@ -144,8 +145,11 @@ async function apply(sb: SupabaseClient, plan: Plan) {
     const title = b.key === "built_off"
       ? `束: 作ったまま off ${members.length} 本（柱 #${b.pillar} の分・${jst()} に柱の外から集めた）— 試験→on か、理由と置き換え先つきで dropped（#1640 の自動の段上げに乗せる）`
       : `束: 「${b.key}」${members.length} 本（柱 #${b.pillar} の分・${jst()} に柱の外から集めた）— 同じ型は1行で直す・件数の多い物から・済んだ物は理由つきで dropped`;
+    // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 束の行の根の鍵＝中身の行の鍵を合わせた物（読めない時は空のまま作る）
+    const { data: mk } = await sb.from("work_items").select("id, root_keys").in("id", members);
+    const rootKeys = rootKeysMerge([], ((mk ?? []) as Array<{ root_keys?: string[] | null }>).flatMap((x) => x.root_keys ?? []));
     const { data, error } = await sb.from("work_items").insert({
-      title, area: b.area, origin: "found_gap", stage: "todo", owner: "統括役", parent_id: b.pillar, pillar_order: b.order,
+      title, area: b.area, origin: "found_gap", stage: "todo", owner: "統括役", parent_id: b.pillar, pillar_order: b.order, ...(rootKeys.length ? { root_keys: rootKeys } : {}),
       next_step: `今: 中身 ${members.length} 本（${members.slice(0, 12).map((x) => `#${x}`).join("・")}${members.length > 12 ? " ほか" : ""}）を見て、同じ根本なら1つの直しにまとめる（KB e237c114・#1837）`,
       kb_ids: ["e237c114-ec28-45a5-811b-920e68a18bee"],
     }).select("id").single();
