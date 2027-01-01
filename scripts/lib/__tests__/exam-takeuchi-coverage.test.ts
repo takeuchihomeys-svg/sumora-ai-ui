@@ -137,6 +137,7 @@ ok(/if \(writerStopped && flag\("apply"\)\) throw/.test(build), "作り: message
 ok(/const missKept = writerMode \? \[\.\.\.missAll\.filter\(\(x\) => x\.mine\), \.\.\.missCapped\.kept\] : missAll;/.test(build), "作り: 上限は竹内さんの窓だけ・前に作った問題は上限に数えない・ふだんの窓は今まで通り");
 ok(build.includes("...(tkRec.turns ? { takeuchi: tkRec } : {})"), "作り: 表の窓に竹内さんの番の行き先を残す");
 ok(build.includes('latestNightPlanOf(join(examCacheRoot(), "realmiss-candidates"))') && build.includes("mainCapUsd: caps.main - addedUsd"), "作り: 晩の重さは係が使った組み方の上限から足した問題の額を引いて見る");
+ok(/misses: otherFixed\.length \+ missKept\.length/.test(build) && build.includes("includes(FIXED_TAG)"), "作り（#2225）: 越えるかは減らさない外れ（直した印＋この窓の新しい外れ）だけで見る（回す外れは残りで回る）");
 ok(/tkHow\.get\(r\.id\) === "msg" \? \{ \.\.\.c, writerTakeuchi: true \} : c/.test(build), "作り: messages で決めた番は書き手の札が竹内さんになる");
 ok(/else for \(const r of allRows\) if \(!isTest\(r\.conversation_id\) && watchLabelOf\(r\.verdict_detail\) === "takeuchi"\) tkHow\.set/.test(build), "作り: ふだんの窓は札だけ（messages を読まない）・テストの会話は数えない");
 ok(/if \(!nightOkJst\(\)\) \{[^\n]*return; \}/.test(audit) && audit.includes('onConflict: "day,metric,scope"') && audit.includes('source: "scripts/audit-exam-takeuchi.ts"'), "数え: 夜だけ・quality_daily に upsert");

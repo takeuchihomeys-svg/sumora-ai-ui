@@ -46,6 +46,11 @@ export type PartRunLite = { key: string; label: string; ids?: ReadonlyArray<stri
  *   refGuardWorse＝参考の守りの悪化（同じ守りが3晩続けば作り直しの先頭）・refInJudge＝判定の悪化に入った参考の問題の数（いつも 0・0 でなければ壊れ）・labelsAt＝札の表を作った時刻
  */
 export type NightStd = { on: boolean; readable: boolean; labelsAt: string | null; owner: number; ref: number; none: number; compared: number; judgeWorse: string[]; refWorse: string[]; refGuardWorse: string[]; refInJudge: number };
+/**
+ * 2027-01-01 W2（#2225・統括役 01/01 18時台「同じ問題が何晩で一回りしたかを数える（一回りの晩数を流れの点検か朝の1行に）」）: その晩の回す外れ（組み方の missRot の数だけ）。
+ *   total＝回す外れ・kept＝今夜入れた・deferred＝次の晩へ・estNights＝一回りの見込みの晩・ranGapMax＝今夜入れた外れが前に入ってから最長何晩・waitMax＝次の晩へ回した外れの待ちの最長
+ */
+export type NightMissRot = { total: number; kept: number; deferred: number; estNights: number | null; ranGapMax: number | null; waitMax: number | null };
 export type RealmissNightRecord = {
   /** run＝全部 on の組の終わりの比べ・compare＝手の --compare・backfill＝--night-backfill（前の晩を後から） */
   v: 1; key: string; at: string; from: "run" | "compare" | "backfill";
@@ -63,6 +68,8 @@ export type RealmissNightRecord = {
   unreadable?: string;
   /** 2026-12-30 W2（#1649）: 竹内さんの基準の数（比べた晩だけ・この版の前の晩には無い） */
   std?: NightStd;
+  /** 2027-01-01 W2（#2225）: 回す外れの数と一回り（組み方に missRot がある晩だけ・前の版の晩には無い） */
+  missRot?: NightMissRot;
 };
 
 const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
@@ -120,6 +127,8 @@ export function realmissNightRecordOf(o: {
   unitBrainUsd?: number | null; unreadable?: string | null;
   /** 2026-12-30 W2（#1649）: 竹内さんの基準の数（比べの口が realmiss-compare.nightStdOf で作る・無ければ書かない） */
   std?: NightStd | null;
+  /** 2027-01-01 W2（#2225）: 組み方の回す外れ（nightMissRotOf・無ければ書かない） */
+  missRot?: NightMissRot | null;
 }): RealmissNightRecord {
   const seen = new Set<string>();
   const rows = o.rows.filter((r) => !!r?.id && !seen.has(r.id) && !!seen.add(r.id));
@@ -136,7 +145,20 @@ export function realmissNightRecordOf(o: {
     mainMissPerProblemUsd: perMiss, unitBrainUsd: fin(o.unitBrainUsd) ? o.unitBrainUsd : null,
     parts, ...(o.unreadable ? { unreadable: o.unreadable } : {}),
     ...(o.std && !o.unreadable ? { std: o.std } : {}),
+    ...(o.missRot ? { missRot: { ...o.missRot } } : {}),
   };
+}
+/** 2027-01-01 W2（#2225）: 組み方の missRot から晩の控えの数（純関数・missRot の無い前の版の組み方・形の違う物は null） */
+export function nightMissRotOf(r: { total?: unknown; kept?: unknown; deferred?: unknown; cycle?: { estNights?: unknown; ranGapMax?: unknown; waitMax?: unknown } | null } | null | undefined): NightMissRot | null {
+  if (!r || !fin(r.total) || !fin(r.kept) || !Array.isArray(r.deferred)) return null;
+  const c = r.cycle ?? {}, n = (x: unknown) => (fin(x) ? x : null);
+  return { total: r.total, kept: r.kept, deferred: r.deferred.length, estNights: n(c.estNights), ranGapMax: n(c.ranGapMax), waitMax: n(c.waitMax) };
+}
+/** 2027-01-01 W2（#2225）: 外れの一回りの字（純関数・回す外れが無い晩＝null） */
+export function nightMissRotText(r: NightMissRot | null | undefined): string | null {
+  if (!r || !r.total) return null;
+  const head = r.kept && r.estNights !== null ? `外れの一回り 見込み ${r.estNights}晩（回す ${r.total}問を1晩 ${r.kept}問・次の晩へ ${r.deferred}）` : `外れの一回り 回らない（回す ${r.total}問のうち 0問）`;
+  return `${head}${r.ranGapMax !== null ? `・前に入ってから最長 ${r.ranGapMax}晩` : ""}${r.waitMax !== null ? `・待ち最長 ${r.waitMax}晩` : ""}`;
 }
 
 const KIND_JA: Record<string, string> = { miss: "外れ", added: "足した", guard: "守り" };
@@ -262,5 +284,6 @@ export function writeRealmissNight(cacheRoot: string, rec: RealmissNightRecord):
 export function realmissNightLine(rec: RealmissNightRecord): string {
   const s = realmissNightStateOf(rec);
   const name = s.state === "zero" ? "赤（比べた 0）" : s.state === "partial" ? "黄（一部落ち）" : s.state === "thin" ? "黄（数える問題が少ない）" : s.state === "flowed" ? "緑（流れた）" : "読めない";
-  return `${rec.key} ${rec.labels.main}×${rec.labels.on}: ${name}・${s.why}${fin(rec.mainMissPerProblemUsd) ? `・main の外れの1問 $${rec.mainMissPerProblemUsd.toFixed(3)}` : ""}`;
+  const rot = nightMissRotText(rec.missRot);
+  return `${rec.key} ${rec.labels.main}×${rec.labels.on}: ${name}・${s.why}${fin(rec.mainMissPerProblemUsd) ? `・main の外れの1問 $${rec.mainMissPerProblemUsd.toFixed(3)}` : ""}${rot ? `・${rot}` : ""}`;
 }

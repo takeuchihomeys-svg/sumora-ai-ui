@@ -1,7 +1,9 @@
 // 2026-12-23 W2（統括役の頼み: 1晩の上限 $10 に収める・問題ごとの段・外れ→足した問題→守り・守りは場面ごとに同じ割合で減らし明晩に回す）
 // 実行: npx tsx scripts/lib/__tests__/realmiss-plan.test.ts
 import assert from "node:assert/strict";
-import { choosePlanFile, groupCapOfPlan, groupCapsOf, interleaveByScene, largestRemainder, lastIncludedOf, onCostRatioOf, onRatioText, PLAN_ON_RATIO_DEFAULT, PLAN_ON_RATIO_NIGHTS, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type OnRatio, type PlanProblem, type RatioNightIn, type RatioNoteLite, type RatioSide } from "../realmiss-plan";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { choosePlanFile, groupCapOfPlan, groupCapsOf, interleaveByScene, largestRemainder, lastIncludedOf, missCycleText, missRotLine, nightsBetween, onCostRatioOf, onRatioText, PLAN_ON_RATIO_DEFAULT, PLAN_ON_RATIO_NIGHTS, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type OnRatio, type PlanProblem, type RatioNightIn, type RatioNoteLite, type RatioSide } from "../realmiss-plan";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
@@ -54,7 +56,7 @@ t("減らさない守り: 見込みは上限の内・足した問題の部の回
 
 // ─── 2026-12-27 W2（#1707）: 足した組（a）を次の晩へ回す口（--defer-added・既定 off） ───
 // 形＝組み方の手の中の分かれ道（今夜流す／次の晩へ）。合流＝次の晩は口を付けなければ名簿の全部が流れる。どの問題も 今夜の3つの部・次の晩へ回した足した問題・明晩に回した守り のどれか1つにだけ入る（落ちない・重ならない）
-const placed = (p: NightPlan) => [...p.parts.miss, ...p.parts.added, ...p.parts.guard, ...(p.addedDeferred ?? []).map((d) => d.id), ...p.guards.deferred.map((d) => d.id)];
+const placed = (p: NightPlan) => [...p.parts.miss, ...p.parts.added, ...p.parts.guard, ...(p.addedDeferred ?? []).map((d) => d.id), ...p.guards.deferred.map((d) => d.id), ...(p.missRot?.deferred ?? []).map((d) => d.id)];
 const conserved = (p: NightPlan, ps: ReadonlyArray<PlanProblem>) => { const xs = placed(p); return xs.length === ps.length && new Set(xs).size === ps.length && ps.every((q) => xs.includes(q.id)); };
 t("既定（口なし）: 今まで通り・回した欄は空・どの問題も1か所にだけ", cut.addedDeferred?.length === 0 && cut.addedDeferredAgain === null && conserved(cut, problems) && conserved(keep, kp) && conserved(all, problems));
 t("既定: deferAdded=false と付けない時は同じ組み方", JSON.stringify(planNight({ problems: kp, capUsd: 0.6, groups: 2, reps, deferAdded: false })) === JSON.stringify(keep));
@@ -203,6 +205,62 @@ t("積む上限: 比のある組み方は組ごとに2桁（2.98・4.02）・前
   const c = queueCapArgsOf({ caps: { main: 2.98, on: 4.02 }, perGroupCapUsd: 2.98 }, { capUsd: 7, groups: 2 }, "1.5");
   const d = queueCapArgsOf({ perGroupCapUsd: Number.NaN }, { capUsd: 7, groups: 0 });
   return a.main === "2.98" && a.on === "4.02" && b.main === "3.5" && b.on === "3.5" && c.main === "1.5" && c.on === "1.5" && d.main === "7" && d.on === "7";
+})());
+
+// ─── 2027-01-01 W2（#2225・統括役 01/01 18時台「晩の組み方 → ア（回す外れの部）」）: 外れも場面ごとに回す・直した印と新しい外れは先に流す・一回りの晩数 ───
+// 形＝組み方の手の中の外れの部の分かれ道（先に流す／回す）。額の順は 先に流す外れ＋足した問題＋減らさない守り → 回す外れ → 守り。どの問題も1か所にだけ入る
+const F = (id: string, scene: string, draft = false): PlanProblem => ({ ...P(id, "miss", scene, draft), fixed: true });
+const rotProblems: PlanProblem[] = [
+  F("f1", "X"), P("m1", "miss", "s1", true),
+  ...Array.from({ length: 6 }, (_, i) => P(`r${i + 1}`, "miss", "X", false)),
+  P("r7", "miss", "Y", false), P("r8", "miss", "Y", false),
+  P("a1", "added", "足す:x", true),
+  ...Array.from({ length: 4 }, (_, i) => P(`g${i + 1}`, "guard", "A", false)),
+];
+// 前の晩の組み方: 12/29 に r3 だけ・12/30 に ほかの回す外れ・12/31 に直した印の f1（m1 はどの晩の外れの部にも無い＝新しい）
+const histPlans = [
+  { night: "2026-12-29", parts: { miss: ["r3"], guard: ["g1"] } },
+  { night: "2026-12-30", parts: { miss: ["r1", "r2", "r4", "r5", "r6", "r7", "r8"] } },
+  { night: "2026-12-31", parts: { miss: ["f1"] } },
+];
+const lastMiss = lastIncludedOf(histPlans, "miss");
+t("外れの前の晩: part=miss は外れの部だけ・既定（守り）は今まで通り守りの部だけ", lastMiss.get("r3") === "2026-12-29" && lastMiss.get("r1") === "2026-12-30" && !lastMiss.has("g1") && !lastMiss.has("m1") && lastIncludedOf(histPlans).get("g1") === "2026-12-29" && !lastIncludedOf(histPlans).has("r1"));
+t("外れの前の晩（悪い入力）: 外れの部の無い前の版のファイル・守りから外れに変わった問題は新しい", lastIncludedOf([{ night: "2026-12-28", parts: { guard: ["x"] } }, { night: "2026-12-27" }], "miss").size === 0);
+// 1組 $0.27: 先に流す f1 $0.03＋m1 $0.045＋足した a1 $0.045＝$0.12 → 回す外れに $0.15（5問）→ 守りは 0
+const rt = planNight({ problems: rotProblems, capUsd: 0.54, groups: 2, reps, lastMissIncluded: lastMiss, night: "2027-01-02" });
+t("回す: 8問のうち5問（場面 X 4/6・Y 1/2＝同じ割合）・次の晩へ r5,r6,r8・守りは残りの額（0）", rt.missRot?.total === 8 && rt.missRot.kept === 5 && rt.missRot.deferred.map((d) => d.id).join() === "r5,r6,r8" && rt.missRot.byScene.map((s) => `${s.scene}${s.kept}/${s.total}`).join() === "X4/6,Y1/2" && rt.guards.kept === 0 && rt.over === null);
+t("回す: 外れの部の順は 先に流す（表の順）→ 回す外れ（場面を交互・場面の中は入った晩が古い r3 から）", rt.parts.miss.join() === "f1,m1,r3,r7,r1,r2,r4");
+t("先に流す: 直した印 f1（前の晩に入っていても回さない）と新しい m1・減らさない", JSON.stringify(rt.missRot?.first) === JSON.stringify({ fixed: ["f1"], fresh: ["m1"] }) && !rt.missRot!.deferred.some((d) => d.id === "f1" || d.id === "m1"));
+t("回す: 見込みは上限の内・外れの部の数と回数・どの問題も1か所にだけ", rt.est.usdPerGroup <= 0.27 + 1e-9 && rt.est.byPart.miss.problems === 7 && !("r5" in rt.repsOf) && rt.repsOf.r3 === 1 && conserved(rt, rotProblems));
+t("一回り: 見込み 2晩（8問を1晩5問）・今夜入れた外れは前から最長 4晩（r3 12/29→01/02）・待ち最長 3晩", JSON.stringify(rt.missRot?.cycle) === JSON.stringify({ estNights: 2, ranGapMax: 4, waitMax: 3 }));
+// 次の晩: 今夜の組み方を足すと、今夜回した r5,r6,r8 が先に入る（入った晩が古い）
+const rt2 = planNight({ problems: rotProblems, capUsd: 0.54, groups: 2, reps, lastMissIncluded: lastIncludedOf([...histPlans, { night: "2027-01-02", parts: rt.parts }], "miss"), night: "2027-01-03" });
+t("次の晩: 前の晩に回した外れ r5,r6,r8 が先に入る・今度は r3,r4,r7 が次の晩へ（一回りで全部に届く）", ["r5", "r6", "r8"].every((id) => rt2.parts.miss.includes(id)) && rt2.missRot?.deferred.map((d) => d.id).join() === "r3,r4,r7" && ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"].every((id) => rt.parts.miss.includes(id) || rt2.parts.miss.includes(id)));
+t("次の晩: 一回り 見込み 2晩・前から最長 4晩（r5 12/30→01/03）・待ち最長 1晩・直した印 f1 は毎晩先に", JSON.stringify(rt2.missRot?.cycle) === JSON.stringify({ estNights: 2, ranGapMax: 4, waitMax: 1 }) && rt2.parts.miss[0] === "f1" && rt2.missRot?.first.fresh.length === 0);
+// 守りは回す外れの後の残り: 1組 $0.36 は回す外れ全部＋守り 0・$0.42 は守り 2
+const rtAllRot = planNight({ problems: rotProblems, capUsd: 0.72, groups: 2, reps, lastMissIncluded: lastMiss, night: "2027-01-02" });
+const rtG = planNight({ problems: rotProblems, capUsd: 0.84, groups: 2, reps, lastMissIncluded: lastMiss, night: "2027-01-02" });
+t("額の順: 回す外れが全部入ってから守り（$0.36 は回す 8/8・守り 0・$0.42 は守り 2）・全部入れば一回り 1晩・待ちなし", rtAllRot.missRot?.kept === 8 && rtAllRot.guards.kept === 0 && rtG.missRot?.kept === 8 && rtG.guards.kept === 2 && rtG.missRot.cycle.estNights === 1 && rtG.missRot.cycle.waitMax === null && rtG.missRot.deferred.length === 0);
+// 先に流す外れだけで超える: 回す外れと守りは 0・注・先に流す外れは落とさない
+const rtOver = planNight({ problems: rotProblems, capUsd: 0.2, groups: 2, reps, lastMissIncluded: lastMiss, night: "2027-01-02" });
+t("超える: 先に流す外れと足した問題だけで超える＝回す外れ 0・守り 0・注（直した印・新しい・回す数）・先に流す外れは残る", rtOver.missRot?.kept === 0 && rtOver.guards.kept === 0 && rtOver.parts.miss.join() === "f1,m1" && !!rtOver.over && rtOver.over.includes("先に流す外れ（直した印 1・新しい 1）") && rtOver.over.includes("回す外れ 8問と守りは0") && rtOver.missRot.cycle.estNights === null && conserved(rtOver, rotProblems));
+// 前の組み方が無い・晩が無い
+const noHist = planNight({ problems: rotProblems, capUsd: 0.54, groups: 2, reps });
+t("前の組み方が無い（最初の晩）: 外れは全部新しい＝全部先に流す（表の順・今まで通り）・回す外れなし", noHist.parts.miss.join() === "f1,m1,r1,r2,r3,r4,r5,r6,r7,r8" && noHist.missRot?.total === 0 && noHist.missRot.first.fresh.length === 9 && noHist.missRot.cycle.estNights === null);
+t("晩が無い: 一回りの見込みは出す・前からの晩と待ちは数えない", (() => { const x = planNight({ problems: rotProblems, capUsd: 0.54, groups: 2, reps, lastMissIncluded: lastMiss }); return x.missRot?.cycle.estNights === 2 && x.missRot.cycle.ranGapMax === null && x.missRot.cycle.waitMax === null && x.parts.miss.join() === rt.parts.miss.join(); })());
+t("晩の数: 年をまたぐ・読めない晩は null（前から・待ちに数えない）", nightsBetween("2026-12-30", "2027-01-02") === 3 && nightsBetween("x", "2027-01-02") === null && planNight({ problems: rotProblems, capUsd: 0.54, groups: 2, reps, lastMissIncluded: new Map([...lastMiss].map(([k]) => [k, "?"])), night: "2027-01-02" }).missRot?.cycle.ranGapMax === null);
+// 読む行
+t("読む行: 回す外れの部の1行・次の晩へ回した外れの場面・口の頭の1行に 回す外れ 5/8（一回り 見込み 2晩）", (() => {
+  const l = planLines(rt).join("\n"), h = planHeadLine(rt, "main");
+  return l.includes("  外れの部: 回す外れ 8問のうち 5問（63%）・次の晩へ 3問・先に流す外れ（減らさない）: 直した印 1・新しい 1・一回り 見込み 2晩（回す 8問を1晩 5問）・今夜入れた外れは前に入ってから最長 4晩・次の晩へ回した外れの待ち 最長 3晩")
+    && l.includes("  次の晩へ回した外れの場面: X 2/6・Y 1/2") && h.includes("守り 0）・回す外れ 5/8（一回り 見込み 2晩）・見込み 1組");
+})());
+t("読む行: 回す外れなし＝外れは全部流す・回らない晩・前の版のファイル（missRot 無し）は行なし", missRotLine(noHist) === "外れの部: 回す外れなし（先に流す外れ（減らさない）: 直した印 1・新しい 9＝外れは全部流す）" && missCycleText(rtOver.missRot) === "一回り 回らない（回す 8問のうち今夜 0問）・次の晩へ回した外れの待ち 最長 4晩" && missRotLine({}) === null && missCycleText(undefined) === null && !planLines({ ...cut, missRot: undefined }).join("\n").includes("外れの部:") && planHeadLine(rtOver, "on").includes("回す外れ 0/8（回らない）"));
+
+// つながり（#2225）: 係の組み方が外れの前の晩・今夜の晩・直した印を渡し、比べのファイルに次の晩へ回した外れを残す
+t("つながり: realmiss-table-run が lastMissIncluded（外れの部）・night・fixed（直した印の札）を渡し、比べに deferredMisses を残す", (() => {
+  const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8");
+  return run.includes('lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay()') && run.includes('(r.kind === "miss" && (r.tags ?? []).includes(FIXED_TAG) ? { fixed: true } : {})') && run.includes("deferredMisses: plan?.missRot?.deferred ?? []") && run.includes("parts?: { guard?: string[]; miss?: string[] }");
 })());
 
 console.log(`realmiss-plan ok ${n}`);

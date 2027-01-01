@@ -187,7 +187,8 @@ export function tableSceneCountsOf(windows: Readonly<Record<string, TableWindowL
 }
 
 /**
- * 1晩の外れの回の見込み（純・realmiss-plan と同じ単価と組の分け方を呼ぶ側が渡す）: 外れは減らさない（planNight）ので、外れだけで main の組の上限を越えるかを見る。
+ * 1晩の外れの回の見込み（純・realmiss-plan と同じ単価と組の分け方を呼ぶ側が渡す）: 先に流す外れ（直した印・まだ流れていない新しい外れ）は減らさない（planNight・#2225）ので、
+ *   その外れだけで main の組の上限を越えるかを見る（回す外れは残りの額で回る）。
  *   draft＝下書きまで流す問題（stageWhyOf）の数
  */
 export function missNightLoadOf(o: { misses: number; draft: number; unit: { brain: number; draft: number }; mainCapUsd: number }): { usd: number; over: boolean; roomUsd: number } {

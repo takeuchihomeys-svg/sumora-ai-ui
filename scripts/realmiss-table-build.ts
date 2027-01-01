@@ -224,7 +224,9 @@ async function main() {
   };
   if (tkHow.size) console.log(`  ${tkLine(tkRecOf(new Set(missKept.map((x) => x.meta.watchId)), new Set(guardsPicked.map((x) => x.meta.watchId)), new Map()))}（下見＝作る予定の形）`);
   if (writerMode) {
-    // 晩の上限の中で、外れ（減らさない）と足した問題（減らさない）の回がどれだけ重くなるか・今夜新しく作る問題の初めの晩の見込み。
+    // 晩の上限の中で、減らさない外れと足した問題（減らさない）の回がどれだけ重くなるか・今夜新しく作る問題の初めの晩の見込み。
+    //   2027-01-01 W2（#2225・統括役 01/01 18時台 ア「外れも場面ごとに回す・直した印と新しく足した外れは先に流す」）: 減らさないのは 直した印の外れ＋この窓の外れ（初めの晩は
+    //   まだ流れていない新しい外れ）だけ。ほかの外れ（回す外れ）と守りは残りの額で場面ごとに回る＝越えるかは減らさない分だけで見る
     //   上限・比・足した問題の額は一番新しい晩の組み方のファイル（<exam-cache>/realmiss-candidates/<日>-plan.json の caps.main・onRatio・est.byPart.added）＝係が本当に使った数。
     //   無ければ realmiss-table-run の既定（$10・2組・比 1.3・足した問題 $0）
     const { PLAN_UNIT, PLAN_ON_RATIO_DEFAULT, groupCapsOf, stageWhyOf } = await import("./lib/realmiss-plan");
@@ -234,17 +236,19 @@ async function main() {
     const caps = { main: lastPlan?.mainCap ?? groupCapsOf(10, 2, ratio).main };
     const addedUsd = lastPlan?.addedUsd ?? 0;
     const specAll = new Map(spec.map((s) => [s.id, s as unknown as { accept?: string[]; mustNot?: string[] }]));
-    type RowLite = { id?: string; kind?: string; ai?: string[]; staff?: string[] };
+    type RowLite = { id?: string; kind?: string; ai?: string[]; staff?: string[]; tags?: string[] };
     const otherMiss = Object.entries(prevTable.windows ?? {}).filter(([k]) => k !== windowKey).flatMap(([, w]) => ((w?.rows ?? []) as ReadonlyArray<RowLite>).filter((r) => r.kind === "miss"));
     const draftOf = (s: { accept?: string[]; mustNot?: string[] } | undefined, ai?: string[] | null, staff?: string[] | null) => stageWhyOf({ accept: s?.accept ?? [], mustNot: s?.mustNot ?? [] }, { ai: ai ?? null, staff: staff ?? null }).draft;
     const otherDraft = otherMiss.filter((r) => draftOf(specAll.get(String(r.id)), r.ai, r.staff)).length;
     const winDraft = missKept.filter((x) => draftOf(x.spec, x.meta.aiCodes, x.meta.staffCodes)).length;
+    const otherFixed = otherMiss.filter((r) => (r.tags ?? []).includes(FIXED_TAG));
+    const otherFixedDraft = otherFixed.filter((r) => draftOf(specAll.get(String(r.id)), r.ai, r.staff)).length;
     const before = missNightLoadOf({ misses: otherMiss.length, draft: otherDraft, unit: PLAN_UNIT, mainCapUsd: caps.main - addedUsd });
-    const after = missNightLoadOf({ misses: otherMiss.length + missKept.length, draft: otherDraft + winDraft, unit: PLAN_UNIT, mainCapUsd: caps.main - addedUsd });
+    const first = missNightLoadOf({ misses: otherFixed.length + missKept.length, draft: otherFixedDraft + winDraft, unit: PLAN_UNIT, mainCapUsd: caps.main - addedUsd });
     const fresh = [...missCapped.kept, ...guardsPicked.filter((x) => !x.mine)].filter((x) => !x.reuse);
     const freshDraft = fresh.filter((x) => draftOf(x.spec, x.meta.aiCodes, x.meta.staffCodes)).length;
     const freshUsd = missNightLoadOf({ misses: fresh.length, draft: freshDraft, unit: PLAN_UNIT, mainCapUsd: caps.main }).usd * (1 + ratio);
-    console.log(`  晩の重さ（${lastPlan ? `${lastPlan.night} の組み方` : "組み方のファイルなし＝既定 $10"}・main の組の上限 ${caps.main.toFixed(2)}・足した問題 ${addedUsd.toFixed(2)}・比 ${ratio}）: 外れの回（減らさない）は今 ${otherMiss.length}問 ${before.usd.toFixed(2)}${before.over ? "（今でも上限を越える）" : ""} → 足した後 ${otherMiss.length + missKept.length}問 ${after.usd.toFixed(2)}${after.over ? `＝上限を越える（守りは全部次の晩へ・外れも途中で止まる）` : `（守りに回せる額 ${after.roomUsd.toFixed(2)}）`}`);
+    console.log(`  晩の重さ（${lastPlan ? `${lastPlan.night} の組み方` : "組み方のファイルなし＝既定 $10"}・main の組の上限 ${caps.main.toFixed(2)}・足した問題 ${addedUsd.toFixed(2)}・比 ${ratio}）: 外れの回（減らさない）は今 ${otherMiss.length}問 ${before.usd.toFixed(2)}（回す外れ ${otherMiss.length - otherFixed.length}・直した印 ${otherFixed.length}） → 減らさない外れ（直した印 ${otherFixed.length}＋この窓の新しい外れ ${missKept.length}） ${first.usd.toFixed(2)}${first.over ? `＝上限を越える（回す外れと守りは 0・--cap を下げる）` : `（回す外れと守りに回せる額 ${first.roomUsd.toFixed(2)}）`}`);
     console.log(`  今夜新しく作る問題 ${fresh.length}（外れ ${missCapped.kept.filter((x) => !x.reuse).length}・守り ${fresh.length - missCapped.kept.filter((x) => !x.reuse).length}・下書きまで ${freshDraft}）＝写しを作る数・初めの晩の見込み 2組で $${freshUsd.toFixed(2)}`);
   }
   if (!flag("apply")) { console.log("\n（--apply で問題を作って spec.json に足す。今は書かない・--show で1番ずつの符号）"); return; }
