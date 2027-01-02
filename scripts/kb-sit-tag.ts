@@ -5,6 +5,7 @@
 //   数だけ（LLM なし・昼も可）: npx tsx scripts/kb-sit-tag.ts --kb=<今の P0/P1 の写し json>（cwd＝問題の表のある場所。別の写しのコードで回す時は TSX_TSCONFIG_PATH を渡す）
 //   昼の束: npx tsx scripts/kb-sit-tag.ts --fold（貯めた札を app/lib/kb-situations.json へ。表は cwd の物・DB も LLM も使わない）→ コミット
 // 止める: KB_SIT_TAG=off（札付けだけ止まる・数は出る）
+import "./lib/script-deepseek-gate"; // 申込の門（申込の線より後の会話の画像は DeepSeek に送らない・竹内さんの決まり 9/26）。この台本が送るのは設計知見の文だけだが、DeepSeek を呼ぶ台本は必ず通す
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isReplyP1Decision, loadSitRows } from "../app/lib/brain-priority-server";
