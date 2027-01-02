@@ -14,7 +14,7 @@
  *   npx tsx scripts/changed-tests.ts --files=a.ts,b.ts      変えたファイルを手で渡す
  *   --part=1/2（選んだ試験を2組に分けた1組目だけ。長い差の試験は 1/2 と 2/2 を同時に回す＝全部の組がそろって1回分と数える）
  *   --list（選ぶだけ・回さない）・--max=<本>（既定 80・0 で全部）・--timeout=<秒>（1本ごと・既定 300）・--untracked（git に無い新しいファイルも）
- *   関所: 変えたファイルが1つでもあれば、関所の5本（scripts/lib/changed-tests.ts の GATE_TESTS＝gate-tests.yml と同じ）を毎回先に回す（12/30 から・--no-gate で外す）。
+ *   関所: 変えたファイルが1つでもあれば、関所の5本（scripts/lib/changed-tests.ts の GATE_TESTS＝gate-tests.yml と同じ）と倉庫の全部を見る5本（TREE_TESTS・01/02 から）を毎回先に回す（--no-gate で外す）。
  *     回の記録に gate（回した関所の数）・gateNg（そのうち NG・時間切れ）＝流れの点検 gate_tests_before_merge が main の頭の記録で見る
  *   --heap=<MB>（子の上限・既定 1536）・--dummy-db=off（1回目から偽の DB なし）
  *   回の記録: --list でない回は <exam-cache>/changed-tests/runs.jsonl に1行（時刻・base・head・回した数・OK・NG・時間切れ・上限で回していない数・止める CHANGED_TESTS_RECORD=off）

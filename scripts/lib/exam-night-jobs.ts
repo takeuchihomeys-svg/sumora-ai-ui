@@ -147,12 +147,12 @@ export function nightResultsMorningSteps(): MorningStep[] {
   return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, EXAM_SHADOW_AGREE_MORNING_STEP, EXAM_TAKEUCHI_MORNING_STEP, EXIT_PLAN_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
-/** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */
+/** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。つなぎは毎晩付け直す（01/02〜・前は日曜だけ） */
 export function examRagNightSteps(o: { nowMs?: number; env?: Record<string, string | undefined> } = {}): Array<{ name: string; args: string[]; timeoutMin: number }> {
   if ((o.env?.EXAM_NIGHT_RAG_INDEX ?? "").trim().toLowerCase() === "off") return [];
-  const sunday = new Date((o.nowMs ?? Date.now()) + 9 * 3_600_000).getUTCDay() === 0;
   return [
-    { name: `試験の問題の目録とつなぎの作り直し（exam_problem_index・exam_problem_kb_links${sunday ? "・日曜は全部付け直す" : ""}）`, args: ["scripts/exam-rag.ts", "--index", ...(sunday ? ["--relink"] : [])], timeoutMin: 20 },
+    // 2027-01-02 統括役: つなぎは毎晩付け直す（前は日曜だけのつもりが、1,000行切れで毎晩 約460問を付け直していた。切れを直すと新しい決めが最大6日つながらない＝試験のブレインの「近い決め」が古くなる）・費用0（埋め込みは文の変わった問題だけ）
+    { name: "試験の問題の目録とつなぎの作り直し（exam_problem_index・exam_problem_kb_links・毎晩付け直す）", args: ["scripts/exam-rag.ts", "--index", "--relink", "--need-db"], timeoutMin: 20 },
     { name: "試験の問題を近さで選ぶ記録（exam-problem-rag.json・EXAM_PROBLEM_RAG は記録だけ）", args: ["scripts/exam-problem-rag.ts", "--all-marked", "--wait-min=10"], timeoutMin: 25 },
   ];
 }

@@ -22,7 +22,8 @@ async function embed(texts: string[]): Promise<{ vectors: Array<number[] | null>
   for (let i = 0; i < texts.length; i += 64) { const r = await embedTexts(texts.slice(i, i + 64)); out.push(...r.vectors); tokens += r.tokens; }
   return { vectors: out, tokens };
 }
-async function maskFn(): Promise<(s: string) => string> {
+/** 札の字の伏せ方（目録の台本と、目録にまだ無い問題をその場で札にする exam-pick.ts が使う） */
+export async function maskFn(): Promise<(s: string) => string> {
   const { maskForEmbedding } = await import("../../app/lib/pii-mask");
   return (s: string) => maskRoomNo(maskForEmbedding(maskExamText(s, null)));
 }
@@ -33,7 +34,7 @@ export function maskRoomNo(s: string): string {
 const kbText = (r: KbRow) => `${r.title}\n${r.insight}\n${r.rationale ?? ""}\n${(r.tags ?? []).join(" ")}`;
 export function kbHashMap(rows: KbRow[]): Record<string, string> { return Object.fromEntries(rows.map((r) => [r.id, hashText(kbText(r))])); }
 
-export type IndexStats = { cards: number; embedded: number; tokens: number; usd: number; linked: number; pendingResolved: number; store: string; prefixes: number };
+export type IndexStats = { cards: number; embedded: number; tokens: number; usd: number; linked: number; pendingResolved: number; store: string; prefixes: number; /** 表に書けなかった札とつなぎ（0 でなければ呼ぶ側は 0 で終わらない） */ failed: string[] };
 /**
  * 札を作る・埋める（文が変わった物だけ）・近い知見を紐付ける（自動の候補・固定は残す）・控えの紐付けを id に解く・録音から前置きの印を取る
  */
@@ -61,7 +62,7 @@ export async function buildIndex(sb: SupabaseClient, problems: P[], o: { stageOf
     tokens = r.tokens;
     need.forEach((c, k) => { c.embedding = r.vectors[k]; if (!c.embedding) c.embeddingHash = null; });
   }
-  const store = await saveCards(sb, cards);
+  const saved = await saveCards(sb, cards);
   // 近い知見（自動の候補）: 新しく埋めた問題・紐付けの無い問題（--relink で全部）
   const links = await loadLinks(sb);
   const kbRows = o.kbRows ?? await loadKbRows(sb);
@@ -83,7 +84,7 @@ export async function buildIndex(sb: SupabaseClient, problems: P[], o: { stageOf
     if (!row) { left.push(pl); continue; }
     fixed.push({ pid: pl.problemId, l: { kbId: row.id, score: 1, title: km(row.title), decided: km(row.insight).slice(0, 120), at: pl.at, note: pl.note } });
   }
-  await updateLinks(sb, (curL) => {
+  const linked = await updateLinks(sb, (curL) => {
     const next = { ...curL };
     for (const [pid, ls] of Object.entries(auto)) next[pid] = mergeAutoLinks(next[pid], ls);
     for (const f of fixed) next[f.pid] = addFixedLink(next[f.pid], f.l);
@@ -93,8 +94,8 @@ export async function buildIndex(sb: SupabaseClient, problems: P[], o: { stageOf
   // 知見の控えが無ければ今で作る（次から「この後に入れた・変えた・退役した知見」が分かる）
   if (!readKbSnapshot()) writeKbSnapshot({ at: new Date().toISOString(), rows: kbHashMap(kbRows) });
   const usd = (tokens / 1e6) * EMBED_PRICE_PER_M;
-  log(`問題の札: ${cards.length}問（埋めた ${need.length}・トークン ${tokens}・$${usd.toFixed(5)}）・近い知見を紐付け ${relink.length}問・控えの紐付けを解いた ${fixed.length}（残り ${left.length}）・置き場 ${store}・前置きの印 ${Object.values(prefixes).filter((x) => x.prefix).length}問`);
-  return { cards: cards.length, embedded: need.length, tokens, usd, linked: relink.length, pendingResolved: fixed.length, store, prefixes: Object.keys(prefixes).length };
+  log(`問題の札: ${cards.length}問（埋めた ${need.length}・トークン ${tokens}・$${usd.toFixed(5)}）・近い知見を紐付け ${relink.length}問・控えの紐付けを解いた ${fixed.length}（残り ${left.length}）・置き場 ${saved.store}${saved.failed.length || linked.failed.length ? `・⚠ 表に書けない札 ${saved.failed.length}・つなぎ ${linked.failed.length}` : ""}・前置きの印 ${Object.values(prefixes).filter((x) => x.prefix).length}問`);
+  return { cards: cards.length, embedded: need.length, tokens, usd, linked: relink.length, pendingResolved: fixed.length, store: saved.store, prefixes: Object.keys(prefixes).length, failed: [...saved.failed.map((f) => `札 ${f.id}`), ...linked.failed.map((f) => `つなぎ ${f.id}`)] };
 }
 
 export type RagSelectOut = SelectResult & { decision: StageDecision; queryChars: number; kbChanged: number; kbHits: Array<{ id: string; score: number; title?: string }>; tokens: number; kbNow: Record<string, string> | null };

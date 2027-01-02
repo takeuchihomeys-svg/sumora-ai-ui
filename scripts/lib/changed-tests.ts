@@ -31,17 +31,27 @@ export const GATE_TESTS: readonly string[] = [
   "app/lib/__tests__/core-material-marks.test.ts",
   "app/lib/__tests__/regex-lost-backslash.test.ts",
 ];
+/** 倉庫の全部を舐めて名簿や決まりと照らす試験（名前も import も無いので、変えたファイルからは選ばれない）。手元の差の試験だけで毎回回す（GitHub の関所は5本のまま）。
+ *  2027-01-02 統括役: supabase-limit-guard（1,000行で黙って切れる読みの関所）が差の試験 1,360本に入っておらず、この束の4か所（答え待ちの名簿・段の表・台帳・影の比べ）と、
+ *    その日に書いた試験のブレインの2か所が緑のまま main に入る所だった。足す基準: readdirSync／git ls-files で scripts か app の全部を読み、新しい違反を「増えた」で落とす試験（1本 15秒まで） */
+export const TREE_TESTS: readonly string[] = [
+  "scripts/lib/__tests__/supabase-limit-guard.test.ts",
+  "scripts/lib/__tests__/env-default-mismatch-guard.test.ts",
+  "scripts/lib/__tests__/deepseek-direct-record.test.ts",
+  "scripts/lib/__tests__/script-deepseek-gate.test.ts",
+  "app/lib/__tests__/llm-request-id-deepseek.test.ts",
+];
 /** gate-tests.yml の「for t in <名簿>; do」の名簿を読む（無ければ空）。純関数 */
 export function gateTestsInWorkflow(yml: string): string[] {
   const m = yml.match(/for t in ([^;\n]+); do/);
   return m ? m[1].trim().split(/\s+/).filter(Boolean) : [];
 }
 /** 選んだ試験の頭に関所を足す（置き場にある物だけ・もう選んだ関所は訳を「関所」に替えて頭へ動かす・変えたファイルの vias は残す）。純関数 */
-export function withGateTests(picks: ReadonlyArray<TestPick>, idx: Pick<RepoIndex, "tests">, gate: readonly string[] = GATE_TESTS): TestPick[] {
+export function withGateTests(picks: ReadonlyArray<TestPick>, idx: Pick<RepoIndex, "tests">, gate: readonly string[] = [...GATE_TESTS, ...TREE_TESTS]): TestPick[] {
   const have = new Set(idx.tests);
   const head = gate.filter((t) => have.has(t)).map((t): TestPick => {
     const p = picks.find((x) => x.test === t);
-    return { test: t, why: "gate", via: p ? p.via : "gate-tests.yml と同じ名簿", vias: p ? [...p.vias] : [], depth: 0, reasons: p ? p.reasons : 1 };
+    return { test: t, why: "gate", via: p ? p.via : TREE_TESTS.includes(t) ? "倉庫の全部を見る試験" : "gate-tests.yml と同じ名簿", vias: p ? [...p.vias] : [], depth: 0, reasons: p ? p.reasons : 1 };
   });
   const inHead = new Set(head.map((x) => x.test));
   return [...head, ...picks.filter((p) => !inHead.has(p.test))];

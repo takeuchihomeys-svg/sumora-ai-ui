@@ -63,7 +63,8 @@ export const PICK_RULES = `あなたは「試験のブレイン」です。不�
    - 読み違い … 材料はあったのに別の意味に取った
    - 決まりの上書き … AI の判断の言葉は正しいのに、後ろの決まりが別の一手に替えた（判断の言葉と最後の答えを比べる。ただし1番に2回呼ぶので、違う時は「2回目の読みが替えた」事もある）
    - 枝が無い … その場面の分かれ道が地図に無い
-   - 書く文 … 一手は合っていて文だけが違う
+   - 書く文 … 一手は合っていて文だけが違う（約束を書き足した・書き落とした・事実の違い）
+   - 数え方 … 意味は竹内さんと同じなのに、言葉の違いで外れに数えられている（この時 picks と build は書かない）
 3. 竹内さんならどう考えるかを1行で書く（下の考えと決めを根拠に）。
 4. 候補のスイッチの説明を読み、2 の段をじかに変える物だけを選ぶ（多くて3つ・無ければ選ばない）。「今夜は試せない」物でも、直るなら名を書く（止まっている訳を外す順が決まる）。
 5. 見込み p（0〜1）は「この番が試験で当たりに変わる見込み」。付け方:
@@ -75,7 +76,7 @@ export const PICK_RULES = `あなたは「試験のブレイン」です。不�
 6. 候補で直らない（一番の p が 0.3 より小さい）なら、何を作れば直るかを build に書く。その1番だけの指示を足すのでなく、同じ型の番が全部直る根（材料・読み・枝・決まりを外す・文の型）で書く。
 【守る事】竹内さんの決めに反する直し方は書かない。分からない時は p を下げる（当てずっぽうの高い p は、試験のお金をむだにする）。根拠 refs は、この番の材料に出てくる id だけを書く。お客様の名前・電話・住所は書かない。
 【答え】JSON だけを返す（前後に文を付けない）:
-{"why":"外れた訳（60字まで）","layer":"届いていない|読み違い|決まりの上書き|枝が無い|書く文|正解が揺れる","think":"竹内さんならどう考えるか（80字まで）","picks":[{"sw":"スイッチの名","p":0.35,"how":"どの段がどう変わって直るか（60字まで）"}],"refs":[{"kind":"kb|thought|aix|turn|exam","id":"材料にある id"}],"build":{"what":"何を作れば直るか（100字まで）","where":"どの部品・どの段か（40字まで）"}}
+{"why":"外れた訳（60字まで）","layer":"届いていない|読み違い|決まりの上書き|枝が無い|書く文|数え方|正解が揺れる","think":"竹内さんならどう考えるか（80字まで）","picks":[{"sw":"スイッチの名","p":0.35,"how":"どの段がどう変わって直るか（60字まで）"}],"refs":[{"kind":"kb|thought|aix|turn|exam","id":"材料にある id"}],"build":{"what":"何を作れば直るか（100字まで）","where":"どの部品・どの段か（40字まで）"}}
 build が要らない時は null。picks が無い時は []。`;
 
 export type HeadInput = {
@@ -90,13 +91,20 @@ export type SwitchCard = { sw: string; ledgerId: number | null; desc: string; /*
 const cardLine = (x: SwitchCard): string => (x.stop ? `- ${x.sw}：${clip(x.desc, 110)}｜止まっている訳: ${clip(x.stop, 60)}` : `- ${x.sw}：${clip(x.desc, 230)}｜結果: ${clip(x.result, 90)}`);
 const byId = <T,>(xs: readonly T[], k: (x: T) => string): T[] => [...xs].sort((a, b) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0));
 
+/** 「必ず読む物」の行（純関数・並びは id の順で固定＝プロンプトキャッシュが切れない）。試験のブレインと第2の竹内のブレインが同じ物を読む1か所（2027-01-02 竹内さん「第2の竹内にもブレインを…プロンプトキャッシュと RAG」） */
+export const headLines = {
+  p0: (rows: HeadInput["p0"]): string => byId(rows, (x) => x.id).map((x) => `- ${x.id.slice(0, 8)} ${clip(x.title, 200)}：${clip(x.insight, 420)}`).join("\n"),
+  thoughts: (rows: HeadInput["thoughts"]): string => byId(rows, (x) => x.id).map((x) => `- ${x.id} ${x.name}：${clip(x.statement, 260)}${x.when_yes ? `（当てはまる時: ${clip(x.when_yes, 100)}）` : ""}${x.when_no ? `（当てはまらない時: ${clip(x.when_no, 100)}）` : ""}${(x.hit_n ?? 0) + (x.miss_n ?? 0) ? `［これまで 当たり${x.hit_n ?? 0}・外れ${x.miss_n ?? 0}］` : ""}`).join("\n"),
+  aixMeta: (rows: HeadInput["aix"]): string => byId(rows, (x) => x.key).map((x) => `- ${x.key}（${x.button ?? ""}${x.picker_label ? `→${x.picker_label}` : ""}）${clip(x.meaning, 220)}｜使う時: ${clip(x.when_use, 160)}｜境目: ${clip(x.boundary, 260)}`).join("\n"),
+};
+
 /** 先頭を組む（純関数）。同じ材料なら1字も変わらない（並びは id の順・時刻を入れない）。欠けてはいけない物が空なら missing に出す＝呼ぶ側は聞かない */
 export function buildHead(h: HeadInput): { text: string; hash: string; sections: Array<{ key: HeadKey; n: number; chars: number }>; missing: HeadKey[] } {
   const body: Record<HeadKey, { n: number; text: string }> = {
     rules: { n: 1, text: PICK_RULES },
-    p0: { n: h.p0.length, text: byId(h.p0, (x) => x.id).map((x) => `- ${x.id.slice(0, 8)} ${clip(x.title, 200)}：${clip(x.insight, 420)}`).join("\n") },
-    thoughts: { n: h.thoughts.length, text: byId(h.thoughts, (x) => x.id).map((x) => `- ${x.id} ${x.name}：${clip(x.statement, 260)}${x.when_yes ? `（当てはまる時: ${clip(x.when_yes, 100)}）` : ""}${x.when_no ? `（当てはまらない時: ${clip(x.when_no, 100)}）` : ""}${(x.hit_n ?? 0) + (x.miss_n ?? 0) ? `［これまで 当たり${x.hit_n ?? 0}・外れ${x.miss_n ?? 0}］` : ""}`).join("\n") },
-    aix_meta: { n: h.aix.length, text: byId(h.aix, (x) => x.key).map((x) => `- ${x.key}（${x.button ?? ""}${x.picker_label ? `→${x.picker_label}` : ""}）${clip(x.meaning, 220)}｜使う時: ${clip(x.when_use, 160)}｜境目: ${clip(x.boundary, 260)}`).join("\n") },
+    p0: { n: h.p0.length, text: headLines.p0(h.p0) },
+    thoughts: { n: h.thoughts.length, text: headLines.thoughts(h.thoughts) },
+    aix_meta: { n: h.aix.length, text: headLines.aixMeta(h.aix) },
     digest: { n: h.digest ? 1 : 0, text: h.digest ?? "" },
     switches: { n: h.cards.length, text: [`【今夜試せる】`, ...byId(h.cards.filter((x) => !x.stop), (x) => x.sw).map(cardLine), `【今夜は試せない（直るなら名を書く）】`, ...byId(h.cards.filter((x) => x.stop), (x) => x.sw).map(cardLine)].join("\n") },
     calib: { n: h.calib?.length ?? 0, text: (h.calib ?? []).map((x) => `- ${x}`).join("\n") || "- まだ無い（今夜が初めて。控えめに付ける）" },
@@ -108,7 +116,8 @@ export function buildHead(h: HeadInput): { text: string; hash: string; sections:
 
 // ─── 後ろ＝外れ1番ごと（RAG） ──────────────────────────
 export type PickProblem = { id: string; scene: string; customer: string; gold: string; accept: readonly string[]; mustNot?: readonly string[]; /** 正解の元の決め */ decisions?: readonly string[] };
-export type AiSide = { first: string; last: string; code: string; read?: string } | null;
+/** first＝ブレインの判断の言葉・last＝決まりを通した後の一手と書いた文・code＝ブレインの道・judged＝毎晩の表の数え方の道（書いた文の約束まで見る） */
+export type AiSide = { first: string; last: string; code: string; judged?: string; read?: string } | null;
 export type TailInput = {
   problem: PickProblem; turn: string | null; state: string; cells: string; /** 外れの層の控えの字（本番の番だけ） */ layer?: string | null;
   ai: AiSide; /** 全部 on の時の答え */ onAi?: AiSide; /** この番で印が立ったスイッチ（候補だけ・ほかの問題で立った数の少ない順） */ fired: ReadonlyArray<{ sw: string; of: number }>;
@@ -116,7 +125,7 @@ export type TailInput = {
   st2?: { thoughts: ReadonlyArray<{ id: string; name: string; statement: string; sim: number }>; likeTurns: ReadonlyArray<{ ref: string; when: string; gist: string; did: string; after: string | null; sim: number }> } | null;
   aixKeys: readonly string[]; like: ReadonlyArray<{ id: string; scene: string; cells: string; accept: readonly string[] }>;
 };
-const aiLine = (a: AiSide): string => (a ? `最後の答え: ${clip(a.last, 280)}（道 ${a.code}）／判断の言葉: ${clip(a.first, 260)}${a.read ? `／AI の読み: ${clip(a.read, 260)}` : ""}` : "記録なし");
+const aiLine = (a: AiSide): string => (a ? `最後の答え: ${clip(a.last, 420)}（ブレインの道 ${a.code}${a.judged && a.judged !== a.code ? `・文まで見た道 ${a.judged}` : ""}）／判断の言葉: ${clip(a.first, 240)}${a.read ? `／AI の読み: ${clip(a.read, 260)}` : ""}` : "記録なし");
 /** 後ろを組む（純関数）。refs に書いてよい id の集まりも返す（ここに無い id は捨てる） */
 export function buildTail(t: TailInput): { text: string; refs: Set<string> } {
   const refs = new Set<string>(), use = (kind: PickRefKind, id: string) => { refs.add(`${kind}:${id}`); return id; };
