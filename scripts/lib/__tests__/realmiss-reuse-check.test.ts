@@ -6,8 +6,9 @@ import { join } from "node:path";
 import {
   copyGoldAtOf, copyHasSipOf, REUSE_CUT_PREFIX, REUSE_SIP_JA, REUSE_SIP_LIMIT, reuseCandidateIdsOf, reuseCheckOn, reuseCutCheckOf, reuseSipCheckOf,
   reuseTallyLines, reuseVerdictOf, rowGoldAtOf, rowShiftMsgsOf, tallyReuse, type ReuseEvent, type SipProdRowLite,
+  goldDecidedOf, REUSE_GOLD_JA, REUSE_GOLD_WINDOW_FLAG, reuseGoldCheckOf, reuseGoldGateOf, reuseGoldLines, reuseGoldOn, reuseIntendedOf, type ReuseGoldSpec,
 } from "../realmiss-reuse-check";
-import { assignExisting, type RealmissRow } from "../realmiss-table";
+import { assignExisting, OWNER_ACCEPT_TAG, type RealmissRow } from "../realmiss-table";
 import { TIME_SHIFT_BYPASS } from "../exam-time-shift-map";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
@@ -135,10 +136,77 @@ t("写しの読み: 台帳が無い・表の欄が無い・行の中身が空は
   t("出す行は id と訳と数だけ（会話の id を出さない）", lines.length === 4 && lines.every((l) => !l.includes(CONV)) && lines[0].includes("新しく作る側へ 1"));
 }
 
+// ─── 関所③ 正解が番の道を通すか（2027-01-02 W1・#2254・新しい窓だけ） ───
+t("③ 既定は入る・off で止まる", reuseGoldOn({}) && !reuseGoldOn({ REALMISS_REUSE_GOLD: " OFF " }) && reuseGoldOn({ REALMISS_REUSE_GOLD: "on" }));
+t("③ 新しい窓（表にまだ無い）は入れる", reuseGoldGateOf({ on: true, prevWindow: undefined }) && reuseGoldGateOf({ on: true, prevWindow: null }));
+t("③ 今ある窓（印が無い・1202-1219 と 1220-1229）は見るだけ", !reuseGoldGateOf({ on: true, prevWindow: { since: "2026-12-02", rows: [] } }));
+t("③ ③を入れて作った窓（印 reuseGold: true）は作り直しても入れる", reuseGoldGateOf({ on: true, prevWindow: { [REUSE_GOLD_WINDOW_FLAG]: true, rows: [] } }) && !reuseGoldGateOf({ on: true, prevWindow: { [REUSE_GOLD_WINDOW_FLAG]: "true" } }));
+t("③ off なら新しい窓でも入れない", !reuseGoldGateOf({ on: false, prevWindow: undefined }));
+t("決めの元: 札 正解:竹内さんの決め → 札 決め:<KB 頭8字> → 欄 decisions の kb", goldDecidedOf({ tags: [OWNER_ACCEPT_TAG, "決め:abcd1234"] }) === "owner_tag" && goldDecidedOf({ tags: ["決め:abcd1234"] }) === "decision_tag" && goldDecidedOf({ decisions: [{ kb: "abcd1234" }] }) === "decisions");
+t("決めの元が無い: 札が 決め:<8字の16進> でない・欄の kb が空・null", goldDecidedOf({ tags: ["決め:確認"], decisions: [{ kb: " " }, null] }) === null && goldDecidedOf(null) === null && goldDecidedOf({}) === null);
+t("番の狙いの道: read の決めの正解があればそれ・無ければスタッフの道", reuseIntendedOf({ staffCodes: ["返信"], ownerAccept: ["AIX:property_check_result"] }).join() === "AIX:property_check_result" && reuseIntendedOf({ staffCodes: ["2段:check"], ownerAccept: [] }).join() === "2段:check" && reuseIntendedOf({ staffCodes: ["返信"] }).join() === "返信");
+{
+  const g = (spec: ReuseGoldSpec | null, intended: string[], own = false) => reuseGoldCheckOf({ own, spec, intended });
+  t("③ 正解が番の道を通す → 通す", g({ accept: ["返信"] }, ["返信"]).kind === "fits" && g({ accept: ["AIX:property_check_result"] }, ["AIX:property_check_result"]).ok);
+  const a = g({ accept: ["返信"] }, ["2段:estimate"]);
+  t("③ 番は約束（2段）・正解は 返信（#2254 の q580 の形）→ 通さない", !a.ok && a.kind === "stale" && a.why === REUSE_GOLD_JA && a.decided === null);
+  t("③ 番は 返信・正解は AIX と約束（q622 の形）→ 通さない", g({ accept: ["AIX:property_check_result", "2段:check"] }, ["返信"]).kind === "stale");
+  t("③ 正解が番の道を含んでも言ってはいけない側に当たれば通さない", g({ accept: ["返信", "2段:check"], mustNot: ["2段:check"] }, ["2段:check"]).kind === "stale");
+  t("③ 番の道のどれか1つを通せば通す（まとまりで2つの約束）", g({ accept: ["2段:pickup"] }, ["2段:check", "2段:pickup"]).kind === "fits");
+  const d = g({ accept: ["返信"], decisions: [{ kb: "abcd1234" }] }, ["2段:check"]);
+  t("③ 決めが元の正解は番の道と違っても通す（数える）", d.ok && d.kind === "decided" && d.decided === "decisions" && d.why === null);
+  t("③ この作りの問題は見ない（⑤ で今の決まりに正解を揃え直す）", g({ accept: ["返信"] }, ["2段:check"], true).kind === "own");
+  t("③ 番の道・問題が無い → 見きれない（通す）", g({ accept: ["返信"] }, []).kind === "unknown" && g(null, ["返信"]).kind === "unknown");
+  const cutOk = reuseCutCheckOf({ existingAt: at(3), row: row(), copyGoldAt: at(8) });
+  const sipOk = reuseSipCheckOf({ copy: null, prodRows: null, at: at(3), goldAt: at(8) });
+  const v1 = reuseVerdictOf({ own: false, cut: cutOk, sip: sipOk, gold: a, goldGate: true });
+  t("③ を入れた窓: 通さない他の作りの問題は断る（訳は③の字）", v1.refuse === REUSE_GOLD_JA && v1.whys.join() === REUSE_GOLD_JA);
+  const v2 = reuseVerdictOf({ own: false, cut: cutOk, sip: sipOk, gold: a, goldGate: false });
+  t("③ 今ある窓: 見るだけ（断らない・訳にも入れない）", v2.refuse === null && v2.whys.length === 0);
+  t("③ を入れた窓でも自分の問題・決めが元の正解は断らない", reuseVerdictOf({ own: true, cut: cutOk, sip: sipOk, gold: a, goldGate: true }).refuse === null && reuseVerdictOf({ own: false, cut: cutOk, sip: sipOk, gold: d, goldGate: true }).refuse === null);
+  t("③ を渡さない呼び方は今までと同じ（①②だけ）", reuseVerdictOf({ own: false, cut: cutOk, sip: sipOk }).refuse === null);
+  // 当ての口: 同じ番の近くに「通さない他の作り（近い）」と「通す他の作り（遠い）」→ 遠い方を使い回す。通す物が無ければ新しく作る側
+  const spec2 = [
+    { id: "q600", conv: CONV, at: at(3), accept: ["返信"] },
+    { id: "q601", conv: CONV, at: at(6), accept: ["2段:check"] },
+  ];
+  const items2 = [{ watchId: 7, conv: CONV, ats: [at(0), at(3)], intended: ["2段:check"] }];
+  const byId = new Map(spec2.map((s) => [s.id, s]));
+  const refuse = (it: (typeof items2)[number], s: { id: string }, own: boolean) => reuseVerdictOf({ own, cut: cutOk, sip: sipOk, gold: reuseGoldCheckOf({ own, spec: byId.get(s.id) ?? null, intended: it.intended }), goldGate: true }).refuse;
+  const asg2 = assignExisting(items2, spec2, () => false, undefined, { refuse });
+  t("③ 近い問題が通さなければ次に近い問題（通す物）を使い回す", asg2[0]?.id === "q601");
+  const asg3 = assignExisting(items2, spec2.slice(0, 1), () => false, undefined, { refuse });
+  t("③ 通す問題が無ければ新しく作る側（null）", asg3[0] === null);
+  const asg4 = assignExisting(items2, spec2.slice(0, 1), () => false, undefined, { refuse: (it, s, own) => reuseVerdictOf({ own, cut: cutOk, sip: sipOk, gold: reuseGoldCheckOf({ own, spec: byId.get(s.id) ?? null, intended: it.intended }), goldGate: false }).refuse });
+  t("③ 今ある窓は今までどおり近い問題を使い回す（並びが切れない）", asg4[0]?.id === "q600");
+}
+{
+  const base = { own: false, whys: [] as string[], refused: false, cutKind: "aligned" as const, sipProdHas: false };
+  const ev: ReuseEvent[] = [
+    { ...base, index: 0, id: "q580", whys: [REUSE_GOLD_JA], refused: true, gold: { kind: "stale", decided: null, gate: true, turnKind: "miss" } },
+    { ...base, index: 0, id: "q601", gold: { kind: "fits", decided: null, gate: true, turnKind: "miss" } },
+    { ...base, index: 1, id: "q652", gold: { kind: "decided", decided: "decisions", gate: true, turnKind: "guard" } },
+    { ...base, index: 2, id: "q666", gold: { kind: "decided", decided: "decisions", gate: true, turnKind: "miss" } },
+    { ...base, index: 3, id: "q700", own: true, gold: { kind: "own", decided: null, gate: true, turnKind: "miss" } },
+  ];
+  const tl = tallyReuse(ev, [{ id: "q601" }, { id: "q652" }, { id: "q666" }, { id: "q700" }]);
+  t("③ の数: 他の作りの候補 4（自分の問題は数えない）→ 通す1・決め2・通さない1＝断った1", tl.gold.gate === true && tl.gold.seen === 4 && tl.gold.fits === 1 && tl.gold.decided === 2 && tl.gold.stale === 1 && tl.gold.refused === 1 && tl.gold.watchOnly === 0 && tl.gold.decidedBy.decisions === 2);
+  t("③ の数: 通さない id・守りの番の決めの正解（守りにならない候補）", tl.gold.staleIds.join() === "q580" && tl.gold.guardDecidedIds.join() === "q652");
+  const lines = reuseGoldLines(tl.gold);
+  t("③ の行: 入れた窓は『この窓は入れる・断った』・守りの候補の行・会話の id を出さない", lines.length === 2 && lines[0].includes("この窓は入れる") && lines[0].includes("断った 1") && lines[0].includes(": q580") && lines[1].includes("q652") && lines.every((l) => !l.includes(CONV)));
+  t("③ の行は reuseTallyLines の後ろに付く", reuseTallyLines(tl).slice(-2).join("\n") === lines.join("\n"));
+  const watch = tallyReuse(ev.map((e) => ({ ...e, refused: false, whys: [], gold: e.gold ? { ...e.gold, gate: false } : null })), [null, null, null, null]);
+  t("③ 今ある窓: 通さない物は見るだけに数える（断った 0）", watch.gold.gate === false && watch.gold.stale === 1 && watch.gold.refused === 0 && watch.gold.watchOnly === 1 && reuseGoldLines(watch.gold)[0].includes("見るだけ＝断らない 1"));
+  t("③ を見ていない回は③の行を出さない", reuseGoldLines(tallyReuse([], []).gold).length === 0);
+}
+
 // ─── つながり（地図・台本・写しの行数が本当にコードにあるか） ───
 {
   const build = readFileSync(join(ROOT, "scripts/realmiss-table-build.ts"), "utf8");
   t("台本が関所を assignExisting に渡している", build.includes("assignExisting(asgItems, spec,") && build.includes("{ refuse }") && build.includes("reuseCutCheckOf(") && build.includes("reuseSipCheckOf("));
+  // ③: 窓の印は当てる前に読む（表のファイルを読むのは1回）・自分の問題（別の番の物も）は見ない・③を入れた窓に印を書く
+  t("台本の③: 窓の印を当てる前に読み、新しい窓だけ入れる", build.includes("reuseGoldGateOf({ on: reuseGoldOn(), prevWindow: prevTable.windows?.[windowKey] })") && build.split("const prevTable =").length === 2 && build.indexOf("const prevTable =") < build.indexOf("assignExisting(asgItems, spec,"));
+  t("台本の③: 判定に番の狙いの道を渡し、この作りの問題は見ない・印を窓に書く", build.includes("reuseGoldCheckOf({ own: own || isMine(specById.get(s.id)), spec: specTyped.get(s.id) ?? null, intended: reuseIntendedOf(meta) })") && build.includes("gold, goldGate })") && build.includes("...(goldGate ? { [REUSE_GOLD_WINDOW_FLAG]: true } : {})"));
   const g = TIME_SHIFT_BYPASS[0].guard;
   t("地図の関所が実在する", readFileSync(join(ROOT, g.file), "utf8").includes(`export function ${g.fn}(`) && readFileSync(join(ROOT, g.caller), "utf8").includes("reuseCheckOn()") && g.env === "REALMISS_REUSE_CHECK");
   const add = readFileSync(join(ROOT, "scripts/brain-exam-add.ts"), "utf8");
