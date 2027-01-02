@@ -113,6 +113,8 @@ import { worthGate, loadOffPass } from "./lib/exam-worth";
 import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
 import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
 import { nightZeroCostDue, nightZeroCostSteps, nightResultsMorningDue, nightResultsMorningArgs, nightResultsMorningSteps } from "./lib/exam-night-jobs";
+import { splitNightSteps, nightSideOn, nightSideLaneOnce, chainTimesRowOf, appendChainTimes, osFreeMb, pidAlive, nodeSideSpawn } from "./lib/night-side-lane"; // 2027-01-02 作業員W2: 晩の鎖の後ろの2段を試験と並べて流す
+import { setSyncHold, clearSyncHold } from "./lib/exam-worktree-sync"; // 2027-01-02 作業員W2: 並べる段が流れている間は作業ツリーを早送りしない印
 import { finalCheckReserveFor } from "./lib/final-check-auto"; // 2027-01-02 作業員W2（出口の鎖④・統括役 01/02）: 試験の OpenAI の晩の上限の中の最後の確かめの取り分（openaiAddGateOf の1か所で引く）
 import type { RealmissAutoMark, RealmissGateCounts, RealmissLeftPart } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）・12/31 #1918 ①
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
@@ -3002,6 +3004,13 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         const nzGate = !nz.due || jobEnvGate("晩の費用0の仕事", nz.key);
         const nzKeyOk = nzGate && (!nz.due || serviceKeyPresentOrNotify(null));
         if (nz.due && nzGate && !nzKeyOk && nightKeyWaitNoted !== nz.key) { nightKeyWaitNoted = nz.key; log(`  ⚠ 晩の費用0の仕事: DB の鍵が無いので流さずに待つ（${nz.key} の晩・.env.local に SUPABASE_SERVICE_ROLE_KEY を戻せば同じ晩のうちに流す）`); }
+        // 2027-01-02 作業員W2（統括役 01/02 15時台の頼み）: 鎖の後ろの2段（RAG の効きの数・全部の試験）は試験の材料を作らない＝試験と並べて流す
+        //   （scripts/lib/night-side-lane.ts・止める NIGHT_SIDE_LANE=off＝係の env か config.json の examEnv・起動し直さずに晩ごとに読む）。係に1つだけ作り、輪ごとに時計を見る
+        //   （起動し直しの後も控え night-out/<晩>/side-lane.json から続ける）
+        const sideLane = nightSideLaneOnce(() => ({ cacheRoot: examCacheRoot(), cwd: process.cwd(), env: { ...process.env, ...configExamEnv() }, pid: process.pid, log, now: () => Date.now(), freeMb: osFreeMb,
+          pace: async (script: string) => { const w = await paceNightDb(script); return { waitedMs: w.waitedMs, why: paceWhyOf(w) }; },
+          spawn: nodeSideSpawn, killTree, alive: pidAlive, saveOut: (dir: string, name: string, body: string) => { saveNightOut(dir, name, body); }, bodyOf: nightOutBodyOf,
+          hold: (on: boolean, h: { pid: number; untilMs: number; why: string }) => { if (on) setSyncHold(process.cwd(), h); else clearSyncHold(process.cwd(), h.pid); } }));
         if (nz.due && nzKeyOk) {
           mkdirSync(MARKS, { recursive: true });
           // 2026-11-29 作業員L: 起動の失敗で鍵を戻した晩は、その回数（tries）を持ち越す（3回で止める）
@@ -3014,7 +3023,9 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           // 2026-12-02 作業員L 2代目（統括役の頼み・D の報告「手の段の台本12本は画面に出すだけで残らない」）: 各段の stdout・stderr を <exam-cache>/night-out/<晩の日>/<段>.txt に（長い物は先頭と末尾・7日で消す）
           const outDir = nightOutDirOf(examCacheRoot(), nz.key), outUsed = new Set<string>();
           { const gone = pruneNightOut(examCacheRoot(), nz.key); if (gone.length) log(`  晩の段の出力: 7日より古い ${gone.length}晩を消した`); }
-          for (const st of nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`))) {
+          const nzEnv = { ...process.env, ...configExamEnv() };
+          const nzSplit = splitNightSteps(nightZeroCostSteps(join(MARKS, `route-progress-60d-${nz.key}.json`)), nzEnv), nzT0 = Date.now();
+          for (const st of nzSplit.chain) {
             { const w = await paceNightDb(st.args[0]); if (w.waitedMs) log(`  DB の読みの区切り待ち ${Math.round(w.waitedMs / 1000)}秒（${paceWhyOf(w)}）→ ${st.name}`); }
             const t0 = Date.now();
             // 2026-11-25 作業員A: shell: true は空白の入った引数（置き場の道筋「竹内 悠馬」）を2つに割る＝--json= の書き先が壊れて落ちた（11/25 22:03 の2つ）。空白のある引数は引用符で包む
@@ -3030,7 +3041,12 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
             if (tries < 3) { writeFileSync(nzFile, JSON.stringify({ key: null, released: nz.key, tries, at: new Date().toISOString(), why: `起動に失敗 ${spawnFails}本` })); log(`  晩の費用0の仕事: 起動に失敗 ${spawnFails}本＝晩の鍵 ${nz.key} を戻した（次の回で流し直す・${tries}回目）`); }
             else log(`  ⚠ 晩の費用0の仕事: 起動に失敗 ${spawnFails}本が ${tries} 回続いた＝この晩は流さない（統括役へ）`);
           }
+          // 2027-01-02 作業員W2: 鎖の同期の部分（試験を待たせる部分）の分を毎晩1行（流れの点検 night_chain_minutes・線 150分）→ 並べる段を始める
+          //   （起動の失敗で晩の鍵を戻した回は始めない＝流し直しの回の後で始める）
+          appendChainTimes(MARKS, chainTimesRowOf({ key: nz.key, startMs: nzT0, endMs: Date.now(), steps: nzSplit.chain.length, side: nzSplit.side.map((x) => x.name), on: nightSideOn(nzEnv) }));
+          if (readJson<{ key?: string | null } | null>(nzFile, null)?.key === nz.key) await sideLane.begin(nz.key, nzSplit.side, outUsed, nzSplit.missing);
         }
+        void sideLane.tick();
         // 2026-11-21 作業員N（統括役の確かめ: quality_daily に growth:*・core:*・found:* が1行も無かった＝毎朝の1枚を流す所が無かった）:
         //   self-improve --write（全部・LLM なし）を JST 6:30〜8:59 に1日1回（流せなかった日は 22時以降）。失敗しても試験は止めない
         const siFile = join(MARKS, "self-improve-last.json");
@@ -3095,6 +3111,8 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           const first = String(r.stdout ?? "").trim().split(/\r?\n/).find((x) => x.startsWith("書いた:")) ?? "";
           log(`毎朝の1枚（self-improve --write・${si.tryNo}回目）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）${si.tryNo < SELF_IMPROVE_MAX_TRIES ? `・${SELF_IMPROVE_RETRY_GAP_MIN}分後に同じ日の窓でもう1回流す` : "・今日は2回落ちた＝もう流さない（統括役へ）"}`}・${Math.round((Date.now() - t0) / 1000)}秒・${first.slice(0, 160)}${errLine ? `・訳: ${errLine.slice(0, 120)}` : ""}`);
         }
+        // 2027-01-02 作業員W2（晩の並べる段）: 頭の段が空きメモリ待ちで「試験を止めて待つ」の間は新しい試験を取らない（最長30分・輪の合間は下限で始める・止めない NIGHT_SIDE_HOLD=off）
+        if (await sideLane.beforePick()) { await new Promise((r) => setTimeout(r, 60_000)); continue; }
       }
       const isRemoteJob = (x: ExamJob) => x.runner === "tsc-remote" || (x.runner === "tsc" && process.env.EXAM_TSC_LOCAL !== "on") || (x.runner === "cmd" && !!x.readOnly);
       // 読むだけの依頼は2つ目の流す役だけが流す（試験の列を止めない・試験の列の先頭の扱いにもしない）

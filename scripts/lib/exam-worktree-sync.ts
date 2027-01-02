@@ -5,7 +5,8 @@
 //   ・未コミットの変更（追跡しているファイル）があれば合わせずに止めて知らせる。memory/ の md だけの変更は早送りで合わさる時だけ合わせる
 //   ・早送り（--ff-only）だけ。できなければ止めて知らせる。止める: EXAM_WORKTREE_SYNC=off
 import { execFileSync } from "node:child_process";
-import { basename } from "node:path";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, isAbsolute, join } from "node:path";
 
 export type SyncDecision = { action: "skip"; why: string } | { action: "stop"; why: string } | { action: "merge"; behind: number; memoryOnlyDirty: boolean };
 
@@ -50,6 +51,10 @@ export function syncExamWorktree(cwd: string, env: Record<string, string | undef
   const d = decideSync({ enabled, isExamWorktree: isExam, behind, porcelain });
   if (d.action === "skip") return { ok: true, line: "" };
   if (d.action === "stop") return { ok: false, line: `作業ツリーが origin/main より ${behind}個古いが、${d.why}＝合わせずに止める（前と今のコードの版がずれる）` };
+  // 2027-01-02 作業員W2（晩の並べる段・scripts/lib/night-side-lane.ts）: 同じ作業ツリーで晩の段（RAG の効きの数・全部の試験）が試験と並んで流れている間は早送りしない
+  //   （全部の試験は40分の間に1本ずつ子を起こし、その時の作業ツリーのファイルを読む＝途中で早送りすると前と後の版が混ざる・書き換えの最中の子は半分のファイルを読む）。
+  //   印は作業ツリーの git の置き場（git status に出ない）・持ち主の子が生きていて期限の前だけ効く。依頼は今の版のまま流す（fetch に失敗した時と同じ扱い）。止める EXAM_SYNC_SIDE_HOLD=off
+  { const hw = syncHoldNow(cwd, env); if (hw) return { ok: true, line: `作業ツリーは origin/main より ${behind}個古いが、${hw}＝早送りを待つ（今の版のまま流す・止める EXAM_SYNC_SIDE_HOLD=off）` }; }
   try { g(["merge", "--ff-only", "-q", "origin/main"]); } catch (e) { return { ok: false, line: `作業ツリーを早送りで合わせられない（${String(e).slice(0, 160)}）＝止める` }; }
   const head = (() => { try { return g(["rev-parse", "--short", "HEAD"]).trim(); } catch { return "?"; } })();
   return { ok: true, line: `作業ツリーを origin/main に合わせた（${behind}個進めて ${head}${d.memoryOnlyDirty ? "・memory/ の未コミットの md はそのまま" : ""}）` };
@@ -119,4 +124,47 @@ export function queuePairPin(i: { waiting: ReadonlyArray<{ label: string; cwd?: 
 /** 作業ツリーの HEAD（全部の sha・読めなければ null） */
 export function headOfCwd(cwd: string): string | null {
   try { return execFileSync("git", ["-C", cwd, "rev-parse", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || null; } catch { return null; }
+}
+
+// ─── 早送りを待たせる印（2027-01-02 作業員W2・晩の並べる段） ─────────────────────────────
+export const SYNC_HOLD_FILE = "exam-sync-hold.json";
+export type SyncHold = { pid: number; at: string; untilAt: string; why: string };
+/** 純: 印が今効いているか。持ち主（pid）が生きていて期限（untilAt）の前なら訳、そうでなければ null（Windows は pid を使い回す＝期限で切る） */
+export function syncHoldWhy(h: Partial<SyncHold> | null, nowMs: number, alive: (pid: number) => boolean): string | null {
+  if (!h) return null;
+  const until = Date.parse(String(h.untilAt ?? ""));
+  if (!Number.isFinite(until) || nowMs >= until) return null;
+  const pid = Number(h.pid);
+  if (!Number.isFinite(pid) || pid <= 0 || !alive(pid)) return null;
+  return String(h.why ?? "").trim().slice(0, 160) || "早送りを待つ印";
+}
+const pidAliveSync = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
+/** 印の道（作業ツリーの git の置き場・git rev-parse --git-path）。読めなければ null */
+export function syncHoldPathOf(cwd: string): string | null {
+  try {
+    const out = execFileSync("git", ["-C", cwd, "rev-parse", "--git-path", SYNC_HOLD_FILE], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
+    return out ? (isAbsolute(out) ? out : join(cwd, out)) : null;
+  } catch { return null; }
+}
+/** 今効いている印の訳（無い・切れた・止めた時は null）。syncExamWorktree が早送りの直前に見る */
+export function syncHoldNow(cwd: string, env: Record<string, string | undefined> = process.env, nowMs = Date.now()): string | null {
+  if (String(env.EXAM_SYNC_SIDE_HOLD ?? "").trim().toLowerCase() === "off") return null;
+  const p = syncHoldPathOf(cwd);
+  if (!p || !existsSync(p)) return null;
+  try { return syncHoldWhy(JSON.parse(readFileSync(p, "utf8")) as Partial<SyncHold>, nowMs, pidAliveSync); } catch { return null; }
+}
+/** 印を置く（副作用）。pid＝作業ツリーを読む子・untilAt＝段の上限＋猶予 */
+export function setSyncHold(cwd: string, h: { pid: number; untilMs: number; why: string }, nowMs = Date.now()): boolean {
+  const p = syncHoldPathOf(cwd);
+  if (!p) return false;
+  try { writeFileSync(p, JSON.stringify({ pid: h.pid, at: new Date(nowMs).toISOString(), untilAt: new Date(h.untilMs).toISOString(), why: h.why } satisfies SyncHold)); return true; } catch { return false; }
+}
+/** 印を外す（副作用）。pid を渡した時は、その pid の印だけ外す（別の子の印は残す） */
+export function clearSyncHold(cwd: string, pid?: number): void {
+  const p = syncHoldPathOf(cwd);
+  if (!p || !existsSync(p)) return;
+  try {
+    if (pid != null) { const h = JSON.parse(readFileSync(p, "utf8")) as Partial<SyncHold>; if (Number(h.pid) !== pid) return; }
+    unlinkSync(p);
+  } catch { /* 外せなくても期限で切れる */ }
 }

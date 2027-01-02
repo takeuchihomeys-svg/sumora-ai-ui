@@ -41,6 +41,7 @@ import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; 
 import { exitChainFlowRows, type ExitChainFacts } from "./exit-chain-watch"; // 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数（作ったまま off → 試験 → 自動で on）
 import { missLearnFlowRows, type MissLearnFacts } from "./miss-learn-loop"; // 2027-01-02 作業員W1（#2293・KB 599027c6）: 外れから学ぶ輪の手ごとに前の晩に動いたか
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
+import { nightChainVerdict, NIGHT_CHAIN_LINE_MIN, type ChainTimesRow } from "./night-chain-times"; // 2027-01-02 作業員W2: 晩の鎖の試験を待たせる部分の分
 import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
 import { examGuardVerdict, type ExamGuardFact } from "./exam-guard-kinds"; // 2026-12-24 W2（#1587 の足し）
 import { examSpareVerdict, SPARE_WATCH_HOURS, type ExamSpareFact } from "./exam-openai-spare"; // 2026-12-25 W2（#1680・KB 061d883d）
@@ -121,6 +122,8 @@ export type FlowFacts = {
   ownerPointers: { receivedOld: number; oldestReceivedAt: string | null; created7d: number; kbDecisions7d: number } | null;
   /** 係が晩の初めに流す費用0の仕事の、最後の晩の出力（exam-cache/night-out/<晩>/<台本>.txt）の数え（nightOutTally）。night は晩の鍵（晩の始まりの JST の日）。置き場を読めなければ null */
   nightJobs: ({ night: string | null; chain?: NightChainFact | null } & NightOutTally) | null;
+  /** 2027-01-02 作業員W2: 係が晩ごとに書く鎖の同期の部分の分（conductor-marks/night-chain-times.jsonl）。undefined＝集めていない前の形・null＝読めなかった */
+  nightChainTimes?: ChainTimesRow[] | null;
   /** 係と台本が読む .env.local に DB の鍵（SUPABASE_SERVICE_ROLE_KEY）の行があるか（中身は読み出さない）。読めなければ null */
   envKeys: Array<{ where: string; exists: boolean; hasKey: boolean }> | null;
   /** 拡張が押せなかった駅・言葉の学び（KB 1c8fe0f8）: servedBad＝本番の配る口（GET /api/station-map）が今配っている駅でない行の数（読めなければ null）・
@@ -1434,6 +1437,21 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
         return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本・鎖は最後まで流れた（名簿 ${c.expected}本中 ${c.have}本${gapNote}）${n.otherFailed.length ? `（落ち: ${head(n.otherFailed, 3)}）` : ""}` };
       }
       return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本${n.otherFailed.length ? `（${head(n.otherFailed, 3)}）` : ""}` };
+    },
+  },
+  {
+    // 2027-01-02 作業員W2（統括役 01/02 15時台の頼み「晩の試験の1本目が始まった時刻か鎖の合計の分を毎日の数にして、線を越えたら赤」）: 鎖は試験と同じ係の輪で
+    //   1本ずつ流れ、その間は試験が1本も始まらない（01/01 は 22:12〜01:24 の192分・試験の1本目 01:45）。後ろの2段を試験と並べた後の「試験を待たせる部分」を
+    //   係が毎晩1行書く（scripts/lib/night-chain-times.ts の線の訳: 12/28〜01/01 は 99〜123分・段は毎晩 1〜3本ずつ増える）
+    id: "night_chain_minutes",
+    label: "晩の費用0の仕事の鎖の試験を待たせる部分が線の分より短い（晩の試験の1本目が遅れない）",
+    must: `一番新しい晩の鎖の同期の部分（始まりから係が試験を流せるようになるまで・conductor-marks/night-chain-times.jsonl）が ${NIGHT_CHAIN_LINE_MIN}分未満`,
+    owner: "統括役",
+    next: "night-out/<晩>/*.txt の「終わりの番号: N・N秒」で長い段を見る。試験の材料を作らない段なら scripts/lib/night-side-lane.ts の NIGHT_SIDE_SPECS に足して試験と並べる（並べる段の出力を読む段が後ろに無いことを sideAfterChain の試験で確かめる）。材料を作る段は段の中を速くする。控えの mode が chain なら NIGHT_SIDE_LANE=off になっていないかを見る",
+    judge: (f) => {
+      if (f.nightChainTimes === undefined) return { state: "ok", why: "鎖の時間の控えを集めていない（前の形の事実）" };
+      if (f.nightChainTimes === null) return { state: "unknown", why: "鎖の時間の控えを読めなかった（このPCでない？）" };
+      return nightChainVerdict(f.nightChainTimes);
     },
   },
   {
