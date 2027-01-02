@@ -303,7 +303,7 @@ export function solveBlockedOfLog(text: string): SolveBlocked {
 /** 問題の止めた名札（並べて重ねない）。記録の無い回は null（行に欄を持たない） */
 export const solveBlockedTagsOf = (b: SolveBlocked, id: string): string[] | null => (b.has ? Object.keys(b.byProblem[id] ?? {}).sort() : null);
 /** 書いた行に揃える印（どれも問題 id から・渡さない欄は触らない）。matMissNames と blocked の null は「欄を持たない」 */
-export type SolveRemark = { matMiss?: (id: string) => number; matMissNames?: (id: string) => string[] | null; blocked?: (id: string) => string[] | null };
+export type SolveRemark = { matMiss?: (id: string) => number; matMissNames?: (id: string) => string[] | null; blocked?: (id: string) => string[] | null; m8?: (id: string) => boolean };
 /**
  * もう書いた行に印を付け直す（純関数・solves.jsonl の文）。番の表と同じ晩・同じ送り先で、番の表の番の行だけ、渡した欄（材料の欠け matMiss・欠けた読みの名 matMissNames・止めた名札 blocked）を問題 id から揃える。
  *   ほかの行と読めない行は文のまま残す（並びも同じ）・2回流しても変わらない（changed 0）。null の欄は消す（記録に名が無い＝欄を持たない）
@@ -331,8 +331,10 @@ export function remarkSolveLines(text: string, run: Pick<SolveRun, "night" | "it
       const v = f(id);
       if (v == null) delete next[k]; else next[k] = v;
     }
+    // 2027-01-02 作業員W2（#2247）: 本番の M8 と同じ番の印（true の時だけ持つ・false は欄を消す）
+    if (fields.m8) { if (fields.m8(id)) next.m8 = true; else delete next.m8; }
     const same = (k: string) => JSON.stringify(row[k]) === JSON.stringify(next[k]);
-    if (same("matMiss") && same("matMissNames") && same("blocked")) return line;
+    if (same("matMiss") && same("matMissNames") && same("blocked") && same("m8")) return line;
     changed++;
     return JSON.stringify(next);
   });
@@ -349,7 +351,7 @@ const optList = <K extends "matMissNames" | "blocked">(k: K, v: string[] | null)
  *   1行も無い回は欄を持たない＝記録なし）。goldShapeOf を渡すと正解に竹内さんの組（gold.shape・gold.move・gold.shapeKey＝表の本線の行・写しの台本がお客様の束の最初の通で結ぶ）。行に custAt（番の表の値）。
  *   結果の無い番のうち写しが no_burst の番は「外した」（今夜の係から外した・#2247 イ）・ほかは「結果が無い」
  */
-export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null; goldShapeOf?: ((it: SolveRunItem) => SolveGoldShape) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
+export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>, o: { staffTextOf: (id: string) => string | null; usdOf: (id: string) => number | null; existing?: ReadonlyArray<Pick<SolveRow, "key" | "night" | "provider">>; nowIso: string; matMissOf?: ((id: string) => number) | null; matMissNamesOf?: ((id: string) => string[] | null) | null; blockedOf?: ((id: string) => string[] | null) | null; goldShapeOf?: ((it: SolveRunItem) => SolveGoldShape) | null; m8Of?: ((id: string) => boolean) | null }): { rows: SolveRow[]; skip: Record<string, number>; text: Record<string, number> } {
   const skip: Record<string, number> = {}, text: Record<string, number> = {};
   const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
   const provider = rowProviderOf(run);
@@ -381,6 +383,7 @@ export function solveRowsOf(run: SolveRun, results: ReadonlyArray<SolveResultIn>
       usd: o.usdOf(it.id), model: provider === "openai" ? `openai:${String(r.profiles?.brain ?? "?")}` : r.model ?? null, provider,
       ...(o.matMissOf ? { matMiss: o.matMissOf(it.id) } : {}),
       ...optList("matMissNames", o.matMissNamesOf?.(it.id) ?? null), ...optList("blocked", o.blockedOf?.(it.id) ?? null),
+      ...(o.m8Of?.(it.id) ? { m8: true } : {}),
     });
     have.add(it.key);
   }

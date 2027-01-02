@@ -534,8 +534,8 @@ t("台本の配線（構造・止めた名札）: --collect が <label>.blocked.
   const col = src.slice(src.indexOf("async function collect()"), src.indexOf("/** 番の表の送り先"));
   const why = (c: string): string | null => {
     const js = c.indexOf("`${run.label}.blocked.json`"), lg = c.indexOf("`${run.label}.out.log`"), fb = c.indexOf("if (!blk.has)");
-    const rows = c.indexOf("matMissNamesOf: mm.named ? mm.names : null, blockedOf });"), rm = c.indexOf("...(blockedOf ? { blocked: blockedOf } : {})");
-    const rmNames = c.indexOf("...(mm.named ? { matMissNames: mm.names } : {})"), gate = c.indexOf("if ((mm.has || blk.has) && existsSync(sf))");
+    const rows = c.indexOf("matMissNamesOf: mm.named ? mm.names : null, blockedOf, m8Of });"), rm = c.indexOf("...(blockedOf ? { blocked: blockedOf } : {})");
+    const rmNames = c.indexOf("...(mm.named ? { matMissNames: mm.names } : {})"), gate = c.indexOf("if (existsSync(sf)) {"); // 2027-01-02 作業員W2（#2247）: M8 の印も揃えるので、欠け・名札の記録の無い回も付け直す（印の無い欄は触らない）
     if (js < 0) return "blocked.json を読んでいない";
     if (lg < 0 || fb < 0 || !(js < fb && fb < lg)) return "係の口のログは blocked.json の無い時だけ";
     if (rows < 0) return "新しい行に名札を付けていない";
@@ -549,7 +549,7 @@ t("台本の配線（構造・止めた名札）: --collect が <label>.blocked.
   assert.match(String(why(col.split("`${run.label}.blocked.json`").join("`${run.label}.x.json`"))), /blocked\.json を読んでいない/);
   assert.match(String(why(col.replace("if (!blk.has)", "if (true)"))), /無い時だけ/);
   assert.match(String(why(col.replace("...(blockedOf ? { blocked: blockedOf } : {})", ""))), /付け直しに名札/);
-  assert.match(String(why(col.replace("if ((mm.has || blk.has) && existsSync(sf))", "if (mm.has && existsSync(sf))"))), /名札だけの記録/);
+  assert.match(String(why(col.replace("if (existsSync(sf)) {", "if (mm.has && existsSync(sf)) {"))), /名札だけの記録/);
 });
 
 // 2027-01-01 統括役（#2247・KB 84c4a643 動線を整える）: 竹内さんの足しの env を積む1行に写す・1行を置き場にも残す

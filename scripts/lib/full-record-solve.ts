@@ -223,6 +223,38 @@ export function solveTwoStageFulfilled(goldKind: string | null | undefined, code
   return codes.some((c) => { if (!c.startsWith("2段:")) return false; const re = SOLVE_TWO_STAGE_FULFILS[c.slice(3).split("/")[0]]; return !!re && re.test(goldKind); });
 }
 
+/**
+ * 2027-01-02 作業員W2（#2247・統括役 01/02 11時台「④は M8 と同じ条件の番だけ外す・それ以外は今のまま外れ・20分の線は作らない」）:
+ *   本番の見張りの M8（app/lib/line-watch-judge の「AI は返信」の中・LINE_WATCH_MEASURE_V11・promise_fulfilment_only＝数えない na）と同じ条件の番は、解き直しでも数えない。
+ *   理解の書面（CLAUDE.md 8）: ① 形＝分かれ道。本番の「AI は返信」の順（2段の約束を果たした two_stage_fulfilled が先 → M8 → 外れ）と同じ順で当てる。
+ *   ② 前提＝本番の3つの条件: この番にスタッフの文が無い・押したのは結果の AIX だけ（RESULT_AIX_PROMISE の種類）・その約束が会話（番の4日前〜最後のお客様の発言）にある。
+ *      解き直しの入口は問題の置き場の staffText（最初の送信から30分・AIX の文は頭に【AIX】）と context（番より前の通・ago は分）と customer。
+ *      本番の返事のまとまり（10分の間・30分まで）と押した AIX の全部は問題に無い＝30分の窓と正解の AIX の種類1つで当てる（ずれは注のとおり）。
+ *   ③ 入れ物＝行の欄 m8（true の時だけ持つ）。行にする所（--collect）が問題の置き場から付け、書いた行は印の付け直し（remarkSolveLines）で揃える。
+ *   ④ 言い直し: 本番が数えない番は、解き直しでも数えない。M8 に当たらない番（前の約束が会話に無い押し・お礼の後に時間がたってからの押し）は外れのまま。
+ *   字は本番と同じ（変える時は line-watch-judge と一緒に・試験 full-record-solve-m8 が字を比べて止める）。EXAM_SOLVE_M8=off で今までの数え
+ */
+export const SOLVE_M8_RESULT_AIX_PROMISE: Readonly<Record<string, RegExp>> = {
+  property_check_result: /募集状況[^。\n！!]{0,12}確認させて|確認出来次第|確認でき次第/,
+  estimate_sheet: /御?見積(?:書|り書)[^。\n！!]{0,20}(?:お送り|作成)/,
+  property_send: /ピックアップ[^。\n！!]{0,12}(?:お送り|させて)/,
+  property_recommendation: /ピックアップ[^。\n！!]{0,12}(?:お送り|させて)/,
+};
+export const solveM8On = (env: Record<string, string | undefined> = process.env) => (env.EXAM_SOLVE_M8 ?? "").trim().toLowerCase() !== "off";
+/** 本番の窓（番の4日前から）と同じ長さ（分） */
+export const SOLVE_M8_GROUND_MIN = 4 * 1440;
+export type SolveM8Problem = { staffText?: string | null; context?: ReadonlyArray<{ t?: string | null; ago?: number | null }> | null; customer?: string | null };
+/** 本番の M8 と同じ条件の番か（問題の置き場の1問と正解の AIX の種類から・純関数） */
+export function solveM8Of(p: SolveM8Problem | null | undefined, goldKind: string | null | undefined): boolean {
+  if (!p || !goldKind) return false;
+  const re = SOLVE_M8_RESULT_AIX_PROMISE[goldKind];
+  if (!re) return false;
+  // この番にスタッフの文が無い（staffText の区切り「―」ごとに、AIX の文＝頭に【AIX】でない物が1つも無い）
+  if (String(p.staffText ?? "").split("\n―\n").some((s) => s.trim() && !s.startsWith("【AIX】"))) return false;
+  const ground = [...(p.context ?? []).filter((c) => Number(c.ago ?? 0) <= SOLVE_M8_GROUND_MIN).map((c) => String(c.t ?? "")), String(p.customer ?? "")].join("\n");
+  return re.test(ground);
+}
+
 export type SolveItem = "route" | "kind" | "aim" | "text";
 export const SOLVE_ITEMS: readonly SolveItem[] = ["route", "kind", "aim", "text"];
 export const SOLVE_ITEM_NOTE: Readonly<Record<SolveItem, string>> = { route: "返信か AIX か", kind: "種類", aim: "めがけた所", text: "文" };
@@ -271,6 +303,8 @@ export type SolveRow = {
   /** 2026-12-27 作業員W2（#1835・統括役 12/27 08:5x の決め「止まった段に頼る物差しだけ数えから外す」）: 試験の歯止めで止めた呼び出しの名札（その問題で止まった物・並べて重ねない）。
    *  []＝記録があって止まりなし・無い／null＝記録なし（今までの行）。数えない物差しは solveBlockedItemsOf（ブレインの答えが出ている番は 返信か AIX か に数える） */
   blocked?: string[] | null;
+  /** 2027-01-02 作業員W2（#2247）: 本番の見張りの M8 と同じ条件の番（solveM8Of・true の時だけ持つ）。ブレインが返信の道で外れた時は数えない（agreeOfRow） */
+  m8?: boolean | null;
 };
 /** 材料が欠けた答えの行か（matMiss が 1 以上）。数でない・0 以下・無い＝欠けていない（記録なしも含む） */
 export const solveRowMatMissed = (r: { matMiss?: unknown } | null | undefined): boolean => { const v = Number(r?.matMiss); return Number.isFinite(v) && v > 0; };
@@ -325,6 +359,8 @@ export function latestSolvedOf(rows: ReadonlyArray<SolveRow>): Map<string, Solve
 /** 行の一致（止めた名札があれば、止まった段に頼る物差しを null＝測れない にする・solveBlockedItemsOf） */
 export const agreeOfRow = (r: SolveRow): SolveAgree => {
   const a = solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text });
+  // 本番の「AI は返信」の順: 2段の約束を果たした番（solveAgreeOf の中で合い）→ M8 と同じ番は数えない（na）→ 外れ。ブレインが AIX の道なら route は合い（種類で比べる）＝M8 は当てない
+  if (r.m8 === true && a.route === false && solveM8On()) return { route: null, kind: null, aim: null, text: null };
   if (!r.blocked?.length) return a;
   const ex = solveBlockedItemsOf(r.blocked);
   return { route: ex.has("route") ? null : a.route, kind: ex.has("kind") ? null : a.kind, aim: ex.has("aim") ? null : a.aim, text: ex.has("text") ? null : a.text };
