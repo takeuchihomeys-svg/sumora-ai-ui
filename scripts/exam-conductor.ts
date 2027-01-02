@@ -2159,6 +2159,36 @@ async function reviewAfterExam(j: ExamJob & { file: string }): Promise<void> {
   } catch (e) { log(`  振り返りの1枚: 流せなかった（${e instanceof Error ? e.message : String(e)}）・係は続ける`); }
 }
 
+/**
+ * 2027-01-02 作業員W1（台帳 #1915・統括役 01/02「係が両方の脚の後に採点の dry を自分で回す口も作ってください（人の手で止まらないように）」）:
+ *   第2の竹内の考えの試験の脚（thx<計画>-off／-r<n>）が済むたびに、off と on の組がそろったら採点と予想の行を dry で1回ずつ回す
+ *   （scripts/lib/thought-exam-auto.ts・読むだけ・LLM 0・--write なし）。台本と答案は脚の作業ツリーの物（同じ sha の写し）・控えは results/<on>.thought-score.dry.txt。
+ *   落ちても・時間切れでも係は止めない。止める EXAM_THOUGHT_SCORE_AUTO=off
+ */
+async function thoughtScoreAfterExam(j: ExamJob & { file: string }): Promise<void> {
+  try {
+    const ta = await import("./lib/thought-exam-auto");
+    const leg = ta.thoughtLegOf(j.label);
+    if (!leg || !ta.thoughtAutoOn(process.env)) return;
+    const planDir = join(examCacheRoot(), "thought-exam", leg.plan);
+    const runs = existsSync(planDir) ? readdirSync(planDir).map((f) => /^run-(\d+)\.manifest\.json$/.exec(f)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1])) : [];
+    if (!runs.length) { log(`  考えの試験の採点（#1915）: 計画の控えが無い（thought-exam/${leg.plan}）・回さない`); return; }
+    const doneOk = (l: string) => ta.legDoneOk(readJson<{ codes?: Array<number | null> }>(join(RES, `${l}.json`), {}));
+    const pairs = ta.thoughtPairsReady(j.label, doneOk, runs, (on) => existsSync(join(RES, ta.thoughtScoreDryFile(on))));
+    for (const p of pairs) {
+      const t0 = Date.now();
+      const run = (argv: string[]) => spawnSyncBeat("npx", argv, { cwd: j.cwd, encoding: "utf8", shell: true, timeout: ta.THOUGHT_AUTO_TIMEOUT_MS });
+      const s = run(ta.thoughtScoreArgv(p, planDir));
+      writeFileSync(join(RES, ta.thoughtScoreDryFile(p.on)), `${String(s.stdout ?? "")}\n${String(s.stderr ?? "")}`);
+      const pr = run(ta.thoughtPredictArgv(p, planDir));
+      writeFileSync(join(RES, ta.thoughtPredictDryFile(p.on)), `${String(pr.stdout ?? "")}\n${String(pr.stderr ?? "")}`);
+      const line = ta.thoughtAutoLineOf(p, { score: s.status, predict: pr.status, sec: Math.round((Date.now() - t0) / 1000) });
+      log(`  ${line}`);
+      try { appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to: j.notify ?? "main", owner: j.owner, label: j.label, msg: line }) + "\n"); } catch { /* 知らせを書けなくても止めない */ }
+    }
+  } catch (e) { log(`  考えの試験の採点（#1915）: 流せなかった（${e instanceof Error ? e.message : String(e)}）・係は続ける`); }
+}
+
 async function runJob(j: ExamJob & { file: string }): Promise<void> {
   if (j.runner === "tsc" && process.env.EXAM_TSC_LOCAL === "on") return runTscJob(j);
   if (j.runner === "tsc-remote" || j.runner === "tsc") { // 古い依頼の tsc も手元でなくリモートで（EXAM_TSC_LOCAL=on の時だけ手元） // 2026-12-08 作業員C: 2つのレーンが同じ作業ツリーを同時に上げない（.vercelignore を置いて消すので重なると壊れる）
@@ -3056,6 +3086,7 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       if (dsRun) dsRun.endMs = Date.now();
       nearResolveHook(picked, "after");
       if (!REMOTE_ONLY && isExamJob(picked)) await reviewAfterExam(picked); // 2026-12-30 統括役（#2079）: 試験の後に振り返りの1枚（読むだけ・止める EXAM_REVIEW_AUTO=off）
+      if (!REMOTE_ONLY) await thoughtScoreAfterExam(picked); // 2027-01-02 作業員W1（#1915）: 考えの試験の両方の脚の後に採点と予想の行を dry（読むだけ・止める EXAM_THOUGHT_SCORE_AUTO=off）
       if (flag("once")) return;
     }
   }
