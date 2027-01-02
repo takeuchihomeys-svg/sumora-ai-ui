@@ -104,6 +104,8 @@ const GREEN_EXIT_CHAIN: NonNullable<FlowFacts["exitChain"]> = {
   offWeekAgo: null, hold: null, ones: { last36h: 4, waiting: 0 }, judge: { day: "2026-12-23", read: 4, dropped: 0 }, autoOn: [{ day: "2026-12-23", sw: "A_SW" }],
   // 2027-01-02 作業員W2（#2233）: 試験のブレインが前の晩に外れを読んで控えを書いた形（仲間の行 exam_brain_used も緑）
   brainFrom: "2026-12-20", brain: { nights: [{ night: "2026-12-22", mode: "on", misses: 30, carried: 0, failed: 0, rank: ["A_SW"], headChars: 100 }], broken: [], blocked: [], score: null },
+  // 2027-01-02 統括役（KB b3532808）: 外れの問題集が前の晩に控えを書いた形（仲間の行 miss_cover も緑）
+  coverFrom: "2026-12-20", cover: [{ night: "2026-12-22", n: 18, fixed: 2, trying: 9, idle: [], asks: 1, reopened: 0 }],
 };
 const green: FlowFacts = {
   nowMs: NOW,

@@ -12,6 +12,9 @@
 //   ①計画の晩に1本だけの組を積んだのに控えが無い（前の晩の控えで並べた晩も＝その晩の外れを読んでいない） ②控えは on なのに積んだ組が1本も並び（rank）に無い
 //   ③外れを1番も読まない晩（控えの無い晩も）が2晩続く ④控えは on なのに積んだ回が控え無しで並べた（計画の控えの runs[].brain.night が空）。
 //   止まり（直ると読んだのに計画の行が後の関所 gate で止まる物）は3本から行に名を出す（赤にしない）。
+// 2027-01-02 統括役（KB b3532808・竹内さん 01/02 18時台「試験で外したことは…問題集のようにして…根本的原因を改善して反映した後にももう一回試す」「根本的な部分で分からへんところとかあったら俺に聞く」）:
+//   鎖の最初と最後に「外れの問題集」の手を足す（外れた番 → 問題 → 直す行 → 反映 → もう一度試す → 直った）。控え exam-brain/cover-<晩>.json（scripts/lib/miss-cover-run.ts）。
+//   仲間の行 miss_cover と、出口の数の行の「切れた手: 外れの問題集」。赤は2つ: ①終わった晩の控えが無い ②直す行も竹内さんへの問いも動いていない番が2晩続けて残っている。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { blockedPicksOf, PICK_DIR, type PickFile } from "./exam-pick";
@@ -37,6 +40,8 @@ export const EXAM_BRAIN_EMPTY_NIGHTS = 2;
 export const EXAM_BRAIN_BLOCKED_SHOW = 3;
 /** 読む控えの晩の数 */
 const EXAM_BRAIN_KEEP = 7;
+/** 外れの問題集の控えを書き始める晩（この次の朝9時から判定する・束がずれたらここもずらす） */
+export const MISS_COVER_FROM_NIGHT = "2027-01-02";
 const H = 3_600_000, D = 86_400_000;
 
 export type ExitChainPlan = {
@@ -55,7 +60,10 @@ export type ExamBrainFacts = {
   /** 計画の晩の控えで、直ると読んだのに後の関所で止まっている物（exam-pick.blockedPicksOf・点の順） */ blocked: Array<{ sw: string; score: number }>;
   /** 一番新しい朝の答え合わせ（exam-brain/score-<晩>.json） */ score: { night: string; n: number; hit: number } | null;
 };
+/** 外れの問題集の控え1晩分の数（番の番号と数だけ） */
+export type MissCoverNight = { night: string; /** 竹内さんとの一致の外れの番 */ n: number; /** 今の本番の形で当たる（直った見込み） */ fixed: number; /** 人の手を待たずに今夜も試す番（作ってある・揺れ・まだ流していない） */ trying: number; /** 手が止まっている番の番号 */ idle: number[]; /** 竹内さんに聞く番（まだ聞いていない） */ asks: number; /** 反映した後も外れて開け直した行 */ reopened: number };
 export type ExitChainFacts = {
+  /** 外れの問題集の控え（古い順・直近3晩・readExitChainFiles が読む・無い時は見ない） */ cover?: MissCoverNight[] | null; /** 外れの問題集を始めた晩（試験だけが渡す） */ coverFrom?: string;
   /** 始めた晩（既定 EXIT_CHAIN_FROM_NIGHT・試験だけが渡す） */ from?: string;
   /** 試験のブレインを始めた晩（既定 EXAM_BRAIN_FROM_NIGHT・試験だけが渡す） */ brainFrom?: string;
   /** 試験のブレインの控え（readExitChainFiles が読む・無い時は試験のブレインを見ない） */ brain?: ExamBrainFacts | null;
@@ -104,8 +112,20 @@ export function readExamBrainFiles(cacheRoot: string, plan: ExitChainPlan | null
   return { nights, broken, blocked, score: sk && sj ? { night: sk, n: Number(sj.n) || 0, hit: Number(sj.hit) || 0 } : null };
 }
 
+/** 外れの問題集の控え（exam-brain/cover-<晩>.json）を新しい3晩読む。壊れた控えは飛ばす（＝その晩は控えなし） */
+export function readMissCoverFiles(cacheRoot: string): MissCoverNight[] {
+  const dir = join(cacheRoot, PICK_DIR), ks = (() => { try { return readdirSync(dir).map((f) => f.match(/^cover-(\d{4}-\d{2}-\d{2})\.json$/)?.[1]).filter((x): x is string => !!x).sort().slice(-3); } catch { return [] as string[]; } })();
+  return ks.flatMap((night) => {
+    try {
+      const j = JSON.parse(readFileSync(join(dir, `cover-${night}.json`), "utf8")) as { n?: unknown; idle?: unknown[]; asks?: unknown[]; reopened?: unknown[]; byState?: Record<string, number> }, s = j.byState;
+      if (!s || !Array.isArray(j.idle)) return [];
+      return [{ night, n: Number(j.n) || 0, fixed: s.fixed_main ?? 0, trying: (s.fixed_off ?? 0) + (s.flaky ?? 0) + (s.need_on ?? 0) + (s.not_run ?? 0), idle: j.idle.map(Number).filter(Number.isFinite), asks: (j.asks ?? []).length, reopened: (j.reopened ?? []).length }];
+    } catch { return []; }
+  });
+}
+
 /** 置き場の控えを読む（ファイルだけ・DB 0）。DB の2つ（自動で on の記録・判定の行）は呼ぶ側が渡す */
-export function readExitChainFiles(cacheRoot: string, nowMs: number): Pick<ExitChainFacts, "plan" | "offWeekAgo" | "hold" | "ones" | "brain"> {
+export function readExitChainFiles(cacheRoot: string, nowMs: number): Pick<ExitChainFacts, "plan" | "offWeekAgo" | "hold" | "ones" | "brain" | "cover"> {
   const dir = join(cacheRoot, EXIT_PLAN_DIR), read = <T,>(f: string): T | null => { try { return JSON.parse(readFileSync(join(dir, f), "utf8")) as T; } catch { return null; } };
   const nights = (() => { try { return readdirSync(dir).map((f) => f.match(/^(\d{4}-\d{2}-\d{2})\.json$/)?.[1]).filter((x): x is string => !!x).sort(); } catch { return [] as string[]; } })();
   const planOf = (n: string | undefined) => (n ? exitChainPlanOf(n, read(`${n}.json`)) : null);
@@ -117,6 +137,7 @@ export function readExitChainFiles(cacheRoot: string, nowMs: number): Pick<ExitC
     plan, offWeekAgo: old ? { night: old.night, off: offOf(old) } : null, hold: m && (!plan || m >= plan.night) ? read<{ hold?: string }>(`auto-${m}.json`)?.hold ?? null : null,
     ones: { last36h: ones.filter((r) => age(r.at) <= 36 * H).length, waiting: ones.filter((r) => age(r.at) > EXIT_CHAIN_READ_H * H).length },
     brain: readExamBrainFiles(cacheRoot, plan),
+    cover: readMissCoverFiles(cacheRoot),
   };
 }
 
@@ -179,6 +200,29 @@ export function examBrainVerdict(f: ExitChainFacts | null | undefined, nowMs: nu
   const brk = examBrainBreak(f, nowMs);
   return brk ? { state: "bad", why: `${brk}｜${line}` } : { state: "ok", why: line };
 }
+const turnsText = (xs: readonly number[]): string => `${xs.slice(0, 5).map((x) => `#${x}`).join("・")}${xs.length > 5 ? ` ほか${xs.length - 5}` : ""}`;
+/** 外れの問題集の1行（純関数・緑でも赤でも同じ字） */
+export function missCoverLine(c: readonly MissCoverNight[] | null | undefined): string {
+  const l = c?.[c.length - 1];
+  return l ? `外れの問題集 ${l.night.slice(5)}: 竹内さんとの外れ ${l.n}番（今の形で当たる ${l.fixed}・今夜も試す ${l.trying}・手が止まっている ${l.idle.length}${l.idle.length ? `＝${turnsText(l.idle)}` : ""}・聞く ${l.asks}・反映した後も外れて開け直した ${l.reopened}）` : "外れの問題集: 控えがまだ無い";
+}
+/** 外れの問題集の切れ（純関数・無ければ null）。始めた晩の次の朝9時までは見ない */
+export function missCoverBreak(f: ExitChainFacts, nowMs: number): string | null {
+  const c = f.cover, from = f.coverFrom ?? MISS_COVER_FROM_NIGHT;
+  if (!c || nowMs < nightEndMs(from, 9)) return null;
+  const ended = endedNights(nowMs, from, 2), by = new Map(c.map((x) => [x.night, x] as const));
+  if (ended[0] && !by.has(ended[0])) return `${ended[0].slice(5)} の晩の控え ${PICK_DIR}/cover-${ended[0]}.json が無い＝外れた番が直ったかを試した記録が無い`;
+  const a = by.get(ended[0]), b = ended[1] ? by.get(ended[1]) : undefined, still = a && b ? a.idle.filter((x) => b.idle.includes(x)) : [];
+  return still.length ? `直す行も竹内さんへの問いも動いていない番が2晩続けて残っている（${turnsText(still)}）` : null;
+}
+/** 仲間の行の判定（純関数） */
+export function missCoverVerdict(f: ExitChainFacts | null | undefined, nowMs: number): FlowJudgement {
+  if (!f || !f.cover) return { state: "unknown", why: "外れの問題集の控えを読めなかった" };
+  const from = f.coverFrom ?? MISS_COVER_FROM_NIGHT, line = missCoverLine(f.cover);
+  if (nowMs < nightEndMs(from, 9)) return { state: "unknown", why: `${from.slice(5)} の晩から書く（最初の判定は次の朝9時から）｜${line}` };
+  const brk = missCoverBreak(f, nowMs);
+  return brk ? { state: "bad", why: `${brk}｜${line}` } : { state: "ok", why: line };
+}
 /** 出口の数の1行（純関数・緑でも赤でも同じ字を出す） */
 export function exitChainLine(f: ExitChainFacts, nowMs: number): string {
   const p = f.plan, on = f.autoOn, n = (d: number) => (on ? new Set(on.filter((x) => daysAgo(x.day, nowMs) < d).map((x) => x.sw)).size : null);
@@ -189,6 +233,7 @@ export function exitChainLine(f: ExitChainFacts, nowMs: number): string {
     ...(p ? [`${p.night.slice(5)} の晩に積んだ ${p.queued}本${p.capRefused ? `・上限で断られた ${p.capRefused}` : ""}${p.refused.length ? `・ほかで断られた ${p.refused.length}` : ""}・結果 ${f.ones.last36h}本`, `次の手: 試す ${p.counts.stack ?? 0}・最後の確かめ待ち ${p.counts.wait_final ?? 0}・直す ${(p.counts.fix_worse ?? 0) + (p.counts.reach_fix ?? 0)}・やめる候補 ${p.counts.quit ?? 0}・後の関所で止まる ${p.counts.gate ?? 0}`] : []),
     // 2027-01-02 作業員W2（#2233）: 試験のブレインの控えを読んだ時だけ（must-see の出口の数の行の中で見える・止まりは3本から名を出す）
     ...(f.brain ? [brainChainText(f.brain, p)] : []),
+    ...(f.cover?.length ? [missCoverLine(f.cover)] : []),
   ].join("｜");
 }
 /** 出口の数の行の中の試験のブレインの字（短い版） */
@@ -207,6 +252,8 @@ export function exitChainVerdict(f: ExitChainFacts | null | undefined, nowMs: nu
   // 2027-01-02 作業員W2（#2233・KB cb9a0410）: 計画の前の手＝試験のブレインの予想（控えを読んだ時だけ見る）
   const brain = f.brain ? examBrainBreak(f, nowMs) : null;
   if (brain) return bad(`切れた手: 試験のブレイン（${brain}）`);
+  const cover = missCoverBreak(f, nowMs);
+  if (cover) return bad(`切れた手: 外れの問題集（${cover}）`);
   const over = nowMs >= nightEndMs(p.night, 7), can = (p.counts.stack ?? 0) + p.queued;
   if (over && can > 0 && !p.queued) return bad(!p.mainReady ? `切れた手: 積む（今夜の main の組の答えがそろわなかった${f.hold ? `・${f.hold}` : ""}）` : p.capRefused ? "切れた手: 積む（晩の上限に1本も入らなかった）" : `切れた手: 積む（試せる物があるのに1本も積めていない${p.refused[0] ? `・${p.refused[0].sw}: ${p.refused[0].why.slice(0, 80)}` : ""}）`);
   if (f.ones.waiting > 0 && f.judge && f.judge.read + f.judge.dropped === 0) return bad(`切れた手: 朝の判定（使える控え ${f.ones.waiting}本を ${f.judge.day} の判定が1本も読んでいない）`);
@@ -217,6 +264,7 @@ export function exitChainVerdict(f: ExitChainFacts | null | undefined, nowMs: nu
 
 export const EXIT_CHAIN_ID = "exit_chain";
 export const EXAM_BRAIN_ID = "exam_brain_used";
+export const MISS_COVER_ID = "miss_cover";
 export function exitChainFlowRows(): FlowRow[] {
   return [{
     id: EXIT_CHAIN_ID,
@@ -238,5 +286,15 @@ export function exitChainFlowRows(): FlowRow[] {
     kb: ["cb9a0410", "56470b45", "180ef0ef"],
     ledgerItem: 2233,
     judge: (f) => examBrainVerdict(f.exitChain, f.nowMs),
+  }, {
+    // 2027-01-02 統括役（KB b3532808・竹内さん 01/02 18時台）: must-see の本数は増やさず、同じ切れは出口の数の行に「切れた手: 外れの問題集」と出る
+    id: MISS_COVER_ID,
+    label: "外れの問題集: 竹内さんとの一致で外れた番が1番ずつ問題になり、直して本番に入った後にもう一度解けるまで、毎晩の試験から消えない（根が分からない番は竹内さんに聞く）",
+    must: `終わった晩の控え ${PICK_DIR}/cover-<晩>.json がある・直す行も竹内さんへの問いも動いていない番が2晩続けて残らない`,
+    owner: "統括役",
+    next: "控えが無い: 係の記録の晩の費用0の仕事の exam-pick の段（scripts/exam-pick.ts --write の最後に必ず回る）。手が止まっている番: 控えの rows で番ごとの訳を見る → 直す行（台帳・鍵 turn:<番>）を進める・作り直す、正解が揺れる番と根の分からない番は owner_questions（ref_watch_turn_id に番）で竹内さんに聞く。問題が無い番: scripts/realmiss-add-watch.ts --link（もうある問題に結ぶ）か --watch=<番>（作る）",
+    kb: ["b3532808", "c13ed800"],
+    ledgerItem: 2233,
+    judge: (f) => missCoverVerdict(f.exitChain, f.nowMs),
   }];
 }

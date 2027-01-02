@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXIT_CHAIN_FROM_NIGHT, exitChainFlowRows, exitChainLine, exitChainPlanOf, exitChainVerdict, offOf, readExitChainFiles, type ExitChainFacts, type ExitChainPlan } from "../exit-chain-watch";
 import { EXAM_BRAIN_FROM_NIGHT, EXAM_BRAIN_ID, examBrainBreak, examBrainLine, examBrainVerdict, readExamBrainFiles, type ExamBrainFacts, type ExamBrainNight } from "../exit-chain-watch";
+import { MISS_COVER_ID, missCoverBreak, missCoverLine, missCoverVerdict, readMissCoverFiles, type MissCoverNight } from "../exit-chain-watch";
 import { oneLabelOf } from "../one-only";
 
 let n = 0;
@@ -95,13 +96,15 @@ ok("置き場の読み: 一番新しい晩・7日前の off・係の印の訳・
     w("one-only/a.json", one("a", "2027-01-04T19:00:00Z", true)); w("one-only/b.json", one("b", "2027-01-03T20:00:00Z", true)); w("one-only/c.json", one("c", "2027-01-04T19:00:00Z", false)); w("one-only/d.json", "{書きかけ");
     const f = readExitChainFiles(root, MORNING);
     assert.deepEqual([f.plan?.night, f.plan?.queued, f.offWeekAgo, f.hold, f.ones], ["2027-01-04", 1, { night: "2026-12-28", off: 1 }, "晩の上限", { last36h: 2, waiting: 1 }]);
-    assert.deepEqual(readExitChainFiles(join(root, "none"), MORNING), { plan: null, offWeekAgo: null, hold: null, ones: { last36h: 0, waiting: 0 }, brain: { nights: [], broken: [], blocked: [], score: null } });
+    assert.deepEqual(readExitChainFiles(join(root, "none"), MORNING), { plan: null, offWeekAgo: null, hold: null, ones: { last36h: 0, waiting: 0 }, brain: { nights: [], broken: [], blocked: [], score: null }, cover: [] });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-ok("流れの点検の行: 出口の数と仲間の試験のブレインの2行・台帳と設計知見に結ばれ、読んでいない時は ？", () => {
+ok("流れの点検の行: 出口の数と仲間の2行（試験のブレイン・外れの問題集）・台帳と設計知見に結ばれ、読んでいない時は ？", () => {
   const rows = exitChainFlowRows();
-  assert.deepEqual([rows.length, rows[0].id, rows[0].ledgerItem, rows[0].kb?.[0]], [2, "exit_chain", 2253, "180ef0ef"]);
+  assert.deepEqual([rows.length, rows[0].id, rows[0].ledgerItem, rows[0].kb?.[0]], [3, "exit_chain", 2253, "180ef0ef"]);
+  assert.deepEqual([rows[2].id, rows[2].ledgerItem, rows[2].kb?.[0]], [MISS_COVER_ID, 2233, "b3532808"]);
+  assert.equal(rows[2].judge({ nowMs: MORNING } as never).state, "unknown");
   assert.deepEqual([rows[1].id, rows[1].ledgerItem, rows[1].kb?.[0]], [EXAM_BRAIN_ID, 2233, "cb9a0410"]);
   assert.equal(rows[0].judge({ nowMs: MORNING } as never).state, "unknown");
   assert.equal(rows[0].judge({ nowMs: MORNING, exitChain: facts() } as never).state, "ok");
@@ -203,6 +206,34 @@ ok("控えの読み: 計画の行の gate を止まりに・積んだ名を残�
     assert.deepEqual(b.nights[b.nights.length - 1], { night: "2027-01-04", mode: "on", misses: 2, carried: 1, failed: 1, rank: ["G_SW", "A_SW", "LOW_SW"], headChars: 900 });
     assert.deepEqual(readExamBrainFiles(root, null).blocked, [], "計画が無ければ止まりは数えない");
     assert.deepEqual(readExitChainFiles(root, MORNING).brain, { nights: b.nights, broken: b.broken, blocked: [], score: b.score }, "置き場の読みにも入る（計画の控えが無い置き場＝止まりは数えない）");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// ─── 外れの問題集（2027-01-02 統括役・KB b3532808・竹内さん「反映した後にももう一回試す」） ───
+ok("外れの問題集: 控えが無い晩と、2晩続けて手が止まっている番だけが赤", () => {
+  const at = (s: string) => Date.parse(s), c = (night: string, idle: number[], over: Partial<MissCoverNight> = {}): MissCoverNight => ({ night, n: 18, fixed: 2, trying: 9, idle, asks: 1, reopened: 0, ...over });
+  const f = (cover: MissCoverNight[] | null, over: Partial<ExitChainFacts> = {}): ExitChainFacts => ({ plan: null, offWeekAgo: null, hold: null, ones: { last36h: 0, waiting: 0 }, judge: null, autoOn: null, cover, coverFrom: "2027-01-02", ...over });
+  assert.equal(missCoverBreak(f([]), at("2027-01-03T08:00:00+09:00")), null, "始めた晩の次の朝9時までは見ない");
+  assert.match(String(missCoverBreak(f([]), at("2027-01-03T09:30:00+09:00"))), /01-02 の晩の控え .*が無い/);
+  assert.equal(missCoverBreak(f([c("2027-01-02", [20613])]), at("2027-01-03T09:30:00+09:00")), null, "1晩だけの止まりは赤にしない（その晩に行が立つ）");
+  assert.match(String(missCoverBreak(f([c("2027-01-02", [20613, 22221]), c("2027-01-03", [20613])]), at("2027-01-04T09:30:00+09:00"))), /2晩続けて.*#20613/);
+  assert.ok(!String(missCoverBreak(f([c("2027-01-02", [20613, 22221]), c("2027-01-03", [20613])]), at("2027-01-04T09:30:00+09:00"))).includes("22221"), "動き出した番の名は出さない");
+  assert.equal(missCoverBreak(f([c("2027-01-02", [20613]), c("2027-01-03", [25700])]), at("2027-01-04T09:30:00+09:00")), null, "止まっている番が入れ替わった＝続いていない");
+  assert.match(String(missCoverBreak(f([c("2027-01-02", [])]), at("2027-01-04T09:30:00+09:00"))), /01-03 の晩の控え/, "昨日の控えが無ければ赤（おとといの控えで緑にしない）");
+  assert.equal(missCoverVerdict(f(null), at("2027-01-04T09:30:00+09:00")).state, "unknown");
+  assert.equal(missCoverVerdict(f([c("2027-01-03", [])]), at("2027-01-04T09:30:00+09:00")).state, "ok");
+  assert.match(missCoverLine([c("2027-01-03", [1, 2, 3, 4, 5, 6, 7])]), /手が止まっている 7＝#1・#2・#3・#4・#5 ほか2/);
+  // 出口の数の行（いつも出る must-see の行）の中で見える
+  const row = exitChainFlowRows().find((r) => r.id === MISS_COVER_ID);
+  assert.ok(row && row.kb?.includes("b3532808"), "流れの点検に行がある");
+  const root = mkdtempSync(join(tmpdir(), "miss-cover-"));
+  try {
+    mkdirSync(join(root, "exam-brain"));
+    writeFileSync(join(root, "exam-brain", "cover-2027-01-02.json"), JSON.stringify({ v: 1, night: "2027-01-02", n: 3, byState: { fixed_main: 1, flaky: 1, no_fix: 1 }, idle: [7], asks: [{ turn: 9 }], reopened: [501] }));
+    writeFileSync(join(root, "exam-brain", "cover-2027-01-03.json"), "{書きかけ");
+    assert.deepEqual(readMissCoverFiles(root), [{ night: "2027-01-02", n: 3, fixed: 1, trying: 1, idle: [7], asks: 1, reopened: 1 }], "壊れた控えは飛ばす");
+    assert.equal(readExitChainFiles(root, at("2027-01-04T09:30:00+09:00")).cover?.length, 1, "置き場の読みに入る");
+    assert.deepEqual(readMissCoverFiles(join(root, "無い")), []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -26,6 +26,12 @@ import { matchKb } from "./lib/exam-rag-store";
 import { loadPickSt2Detailed, pickSt2StatLine } from "./lib/pick-st2";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { COVER_JA, COVER_NIGHTS, examStateOf, type CoverState, type NightCell } from "./lib/miss-cover";
+import { linkBaseOf, linkTurnOf, readWatchRows, runMissCover, type CoverMissIn } from "./lib/miss-cover-run"; // 2027-01-02 統括役（外れの問題集・KB b3532808）
+import { fitsTurn, problemsOfTurn } from "./lib/miss-turn-link";
+import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 働き方の考え（場面 work）はお客様の番の試験に混ぜない
+import { fillProblemsFromShared } from "./lib/exam-problems-store";
+import { missBreakJaOf, type MissBreak } from "../app/lib/miss-layer";
+import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { finalRouteOf, tallyRows, type ExamRowLite, type SpecLite } from "./lib/realmiss-compare";
 import { st2TextBlockReason } from "./lib/st2-send-gate";
 import { groupRowsOf, nightKeyOfMs } from "./lib/switch-effect-files";
@@ -74,10 +80,14 @@ function aiSideOf(r: Row | undefined): AiSide {
   return { first: [S1(raw.action, 80), S1(raw.reply_direction, 110), raw.reason ? `訳: ${S1(raw.reason, 70)}` : ""].filter(Boolean).join("・") || "記録なし", last: `${one(b)}${r.draft?.text ? `／書いた文: ${S1(r.draft.text, 260)}` : ""}`, code: String(r.path?.code ?? "?"), judged: finalRouteOf(r)?.code.label, read: S1(tc.situation, 200) };
 }
 
+/** 外れの問題集の回に渡す物。読みや LLM が途中で落ちても、ここまで出来ていれば最後に必ず回す */
+let coverJob: ((builds: ReadonlyMap<number, string>) => Promise<unknown>) | null = null;
+let coverBuilds = new Map<number, string>();
+const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
+
 async function main(): Promise<void> {
   const t0 = Date.now(), cache = examCacheRoot(), root = arg("root", process.cwd()), RESULTS = join(root, "scripts", "brain-exam", "results"), night = nightKeyOfMs(t0), mode = pickMode(process.env), llm = flag("llm");
   const say = (s: string) => console.log(s), lap = (s: string) => { if (flag("time")) say(`  [${Math.round((Date.now() - t0) / 100) / 10}秒] ${s}`); };
-  if (mode === "off") { say("試験のブレイン: EXAM_PICK=off＝選ばない（計画は数の順）"); return; }
   const hour = new Date(t0 + 9 * 3_600_000).getUTCHours();
   if (llm && hour >= EXIT_DAY_FROM && hour < EXIT_DAY_TO) { say(`試験のブレイン: 今は ${hour}時＝DeepSeek は夜（22〜8時）だけ。--llm を外せば中身だけ見られる`); process.exitCode = 1; return; }
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } });
@@ -87,23 +97,28 @@ async function main(): Promise<void> {
   const nights = ls(RESULTS).flatMap((f) => { const m = /^rt-main-(\d{4})\.realmiss\.json$/.exec(f); const n = m ? readJson<Note>(join(RESULTS, f)) : null; return m && n?.endedAt && n.at ? [{ mmdd: m[1], at: n.at, note: n, onEnded: !!readJson<Note>(join(RESULTS, `rt-on-${m[1]}.realmiss.json`))?.endedAt }] : []; }).sort((a, b) => a.at.localeCompare(b.at)).slice(-COVER_NIGHTS - 2);
   if (!nights.length) throw new Error(`本物の外れの main の組が1つも無い（${RESULTS}）`);
   const specs = new Map((readJson<Spec[]>(join(root, "scripts", "brain-exam", "spec.json")) ?? []).map((s) => [(s as { id: string }).id, s]));
-  const cells = new Map<string, NightCell[]>(), lastMain = new Map<string, Row>(), lastOn = new Map<string, Row>(), put = (id: string, night: string, k: "main" | "on", v: boolean) => { const xs = cells.get(id) ?? [], c = xs.find((x) => x.night === night); if (c) c[k] = v; else xs.push({ night, main: k === "main" ? v : null, on: k === "on" ? v : null }); cells.set(id, xs); };
+  const cells = new Map<string, NightCell[]>(), lastMain = new Map<string, Row>(), lastOn = new Map<string, Row>(), put = (id: string, at: string, k: "main" | "on", v: boolean) => { const night = at.slice(0, 10), xs = cells.get(id) ?? [], c = xs.find((x) => x.night === night); if (c) c[k] = v; else xs.push({ night, at, main: k === "main" ? v : null, on: k === "on" ? v : null }); cells.set(id, xs); };
   for (const n of nights) for (const k of ["main", "on"] as const) {
     if (k === "on" && !n.onEnded) continue;
     const rows = groupRowsOf(RESULTS, `rt-${k}-${n.mmdd}`) as unknown as Row[];
-    for (const [id, t] of tallyRows(rows, specs)) if (t.n) put(id, n.at.slice(0, 10), k, t.pass * 2 > t.n);
+    for (const [id, t] of tallyRows(rows, specs)) if (t.n) put(id, n.at, k, t.pass * 2 > t.n);
     for (const r of rows) if (r.brain) (k === "main" ? lastMain : lastOn).set(r.id, r);
   }
   const basedOn = `rt-main-${nights[nights.length - 1].mmdd}`, ids = [...new Set(nights.flatMap((n) => (n.note.parts ?? []).filter((p) => p.key !== "g").flatMap((p) => p.ids)))].filter((id) => cells.has(id));
   lap(`晩 ${nights.map((n) => n.mmdd).join("・")}・問題 ${ids.length}`);
 
   // ─── 番と重さ（竹内さんとの一致の外れ3・竹内さん本人の問題2・従業員1・参考は聞かない） ───
-  const turnOf = new Map<string, number>(), table = readJson<{ windows: Record<string, { rows: Array<{ id: string; watch?: number }> }> }>(join(root, "scripts", "brain-exam", "realmiss-table.json")), added = readJson<{ meta: Record<string, { watch?: number }> }>(join(root, "scripts", "brain-exam", "realmiss-added.json"));
-  for (const w of Object.values(table?.windows ?? {})) for (const r of w.rows) if (r.watch) turnOf.set(r.id, r.watch);
-  for (const [id, m] of Object.entries(added?.meta ?? {})) if (m.watch) turnOf.set(id, m.watch);
-  for (const [id, s] of specs) { const w = (s as { watch?: number }).watch ?? Number(/見張り\s*#?(\d{4,6})/.exec(String((s as { source?: string }).source ?? ""))?.[1] ?? 0); if (w && !turnOf.has(id)) turnOf.set(id, w); }
-  const layerFile = ls(join(cache, "miss-layer")).filter((f) => /^\d{4}-\d\d-\d\d\.json$/.test(f)).sort().pop(), layers = new Map((readJson<{ prod?: { rows?: Array<{ id: number; ok: boolean; layer: string | null; flags?: string[] }> } }>(join(cache, "miss-layer", layerFile ?? "none"))?.prod?.rows ?? []).filter((r) => !r.ok).map((r) => [r.id, r]));
-  const problems = readJson<Array<{ id: string } & Record<string, unknown>>>(join(root, "scripts", "brain-exam", "problems.json")) ?? [], owner = ownerStandardIndex(readJson(join(root, "scripts", "brain-exam", "writer-labels.json")), problems);
+  const base = linkBaseOf(root, cache), turnOf = new Map(base.spec.flatMap((s) => (s.watch ? [[s.id, s.watch] as const] : [])));
+  type LayerRow = { id: number | string; ok: boolean; layer: string | null; flags?: string[]; brk?: MissBreak | null; notes?: string[] };
+  const layerFile = ls(join(cache, "miss-layer")).filter((f) => /^\d{4}-\d\d-\d\d\.json$/.test(f)).sort().pop(), layerJson = readJson<{ prod?: { rows?: LayerRow[] }; exam?: { rows?: LayerRow[] } }>(join(cache, "miss-layer", layerFile ?? "none")), layers = new Map((layerJson?.prod?.rows ?? []).filter((r) => !r.ok).map((r) => [Number(r.id), r] as const));
+  // 番の字の無い手作りの問題も、会話と時刻で外れの番に結ぶ（読めなければ印のある物だけで続ける）
+  const missTurns = await readWatchRows(sb, [...layers.keys()]).then((rs) => rs.flatMap((r) => { const t = linkTurnOf(r, isTest); return t ? [t] : []; })).catch((e) => { say(`  ⚠ 外れの番の行が読めない（${e instanceof Error ? e.message.slice(0, 100) : e}）`); return []; });
+  for (const t of missTurns) for (const p of problemsOfTurn(t, base.spec)) if (fitsTurn(p, t.staff) && (!turnOf.has(p.id) || p.watch === t.id)) turnOf.set(p.id, t.id);
+  const examLink = new Map((layerJson?.exam?.rows ?? []).flatMap((r) => (!r.ok && r.brk ? [[String(r.id), missBreakJaOf(r.brk)] as const] : [])));
+  coverJob = (builds) => runMissCover(sb, { root, cacheRoot: cache, night, misses: [...layers.values()].map((r): CoverMissIn => ({ id: Number(r.id), layer: r.layer, flags: r.flags, brk: r.brk ?? null, notes: r.notes })), cellsOf: (p) => cells.get(p) ?? [], examLink, builds, nowMs: t0, write: flag("write"), say, isTest });
+  if (mode === "off") { say("試験のブレイン: EXAM_PICK=off＝選ばない（計画は数の順）。外れの問題集だけ回す"); return; }
+  // 手元に無い問題は共有の置き場から足して読む（ほかの作業の場所で足した問題・書かない）
+  const problems = fillProblemsFromShared([...specs.values()] as unknown as Array<Record<string, unknown>>, (readJson<Array<{ id: string } & Record<string, unknown>>>(join(root, "scripts", "brain-exam", "problems.json")) ?? []), { addMissing: () => true }).problems as Array<{ id: string } & Record<string, unknown>>, owner = ownerStandardIndex(readJson(join(root, "scripts", "brain-exam", "writer-labels.json")), problems);
   const who = (id: string) => (owner.readable ? owner.of(id) : "none");
   const all = ids.map((id) => { const turn = turnOf.get(id) ?? null, lay = turn ? layers.get(turn) : undefined, s = examStateOf(cells.get(id) ?? []); return { id, turn, lay, weight: lay ? 3 : who(id) === "owner" ? 2 : who(id) === "ref" ? 0 : 1, state: (lay?.layer === "set_aside" ? "ask" : s.state) as CoverState, cells: s.why, main: s.main, on: s.on }; });
   const only = arg("only").split(",").filter(Boolean), pool = all.filter((x) => x.weight > 0 && (!only.length || only.includes(x.id))), ask = askOrderOf(pool, only.length || PICK_LIMITS.maxAsk), allOf = new Map(all.map((x) => [x.id, x]));
@@ -132,7 +147,7 @@ async function main(): Promise<void> {
   // ─── 必ず読む物 ───
   const [p0, th, ax, idx, links] = await Promise.all([
     sb.from("system_design_thinking").select("id, title, insight").eq("is_current", true).eq("priority", 0).limit(200),
-    sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, hit_n, miss_n").is("retired_by", null).limit(500),
+    sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, hit_n, miss_n").not("scenes", "cs", ST2_NOT_WORK_CS).is("retired_by", null).limit(500),
     sb.from("aix_registry").select("key, button, picker_label, meaning, when_use, boundary").eq("is_current", true).limit(500),
     fetchAllRowsResult<IdxRow>((a, b) => sb.from("exam_problem_index").select("id, type, sub, words, answer, accept, embedding").in("id", ids).order("id").range(a, b), { label: "exam_problem_index" }),
     fetchAllRowsResult<{ problem_id: string; kb_id: string; score: number }>((a, b) => sb.from("exam_problem_kb_links").select("problem_id, kb_id, score").in("problem_id", ask.map((x) => x.id)).order("problem_id").order("kb_id").range(a, b), { label: "exam_problem_kb_links" })]);
@@ -221,10 +236,16 @@ async function main(): Promise<void> {
   say(`  聞いた ${use.calls}回・$${file.usage.usd}・キャッシュの当たり ${Math.round(file.usage.hit * 100)}%・読めた ${misses.length}番・聞けない ${failed.length}番`);
   for (const r of file.rank.slice(0, 15)) say(`   点 ${r.score} ${r.sw}（${r.ids.join("・")}）${stopOf(r.sw) ? `✕ ${stopOf(r.sw)}` : ""}`);
   const blocked = blockedPicksOf(file, stopOf), builds = buildsOf(file);
+  coverBuilds = new Map(builds.flatMap((b) => (b.turn ? [[Number(b.turn), `${b.what}［${b.where}］`] as const] : [])));
   if (blocked.length) say(`  直ると読んだのに止まっている ${blocked.length}本: ${blocked.slice(0, 6).map((b) => `${b.sw}（点 ${b.score}・${b.stop}）`).join("／")}`);
   for (const b of builds.slice(0, 12)) say(`   作る案 ${b.id}${b.turn ? `（番 ${b.turn}）` : ""}: ${b.what}［${b.where}］`);
   say(`  ${flag("write") ? `控え: ${out}` : "書いていない（--write で控える）"}（${Math.round((Date.now() - t0) / 1000)}秒）`);
   if (!misses.length) { say("  1番も読めなかった＝計画は数の順のまま（見張りが赤にする）"); process.exitCode = 1; }
 }
 
-main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
+/** 外れの問題集の回（--write の晩と、見るだけの --cover）。試験のブレインの側が落ちても回す・こちらが落ちたら終わり1 */
+async function coverPass(): Promise<void> {
+  if (!coverJob || !(flag("write") || flag("cover"))) return;
+  try { await coverJob(coverBuilds); } catch (e) { console.error(`外れの問題集の回が落ちた: ${e instanceof Error ? e.message : e}`); process.exitCode = 1; }
+}
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; }).finally(coverPass);

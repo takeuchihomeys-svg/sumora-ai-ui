@@ -91,6 +91,12 @@ const lk = coverSummaryOf([rc(nf, { link: "今果たせる約束×使う" }), { 
 ok("切れ目ごとの数は多い順・印の無い番は数えない", JSON.stringify(lk.byLink) === JSON.stringify([{ link: "今果たせる約束×使う", n: 2 }, { link: "木×届く", n: 1 }]) && lk.line.includes("今果たせる約束×使う 2"));
 ok("行を立てる時に切れ目も書く", coverGapsOf([rc(nf, { stage: "done", link: "木×届く" })], () => "統括役")[0].next.includes("木×届く"));
 
+// 試験の対象の外（申込の後・人の返事が無く挨拶の AIX だけの番）: 問題を作れない番に「作れ」と言わない・手が止まっている番に数えない
+const outRows = coverRowsOf({ misses: [{ id: 8, layer: "station", outside: "申込の後の番" }], problemsOf: () => [], cellsOf: () => [], items: [], nowMs: now });
+ok("対象の外の番は outside・訳が付く", outRows[0]?.state === "outside" && outRows[0]?.why.includes("申込の後"), JSON.stringify(outRows[0]));
+ok("対象の外の番は行を立てない・聞かない・止まりに数えない", coverGapsOf(outRows, () => "統括役").length === 0 && coverAsksOf(outRows).length === 0 && coverSummaryOf(outRows).idle.length === 0);
+ok("対象の外でも数には入る（消えない）", coverSummaryOf(outRows).n === 1 && coverSummaryOf(outRows).byState.outside === 1);
+
 // 構造: どの場所にも名と次の手がある・順に全部ある
 ok("仕事の側と試し直しの名がそろう", (["none", "waiting", "stuck", "moving", "retest"] as const).every((x) => WORK_JA[x]) && (["wait", "passed", "again"] as const).every((x) => RETEST_JA[x]));
 ok("場所の名・次の手・順がそろう", COVER_STATES.every((x) => COVER_JA[x] && COVER_NEXT[x] && COVER_ACT_ORDER.includes(x)) && COVER_ACT_ORDER.length === COVER_STATES.length);

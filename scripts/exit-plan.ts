@@ -13,6 +13,7 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { applyPicks, pickFileOf, pickMode, type PickFile } from "./lib/exam-pick";
 import { brainQdRowsOf, morningPickCheck, readPickFile } from "./lib/exam-pick-score"; // 2027-01-02 作業員W2（#2233）: 朝の答え合わせと quality_daily exit_chain:brain_*
 import { qdWriteOk, upsertQdGroups, type QdWriteGroup } from "./lib/quality-daily-write";
+import { coverQdRowsOf, latestCover } from "./lib/miss-cover-run"; // 2027-01-02 統括役（外れの問題集・KB b3532808）: 直った見込み・手が止まっている番・切れ目・聞く番
 import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitCapUsdOf, exitGatesOf, exitHistOf, exitMainLabelOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
 import { mergeOneResults, oneGroupsOf, oneLabelOf } from "./lib/one-only";
 import { readOneResults, usableOneResults } from "./lib/one-only-files";
@@ -196,8 +197,11 @@ async function main(): Promise<void> {
     const usedPick = usedNight === null ? null : usedNight && usedNight !== nightKey ? readPickFile(cache, usedNight) : check.pick;
     const brainRows = brainQdRowsOf(usedPick, rec.runs.flatMap((r) => r.queued), check.score, { day, source, night: nightKey });
     console.log(`  試験のブレインの答え合わせ ${nightKey}: ${check.path ? `比べた ${check.score.n}組・直った ${check.score.hit}組・比べられない ${check.score.notCompared}組（${check.path}）` : "その晩の控えが無い（書かない）"}・積んだ ${brainRows[0].n}本のうち並びから ${brainRows[0].value}本`);
+    // 2027-01-02 統括役（KB b3532808）: 外れの問題集の数（その晩の控え cover-<晩>.json がある時だけ・exit_chain:miss_fixed／miss_idle／miss_link／miss_ask／miss_reopened）
+    const missRows = coverQdRowsOf(latestCover(cache), nightKey, { day, source });
+    console.log(`  外れの問題集 ${nightKey}: ${missRows.length ? `外れ ${missRows[0].n}番・今の形で当たる ${missRows[0].value}・手が止まっている ${missRows[1].value}` : "その晩の控えが無い（書かない）"}`);
     // 組ごとに書く（1つの組が断られても、もう片方は残る・決まりの外の行は送らずに断りの文＝流れの点検 night_zero_cost_jobs が赤にする）
-    const groups: QdWriteGroup[] = [{ label: `出口の数・${day}`, rows }, { label: `試験のブレイン・${day}`, rows: brainRows.map((r) => ({ ...r, day, source })) }];
+    const groups: QdWriteGroup[] = [{ label: `出口の数・${day}`, rows }, { label: `試験のブレイン・${day}`, rows: brainRows.map((r) => ({ ...r, day, source })) }, ...(missRows.length ? [{ label: `外れの問題集・${day}`, rows: missRows }] : [])];
     if (!qdWriteOk(await upsertQdGroups(sb, groups))) process.exitCode = 1;
   }
   console.log(`  控え: ${file}（${Math.round((Date.now() - t0) / 1000)}秒）`);

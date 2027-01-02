@@ -13,18 +13,18 @@
 //   足した物は3つ。① 反映した後の試し直し（retestOf）: 直しの行が on になった後の晩の「今の形」の答えだけを見る。2晩続けて当たれば直った・外れれば行を開け直す（閉じたまま外れ続けない）。
 //   ② 連携の切れ目（link）: 外れの層の印（部品×持つ／届く／使う／反映）を1番ずつの行に持たせ、切れ目ごとに数える。③ 根が分からない番（全部 on でも外れ・切れ目の印も無い）は竹内さんに聞く側へ（coverAsksOf）。
 
-export const COVER_STATES = ["ask", "no_exam", "text_only", "not_run", "fixed_main", "fixed_off", "flaky", "need_on", "no_fix"] as const;
+export const COVER_STATES = ["ask", "outside", "no_exam", "text_only", "not_run", "fixed_main", "fixed_off", "flaky", "need_on", "no_fix"] as const;
 export type CoverState = (typeof COVER_STATES)[number];
 export const COVER_JA: Record<CoverState, string> = {
-  ask: "正解が揺れる＝竹内さんに聞く", no_exam: "試験に居ない", text_only: "道は同じ・文の中身だけの外れ＝道の試験では測れない", not_run: "試験にあるがまだ流していない", fixed_main: "今の本番の形で当たる（直っている見込み）",
+  ask: "正解が揺れる＝竹内さんに聞く", outside: "試験の対象の外（申込の後・挨拶だけの番）", no_exam: "試験に居ない", text_only: "道は同じ・文の中身だけの外れ＝道の試験では測れない", not_run: "試験にあるがまだ流していない", fixed_main: "今の本番の形で当たる（直っている見込み）",
   fixed_off: "作ってある（全部 on なら当たる）＝on にする1本を見つける", flaky: "当たったり外れたり", need_on: "今の形では外れ・全部 on の答えが足りない", no_fix: "全部 on でも外れ＝直す物がまだ無い",
 };
 export const COVER_NEXT: Record<CoverState, string> = {
-  ask: "選択式の問いにする", no_exam: "試験の問題にする（竹内さんの実際の一手を正解に）", text_only: "文の試験（台帳 #2301）の問題にする", not_run: "今夜の main の組に入れる", fixed_main: "本番の次の同じ型の番で見届ける",
+  ask: "選択式の問いにする", outside: "直す物ではない（28日の数に入れるかは竹内さんの決め）", no_exam: "試験の問題にする（竹内さんの実際の一手を正解に）", text_only: "文の試験（台帳 #2301）の問題にする", not_run: "今夜の main の組に入れる", fixed_main: "本番の次の同じ型の番で見届ける",
   fixed_off: "試験のブレインが1本ずつの組の一番先に置く", flaky: "1本ずつの組で揺れを止める物を探す", need_on: "全部 on の組を流す", no_fix: "何を作れば直るかを決めて台帳の行にする",
 };
 /** 手を打てば直る側（上から動かす順）。ask は聞く・fixed_main は見届けるだけ */
-export const COVER_ACT_ORDER: readonly CoverState[] = ["fixed_off", "flaky", "need_on", "not_run", "no_fix", "no_exam", "text_only", "ask", "fixed_main"];
+export const COVER_ACT_ORDER: readonly CoverState[] = ["fixed_off", "flaky", "need_on", "not_run", "no_fix", "no_exam", "text_only", "ask", "outside", "fixed_main"];
 
 /** 1晩の升: main＝今の本番の形・on＝作った直しを全部 on。答えが無い晩は null */
 export type NightCell = { night: string; main: boolean | null; on: boolean | null; /** main の組を流し始めた時刻（反映した後の晩かを見る） */ at?: string | null };
@@ -68,7 +68,7 @@ export function retestOf(itemId: number, onAt: string, cells: readonly NightCell
 /** 1番に問題が2つ以上ある時は、先に手を打つ側（COVER_ACT_ORDER の早い方）を採る */
 const ahead = (a: CoverState, b: CoverState) => COVER_ACT_ORDER.indexOf(a) - COVER_ACT_ORDER.indexOf(b);
 
-export type MissTurn = { id: number; layer: string; flags?: readonly string[]; /** 連携の切れ目（部品×段の字・例 木×届く・無ければ null） */ link?: string | null; /** 道は同じで文の中身だけの外れ */ textOnly?: boolean; /** 竹内さんに聞いた問いがある（答え待ち） */ asked?: boolean; /** 問題が無い時の訳（結ぶ部品の字） */ why?: string | null };
+export type MissTurn = { id: number; layer: string; flags?: readonly string[]; /** 連携の切れ目（部品×段の字・例 木×届く・無ければ null） */ link?: string | null; /** 道は同じで文の中身だけの外れ */ textOnly?: boolean; /** 竹内さんに聞いた問いがある（答え待ち） */ asked?: boolean; /** 問題が無い時の訳（結ぶ部品の字） */ why?: string | null; /** 試験の対象の外の訳（申込の門・挨拶だけ）。問題がある番には使わない */ outside?: string | null };
 export type CoverItem = { id: number; stage: string; title: string; progress_at: string | null; updated_at?: string | null; root_keys: readonly string[] | null; blocker?: string | null };
 export type WorkState = "none" | "waiting" | "stuck" | "moving" | "retest";
 export const WORK_JA: Record<WorkState, string> = { none: "直す行が無い", waiting: "竹内さんの答え待ち", stuck: "行はあるが止まっている", moving: "動いている", retest: "反映した＝試し直し待ち" };
@@ -97,6 +97,7 @@ export function coverRowsOf(o: { misses: readonly MissTurn[]; problemsOf: (turn:
     const work: WorkState = w.work === "none" && m.asked ? "waiting" : w.work === "none" && retest?.verdict === "wait" ? "retest" : w.work;
     const base = { turn: m.id, layer: m.layer, link: m.link ?? null, problems, work, items: w.ids, workWhy: work === "retest" || retest?.verdict === "again" ? `#${retest!.itemId} ${RETEST_JA[retest!.verdict]}（${retest!.marks}）` : m.asked && w.work === "none" ? "竹内さんへの問いを出した" : w.why, asked: !!m.asked, retest };
     if (m.layer === "set_aside") return { ...base, state: "ask" as const, why: "正解の揺れの層", main: "—", on: "—" };
+    if (!problems.length && m.outside) return { ...base, state: "outside" as const, why: m.outside, main: "—", on: "—" };
     if (!problems.length) return m.textOnly ? { ...base, state: "text_only" as const, why: m.why || "道は同じ", main: "—", on: "—" } : { ...base, state: "no_exam" as const, why: m.why || "この番の問題が無い", main: "—", on: "—" };
     const s = problems.map((p) => examStateOf(o.cellsOf(p))).sort((a, b) => ahead(a.state, b.state))[0];
     // 反映した後の2晩が両方当たった番は、反映する前の晩の外れを引きずらない
@@ -127,7 +128,7 @@ export type CoverSummary = { n: number; byState: Record<CoverState, number>; byW
 export function coverSummaryOf(rows: readonly CoverRow[], auto: readonly CoverState[] = ["fixed_off", "flaky", "need_on", "not_run"]): CoverSummary {
   const byState = Object.fromEntries(COVER_STATES.map((s) => [s, rows.filter((r) => r.state === s).length])) as Record<CoverState, number>;
   const byWork = Object.fromEntries((["none", "waiting", "stuck", "moving", "retest"] as const).map((s) => [s, rows.filter((r) => r.work === s).length])) as Record<WorkState, number>;
-  const ok = (r: CoverRow) => r.state === "fixed_main" || r.work === "moving" || r.work === "waiting" || r.work === "retest" || auto.includes(r.state);
+  const ok = (r: CoverRow) => r.state === "fixed_main" || r.state === "outside" || r.work === "moving" || r.work === "waiting" || r.work === "retest" || auto.includes(r.state);
   const links = new Map<string, number>();
   for (const r of rows) if (r.link) links.set(r.link, (links.get(r.link) ?? 0) + 1);
   const byLink = [...links].map(([link, n]) => ({ link, n })).sort((a, b) => b.n - a.n || (a.link < b.link ? -1 : 1));
