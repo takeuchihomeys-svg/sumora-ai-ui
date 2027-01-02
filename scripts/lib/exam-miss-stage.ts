@@ -170,8 +170,10 @@ export function classifyMiss(r: MissRowLite, env?: Env): MissVerdict {
 
 export const STAGE_JA: Record<MissStage, string> = { brain: "ブレイン", two_stage: "2段", scene_net: "場面の網と信号", rewrite: "決まった書き換え", writer: "書き手", text: "文の中身", final_check: "最終チェック", asks: "依頼の答え方", none: "（不明）" };
 
-/** 同じ問題の外れの回をまとめる（回ごとの段の並びを数え、一番多い並び＋ほかの並び・回ごとの行も返す） */
-export function summarizeMisses(rows: MissRowLite[], env?: Env): { id: string; n: number; stage: MissStage; markers: string[]; line: string; perRep: string[]; reps: number[]; essence: string | null } | null {
+/** 同じ問題の外れの回をまとめる（回ごとの段の並びを数え、一番多い並び＋ほかの並び・回ごとの行も返す）。
+ *  2027-01-02 W2（#1661 B）: 選んだ回の最終の道（to＝classifyMiss の fin）と道が正解か（pathOk＝その回の path.ok）も返す。
+ *    行の「道 A → B」は A＝本質（ブレインの生の答えの道）・B＝最終の道で、正解ではない＝学びの下書きが正解を取り違えないように、答えの道は to で渡す（正解は問題の accept） */
+export function summarizeMisses(rows: MissRowLite[], env?: Env): { id: string; n: number; stage: MissStage; markers: string[]; line: string; perRep: string[]; reps: number[]; essence: string | null; to: string | null; pathOk: boolean | null } | null {
   const bad = rows.filter((r) => r.score && r.score.pass === false);
   if (!bad.length) return null;
   const vs = bad.map((r) => classifyMiss(r, env));
@@ -182,7 +184,8 @@ export function summarizeMisses(rows: MissRowLite[], env?: Env): { id: string; n
   const others = [...cnt].filter(([k]) => k !== topKey).map(([k, n]) => `${k.split(">").map((x) => STAGE_JA[x as MissStage]).join("→")} ${n}回`);
   // (b) V2: 印は選んだ並びの回だけから（key の頭が別の回の印にならない）
   const markerSrc = missStageV2On(env) ? vs.filter((v) => key(v) === topKey) : vs;
-  return { id: pick.id, n: bad.length, stage: pick.stage, markers: [...new Set(markerSrc.flatMap((v) => v.markers))], perRep: vs.map((v) => v.line), reps: bad.map((r) => r.rep ?? 0), essence: pick.from,
+  const pickRow = bad[vs.indexOf(pick)];
+  return { id: pick.id, n: bad.length, stage: pick.stage, markers: [...new Set(markerSrc.flatMap((v) => v.markers))], perRep: vs.map((v) => v.line), reps: bad.map((r) => r.rep ?? 0), essence: pick.from, to: pick.to, pathOk: typeof pickRow?.path?.ok === "boolean" ? pickRow.path.ok : null,
     line: `${pick.line}・外れ ${cnt.get(topKey)}/${bad.length}回${others.length ? `（ほかの並び: ${others.join("・")}）` : ""}` };
 }
 
