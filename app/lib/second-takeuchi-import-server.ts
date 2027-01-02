@@ -22,7 +22,7 @@ import {
   ownerTextNames, convNameTokens, kbRecord, pointerRecord, pointerKeepPlan, answerRecord, memoryRecord, sendRecord, editedDraftRecord, exemplarMerge, applyMerges,
   customerTurnBefore, isTakeuchiSend, watchSentText, watchSentTimes, questionPrediction, isUuid,
   type St2Built, type St2Kind, type St2Merge, type St2Record, type St2Prediction, type KbRowIn, type KbStateIn, type PointerRowIn, type QuestionRowIn, type MemoryFileIn,
-  type MsgIn, type AixUseIn, type WatchTurnIn,
+  type MsgIn, type AixUseIn, type WatchTurnIn, type ThoughtLinkLite,
 } from "./second-takeuchi-records";
 import { pressGroupsOf } from "./takeuchi-press-once";
 
@@ -440,7 +440,8 @@ export async function importQuestionPredictions(sb: SupabaseClient, o: { sinceIs
     ]);
     const qs = [...new Map([...made, ...answered].map((q) => [q.id, q])).values()].filter((q) => q.status !== "obsolete");
     rep.questions = qs.length;
-    const th = await readAll<{ id: string }>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id").neq("status", "retired").order("id").range(a, b));
+    // 2027-01-02 作業員W1（#1667 ②）: 外れを考えに結ぶため、id に加えて種類・名前・根拠の決め（kb_ids）も読む（46行ほど・文は読まない）
+    const th = await readAll<ThoughtLinkLite>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, name, kb_ids, status").neq("status", "retired").order("id").range(a, b));
     const known = new Set(th.map((r) => r.id));
     rep.knownThoughts = known.size;
     const axes = new Set([...known].filter((x) => x.startsWith("ax:")).map((x) => x.slice(3)));
@@ -448,7 +449,7 @@ export async function importQuestionPredictions(sb: SupabaseClient, o: { sinceIs
     const names = o.names ?? (await loadPeople(sb)).names;
     const rows: St2Prediction[] = [];
     for (const q of qs) {
-      const p = questionPrediction(q, { axes, principles, names });
+      const p = questionPrediction(q, { axes, principles, names, thoughts: th });
       if (!p) continue;
       if (p.miss_thought_id && !known.has(p.miss_thought_id)) { p.miss_thought_id = null; rep.missThoughtDropped++; }
       rows.push(p);

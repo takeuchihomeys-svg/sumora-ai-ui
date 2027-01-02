@@ -536,6 +536,13 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2027-01-01 作業員W1（#2221・竹内さん 01/01「足りていない土台みつかればいれるようにする」・KB 99b8b6b5・統括役 問3＝ア）: 事実の根が書いた同じ晩の土台の穴の型
     //   （quality_daily foundation_gap:*）を型ごとに1行の台帳へ（#1879 と同じ作り方と閉じ方・lib は reach-gap-run）。書くのは既定で on（統括役 01/01 答え 5＝ア・KB 99b8b6b5・止める時は REACH_GAP_FOUNDATION=off＝計画を出すだけ）。LLM 0
     { name: "土台の穴を台帳へ（foundation-gap-ledger・#2221・LLM 0）", args: ["scripts/foundation-gap-ledger.ts", "--apply"], timeoutMin: 5 },
+    // 2027-01-02 作業員W1（台帳 #1667 ①②・#1882 ④・#2227・統括役 01/02 14時台「第2の竹内が外れから育つ輪をつなぐ・晩か朝に自分で回る所まで」）:
+    //   第2の竹内の輪（scripts/st2-loop.ts）＝問いの予想を全部の記録で取り込み直して印で採点 → 外れを考えに結ぶ → 竹内さん本人の番（本番の見張り・外れの層）を
+    //   takeuchi_predictions（send・watch.brain）へ → quality_daily st2_loop:*（ア〜エ・エが 0 の日も 0）→ 毎日の4問と直す・足す案の一覧（exam-cache/st2-loop/<晩の日>.json）。
+    //   LLM 0・費用 0・--write は台本の中の門で夜だけ・予想の行は SECOND_TAKEUCHI_PREDICT が off なら書かない。層は台本が本番の番から自分で読む（外れの層の段の json は読まない）。
+    //   外れの層→事実の根→土台の穴の3段（#2221 の試験が隣り合わせを見る）の後ろ。初めての晩だけ 7/01 からの全部の番で埋める（--all-if-empty）。
+    //   止まったら quality-chain-health の NIGHT_JOBS（st2_loop:scored_new）が次の朝に赤
+    { name: "第2の竹内の輪（採点→外れ→考え・本番の番の予想・毎日の4問・quality_daily st2_loop:*・#1667・LLM 0）", args: ["scripts/st2-loop.ts", "--json", "--write", "--all-if-empty"], timeoutMin: 10 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

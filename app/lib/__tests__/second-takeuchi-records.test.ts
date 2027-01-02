@@ -7,6 +7,7 @@ import {
   ST2_KINDS, ST2_MASK_VERSION, ST2_THOUGHT_ID_RE, DOC_CONTEXT, isOwnerAnswered, ownerTextNames, convNameTokens, maskOwnerText, maskConvText,
   kbSceneOf, sendSceneOf, kbKindOf, kbRecord, pointerRecord, answerRecord, parseMemoryNote, memoryDateOf, memoryRecord, customerTurnBefore,
   sendRecord, watchSentText, editedDraftRecord, exemplarMerge, applyMerges, parseVerdictText, thoughtIdsIn, answerStartsWithOption, questionPrediction, OWNER_DELEGATED, DELEGATED_NOTE,
+  optionMarkOf, ST2_OPTION_MARK_RULE, kb8sIn, missThoughtLinkOf,
   resolveKbIds, cutText, pointerKeepPlan, type St2Record, type St2Merge, type KbStateIn, type MsgIn,
 } from "../second-takeuchi-records";
 import { parseAiVerdict } from "../../../scripts/lib/takeuchi-model";
@@ -190,6 +191,44 @@ console.log("③予想（問いの予想）");
   t("答え待ちの問い: 答え無し・made_before", open.resolved_at === null && open.actual === null && open.made_before);
   t("おすすめも予想も無い問いは作らない", questionPrediction({ ...q, recommended: null, ai_verdict: null }, { axes, principles, names: NAMES }) === null);
   t("おすすめで始まるかの見方（おすすめの印・空白は外す）", answerStartsWithOption("4つ にする", "4つにする（おすすめ）") && !answerStartsWithOption("A", ""));
+
+  // 2027-01-02 作業員W1（#1667 ①②）: 選択肢の印で採点（自由文は当てない）・外れを考えに結ぶ（（id）→ 決めの id8 → 考えの名前）
+  t("印の読み（カタカナは区切りがある時だけ・頭の括弧は読み飛ばす）", optionMarkOf("ア 即入居") === "ア" && optionMarkOf("イ）後で") === "イ" && optionMarkOf("（ウ）場合で") === "ウ" && optionMarkOf("①先に") === "①" && optionMarkOf("エ") === "エ" && optionMarkOf("ア・イ") === "ア" && optionMarkOf("イ。理由") === "イ" && optionMarkOf("「エ」で") === "エ");
+  t("印にしない字（アリバイ・イベント・推奨・A・空）", [optionMarkOf("アリバイ"), optionMarkOf("イベント"), optionMarkOf("推奨の通り"), optionMarkOf("A"), optionMarkOf(""), optionMarkOf(null)].every((x) => x === null));
+  const mq = { ...q, recommended: null, owner_verdict: null };
+  const vAi = (pred: string, axis = "お客様の段（stage）", pr = "次の一歩へ動かす（move_next_step）") => `予想: ${pred}｜軸: ${axis}｜原則: ${pr}｜自信: 低`;
+  const mHit = questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束"), answer: "ア それで" }, { axes, principles, names: NAMES })!;
+  const mMiss = questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束"), answer: "イ。すぐ AIX" }, { axes, principles, names: NAMES })!;
+  t("予想と答えが両方印で始まる→同じ印は当たり・違う印は外れ（rule:option_mark）", mHit.verdict === "当たり" && mHit.verdict_by === ST2_OPTION_MARK_RULE && mMiss.verdict === "外れ" && mMiss.verdict_by === ST2_OPTION_MARK_RULE && mMiss.verdict_at === mMiss.resolved_at);
+  t("答えが自由文（印で始まらない）は当てない", questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束"), answer: "その形で進めて" }, { axes, principles, names: NAMES })!.verdict === null);
+  t("統括役の印が先（外れ:原則 は印が同じでも owner_verdict）", questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束"), answer: "ア それで", owner_verdict: "外れ:原則" }, { axes, principles, names: NAMES })!.verdict_by === "owner_verdict");
+  const TH = [
+    { id: "ax:stage", kind: "axis", name: "お客様の段", kb_ids: [] },
+    { id: "pr:aix_people_only", kind: "principle", name: "人だけが知る事は AIX", kb_ids: ["abcd1234-0000-4000-8000-000000000000"] },
+    { id: "ax:aix_split", kind: "axis", name: "返信か AIX か", kb_ids: ["ABCD1234-0000-4000-8000-000000000000"] },
+    { id: "pr:old_rule", kind: "principle", name: "古い決まりの名前", kb_ids: ["abcd1234-0000-4000-8000-000000000001"], status: "retired" },
+    { id: "or:promise_then_aix", kind: "order", name: "約束の返信が先", kb_ids: [] },
+  ];
+  t("決めの id8 の読み（16進の8字・前後が16進でない・数字だけの8字＝日付は外す）", kb8sIn("決め abcd1234 と 20261231・ABCD1234 と xabcd12345").join() === "abcd1234" && kb8sIn(null).length === 0);
+  const lId = missThoughtLinkOf("お客様の段（stage）", "ax", TH), lKb = missThoughtLinkOf("決め abcd1234 の通り", "pr", TH), lKbAx = missThoughtLinkOf("決め abcd1234 の通り", "ax", TH);
+  t("①（id）の字で結ぶ", lId.id === "ax:stage" && lId.how === "id");
+  t("②決めの id8 → その決めを根拠に持つ考え（欄の種類と同じ種類を先に・候補は全部残す・退いた考えは使わない）", lKb.id === "pr:aix_people_only" && lKb.how === "kb" && lKbAx.id === "ax:aix_split" && lKb.candidates.join() === "pr:aix_people_only,ax:aix_split" && lKb.kb8.join() === "abcd1234", JSON.stringify(lKb));
+  const lName = missThoughtLinkOf("約束の返信が先に出す", "pr", TH), lNone = missThoughtLinkOf("自由な言葉 eeee9999", "pr", TH);
+  t("③考えの名前がそのまま欄にある", lName.id === "or:promise_then_aix" && lName.how === "name");
+  t("どれも無い＝考えが無い（決めの id8 は足す案の出所に残す）", lNone.id === null && lNone.how === null && lNone.kb8.join() === "eeee9999" && lNone.candidates.length === 0);
+  t("退いた考えの（id）では結ばない", missThoughtLinkOf("（old_rule）", "pr", TH).id === null);
+  const kbMiss = questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束", "お客様の段（stage）", "人だけが知る事は AIX（abcd1234）"), answer: "イ", owner_verdict: "外れ:原則" }, { axes, principles, names: NAMES, thoughts: TH })!;
+  const kbEl = (kbMiss.elements ?? {}) as { miss_link?: { how?: string; kb8?: string[] }; used?: string[] };
+  t("外れ:原則 の欄が決めの id8 だけでも考えに結ぶ（層はそのまま・thought_ids は（id）の字だけ）", kbMiss.miss_thought_id === "pr:aix_people_only" && kbMiss.miss_layer === "principle" && kbEl.miss_link?.how === "kb" && kbMiss.thought_ids.join() === "ax:stage", JSON.stringify({ t: kbMiss.miss_thought_id, el: kbMiss.elements }));
+  t("使った考えは elements.used に（軸の（id）と原則の決めの考え）", ["ax:stage", "pr:aix_people_only"].every((x) => kbEl.used?.includes(x)));
+  const nameMiss = questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束", "自由な言葉", "約束の返信が先に出す"), answer: "イ" }, { axes, principles, names: NAMES, thoughts: TH })!;
+  t("統括役の層が無い印の外れ: 原則→軸の順に結び、層は考えの種類から", nameMiss.verdict === "外れ" && nameMiss.miss_thought_id === "or:promise_then_aix" && nameMiss.miss_layer === "order" && (nameMiss.elements as { miss_link?: { how?: string } }).miss_link?.how === "name");
+  const noneMiss = questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束", "自由な言葉", "12/31 の決め 20261231 と eeee9999"), answer: "イ" }, { axes, principles, names: NAMES, thoughts: TH })!;
+  const noneEl = (noneMiss.elements ?? {}) as { miss_link?: { how?: string | null; kb8?: string[] } };
+  t("結べない外れは miss_thought_id 空・miss_link に決めの id8（日付は入れない）", noneMiss.miss_thought_id === null && noneMiss.miss_layer === null && noneEl.miss_link?.how === null && noneEl.miss_link?.kb8?.join() === "eeee9999", JSON.stringify(noneMiss.elements));
+  const hitEl = questionPrediction({ ...mq, ai_verdict: vAi("ア 先に約束"), answer: "ア それで" }, { axes, principles, names: NAMES, thoughts: TH })!.elements as { miss_link?: unknown; used?: string[] } | null;
+  t("当たりは miss_link を書かず used だけ", !!hitEl && hitEl.miss_link === undefined && hitEl.used?.join() === "ax:stage", JSON.stringify(hitEl));
+  t("考えを渡さない呼び方（前の形）は elements 空のまま", mMiss.elements === null && mMiss.miss_thought_id === null);
 }
 
 console.log("形の点検");

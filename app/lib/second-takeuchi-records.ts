@@ -508,6 +508,55 @@ export function answerStartsWithOption(answer: string | null | undefined, option
   const a = optionNorm(answer), o = optionNorm(option);
   return !!a && !!o && a.startsWith(o);
 }
+/**
+ * 2027-01-02 作業員W1（台帳 #1667 ①・#1882 ④・統括役 01/02 14時台「竹内さんの答え → 採点（自動）」「答えが自由文の物は規則で当てようとせず夜の DeepSeek で選択肢に当てる一覧へ」）:
+ *   選択肢の印（ア〜カ・①〜⑨）。予想と答えの両方が印で始まる時だけ、同じ印なら当たり・違えば外れ（ST2_OPTION_MARK_RULE）。
+ *   カタカナの印は後ろに区切り（空白・括弧・句読点・記号・終わり）がある時だけ印にする（「アリバイ」「イベント」の頭を印にしない・「イ。」の句点は区切り）。頭の括弧（「（ 等）は読み飛ばす。
+ *   印の無い答え（自由文）はここでは当てない＝scripts/lib/st2-loop の「自由文」の一覧（夜の DeepSeek）
+ */
+export const ST2_OPTION_MARK_RULE = "rule:option_mark";
+export function optionMarkOf(s: string | null | undefined): string | null {
+  const t = String(s ?? "").replace(/^[\s\u3000]*[「『【（(]?[\s\u3000]*/, "");
+  const c = /^[①②③④⑤⑥⑦⑧⑨]/.exec(t);
+  if (c) return c[0];
+  const k = /^([アイウエオカ])(?=$|[\s\u3000)）:：.．。、,，｜|」』】（(・])/.exec(t);
+  return k ? k[1] : null;
+}
+/** 考えを外れに結ぶ時に読む列（takeuchi_thoughts の id・種類・名前・根拠の決めの uuid・状態） */
+export type ThoughtLinkLite = { id: string; kind?: string | null; name?: string | null; kb_ids?: ReadonlyArray<string> | null; status?: string | null };
+/** 結び方: id＝欄に（考えの id）の字 ／ kb＝欄の決めの id8 を根拠に持つ考え ／ name＝考えの名前がそのまま欄にある */
+export type MissThoughtHow = "id" | "kb" | "name";
+export type MissThoughtLink = { id: string | null; how: MissThoughtHow | null; kb8: string[]; candidates: string[] };
+/** 欄の字の決めの id（8字の16進・前後が16進でない・数字だけの8字＝日付は外す） */
+export function kb8sIn(text: string | null | undefined): string[] {
+  return [...new Set([...String(text ?? "").toLowerCase().matchAll(/(?<![0-9a-f])([0-9a-f]{8})(?![0-9a-f])/g)].map((m) => m[1]).filter((x) => /[a-f]/.test(x)))];
+}
+/**
+ * 外れた予想の欄（軸か原則の字）から、どの考えが違ったかを決める（純関数・表にある考えだけ・退いた考えは使わない）。
+ *   2027-01-02 作業員W1（#1667 ②）: 本番の 21本の外れのうち考えに結べたのは 1本だけ。訳＝統括役の予想の欄は考えの id（（certainty）の形）でなく
+ *   決めの id8（ca55d42b 等）や自由な言葉で書かれていて、今の読み（thoughtIdsIn）は（id）の字しか見なかった。考えは根拠の決め（kb_ids）を持つので、決めの id から考えへ渡れる。
+ *   順: ①（id）の字 ②決めの id8 → その決めを根拠に持つ考え ③考えの名前（4字以上）がそのまま欄にある。同じ段に候補が2つ以上ある時は
+ *   欄の種類（軸＝ax・原則＝pr）と同じ種類の考え → 先に出た物（候補は全部 candidates に残す）。どれも無い時は id null＝「考えが無い」（決めの id は kb8 に残す＝足す案の出所）
+ */
+export function missThoughtLinkOf(part: string | null | undefined, prefer: "ax" | "pr" | null, thoughts: ReadonlyArray<ThoughtLinkLite>): MissThoughtLink {
+  const text = String(part ?? "");
+  const live = thoughts.filter((t) => !!t && ST2_THOUGHT_ID_RE.test(String(t.id ?? "")) && t.status !== "retired");
+  const kb8 = kb8sIn(text);
+  const pick = (ids: string[], how: MissThoughtHow): MissThoughtLink | null => {
+    const c = [...new Set(ids)];
+    if (!c.length) return null;
+    return { id: (prefer ? c.find((x) => x.startsWith(`${prefer}:`)) : undefined) ?? c[0], how, kb8, candidates: c };
+  };
+  const paren = [...text.matchAll(/[（(]([a-z][a-z0-9_]{1,39})[）)]/g)].map((m) => m[1]);
+  const byId = pick(paren.flatMap((x) => live.filter((t) => t.id.slice(t.id.indexOf(":") + 1) === x).map((t) => t.id)), "id");
+  if (byId) return byId;
+  const byKb = pick(kb8.flatMap((k) => live.filter((t) => (t.kb_ids ?? []).some((u) => String(u ?? "").toLowerCase().startsWith(k))).map((t) => t.id)), "kb");
+  if (byKb) return byKb;
+  const byName = pick(live.filter((t) => String(t.name ?? "").trim().length >= 4 && text.includes(String(t.name).trim())).map((t) => t.id), "name");
+  if (byName) return byName;
+  return { id: null, how: null, kb8, candidates: [] };
+}
+const MISS_LAYER_OF_THOUGHT_KIND: Readonly<Record<string, St2MissLayer>> = { axis: "axis", principle: "principle", order: "order", emphasis: "emphasis", style: "style" };
 /** 竹内さんが「推奨で」と任せた問いの印（owner_verdict・KB 7349b51e・scripts/lib/owner-model-metrics.ts の OWNER_VERDICT_DELEGATED と同じ字） */
 export const OWNER_DELEGATED = "任せた";
 /** 任せた問いの予想の行の注（verdict は null のまま＝当たりの数にも分母にも入れない） */
@@ -517,7 +566,7 @@ export const DELEGATED_NOTE = "任せた（竹内さんが推奨で任せた問�
  *   当たり外れ: 統括役の owner_verdict（当たり／外れ:軸／外れ:原則／はみ出し）が正。任せた（OWNER_DELEGATED）は verdict null・verdict_by owner_verdict・注 DELEGATED_NOTE
  *   （採点済みで当たりの数に入れない）。owner_verdict が無い時は答えがおすすめで始まれば当たり（rule）・ほかは採点待ち（null）
  */
-export function questionPrediction(q: QuestionRowIn, o: { axes: ReadonlySet<string>; principles: ReadonlySet<string>; names: ReadonlyArray<string> }): St2Prediction | null {
+export function questionPrediction(q: QuestionRowIn, o: { axes: ReadonlySet<string>; principles: ReadonlySet<string>; names: ReadonlyArray<string>; thoughts?: ReadonlyArray<ThoughtLinkLite> }): St2Prediction | null {
   const rec = clean(q.recommended);
   const v = parseVerdictText(q.ai_verdict);
   if (!v && !rec) return null;
@@ -544,11 +593,35 @@ export function questionPrediction(q: QuestionRowIn, o: { axes: ReadonlySet<stri
     else if (ov === OWNER_DELEGATED) delegated = true;
     if (verdict || delegated) by = "owner_verdict";
     else if (rec && answerStartsWithOption(q.answer, rec)) { verdict = "当たり"; by = "rule:answer_starts_with_recommended"; }
+    else {
+      // 2027-01-02 作業員W1（#1667 ①）: 予想と答えの両方が選択肢の印で始まる時だけ印で採点（自由文は当てない＝夜の DeepSeek の一覧）
+      const pm = optionMarkOf(v?.predicted ?? rec), am = optionMarkOf(q.answer);
+      if (pm && am) { verdict = pm === am ? "当たり" : "外れ"; by = ST2_OPTION_MARK_RULE; }
+    }
   }
+  // 2027-01-02 作業員W1（#1667 ②）: （id）で決まらなかった外れは、欄の決めの id8 と考えの名前からも結ぶ（統括役の層があればその欄・無ければ原則→軸の順）。
+  //   結べない外れは elements.miss_link に「考えが無い」の種（決めの id8）を残す。使った考え（当たりにも）は elements.used に（thought_ids は（id）の字だけのまま）
+  let link: MissThoughtLink | null = null;
+  const used: string[] = [];
+  if (v && o.thoughts?.length) {
+    for (const [part, pre] of [[v.axis, "ax"], [v.principle, "pr"]] as const) { const l = missThoughtLinkOf(part, pre, o.thoughts); if (l.id) used.push(...l.candidates); }
+    if (verdict === "外れ" && !missThought) {
+      const parts = miss === "axis" ? ([[v.axis, "ax"]] as const) : miss === "principle" ? ([[v.principle, "pr"]] as const) : ([[v.principle, "pr"], [v.axis, "ax"]] as const);
+      for (const [part, pre] of parts) { const l = missThoughtLinkOf(part, pre, o.thoughts); if (!link || (l.id && !link.id) || (!link.id && l.kb8.length > link.kb8.length)) link = l; if (l.id) break; }
+      if (link?.id) {
+        missThought = link.id;
+        if (!miss) miss = MISS_LAYER_OF_THOUGHT_KIND[o.thoughts.find((t) => t.id === link!.id)?.kind ?? ""] ?? null;
+      }
+    }
+  }
+  const usedIds = [...new Set(used)];
+  const elements = link || usedIds.length
+    ? { ...(link ? { miss_link: { how: link.how, kb8: link.kb8, candidates: link.candidates } } : {}), ...(usedIds.length ? { used: usedIds } : {}) }
+    : null;
   return {
     target_kind: "owner_question", target_ref: `oq:${q.id}`, basis_at: created, predicted_at: created, made_before: madeBefore,
     predicted: cutText(maskOwnerText(v?.predicted ?? rec, o.names), CONTEXT_MAX), predicted_option: rec ? cutText(maskOwnerText(rec, o.names), CONTEXT_MAX) : null,
-    confidence: v?.confidence ?? null, elements: null, thought_ids: [...axisIds, ...prIds], predicted_by: v ? "oq.ai_verdict" : "oq.recommended", model: null, cost_usd: 0,
+    confidence: v?.confidence ?? null, elements, thought_ids: [...axisIds, ...prIds], predicted_by: v ? "oq.ai_verdict" : "oq.recommended", model: null, cost_usd: 0,
     actual: answered ? cutText(maskOwnerText(q.answer, o.names), QUOTE_MAX) : null, resolved_at: ansAt, verdict, miss_layer: miss, miss_thought_id: missThought,
     verdict_by: by, verdict_at: verdict ? ansAt : null, new_axis: null, note: delegated ? DELEGATED_NOTE : null,
   };

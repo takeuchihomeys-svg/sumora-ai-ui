@@ -82,6 +82,10 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   //   入るのは 01/02 の昼の束の後＝最初の朝は 01/03（晩の鍵 01/02）＝01/02 の晩から数える（束がずれたら from もずらす）
   { name: "試験の判定と本番の影の向きが合う率", owner: "W2", re: /^exam_shadow_agree$/, from: "2027-01-01" },
   { name: "竹内さんの番を試験の正解に分けたか", owner: "W2", re: /^exam_takeuchi:coverage$/, from: "2027-01-02" },
+  // 2027-01-02 作業員W1（台帳 #1667 ①②・#1882 ④・#2227・統括役 01/02 14時台「晩（か朝）に自分で回る所まで」）: 第2の竹内の輪（scripts/st2-loop.ts --json --write --all-if-empty・
+  //   晩の鎖 exam-night-jobs の nightZeroCostSteps・土台の穴を台帳へのすぐ後・毎晩4行 st2_loop:*（ア〜エ）・scope takeuchi・エが 0 の晩も書く）。書いたかの印は st2_loop:scored_new。
+  //   day は晩の日（台本の主の日＝晩の鍵と同じ・0時の前に回っても外れない）。入るのは 01/02 の束の後＝01/02 の晩から数える（束がずれたら from もずらす）
+  { name: "第2の竹内の輪（採点→外れ→考え）", owner: "W1", re: /^st2_loop:scored_new$/, from: "2027-01-02" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -294,6 +298,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     // 2027-01-01 作業員W2（#2225・#2184）: 名簿に足した朝の鎖の2本も読む（影の向きの合う率の1行・竹内さんの番の分けの all の1行だけ＝場面ごとの行は読まない・⑨ の試験が見本で止める）
     lite("exam_shadow_agree", (q) => q.eq("metric", "exam_shadow_agree").eq("scope", "all"), recent),
     lite("exam_takeuchi", (q) => q.eq("metric", "exam_takeuchi:coverage").eq("scope", "all"), recent),
+    // 2027-01-02 作業員W1（#1667）: 名簿に足した第2の竹内の輪も読む（書いたかの印 st2_loop:scored_new・scope takeuchi の1行だけ・⑨ の試験が見本で止める）
+    lite("st2_loop", (q) => q.eq("metric", "st2_loop:scored_new").eq("scope", "takeuchi"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
