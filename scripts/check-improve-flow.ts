@@ -22,6 +22,7 @@ import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSyn
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { examLessonsFactOf, EXAM_LESSONS_FILE } from "./lib/exam-lessons-back"; // 2027-01-02 作業員W2（#1661）
 import { mustSeeQdRow, mustSeeSnapshot } from "./lib/must-see"; // 2027-01-02 統括役（KB b180ea8a・CLAUDE.md 絶対ルール 10）: 絶対に見る物の控え（始めの表示が読む）
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { nightChainFactOf, type NightChainFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-28 統括役: 晩の鎖が途中で止まった晩を赤に
@@ -337,6 +338,11 @@ export function problemFieldFacts(dirs = brainExamResultDirs().map((d) => dirnam
 
 /** 2026-12-31 作業員W2（#2061）: 退役の見張りの記録（exam-cache/problem-decisions-retired.json・晩の「試験の正解の見直し待ち」の手が書く）の決めを引く形の数え。
  *  ファイル1つを読むだけ（原則3 の gold_current と同じ記録）。無ければ null・読めなければ error 付き */
+/** 2027-01-02 作業員W2（#1661）: 学びの下書きの控え（exam-cache/exam-lessons-shadow.json・晩の鎖の最後の手が書く）。ファイル1つを読むだけ。無ければ null・読めなければ error 付き */
+export function examLessonsFacts(cache = examCacheRoot()): FlowFacts["examLessons"] {
+  const r = readCacheJson(cache, EXAM_LESSONS_FILE);
+  return examLessonsFactOf(r.json, r.missing);
+}
 export function goldCiteFormsFacts(cache = examCacheRoot()): FlowFacts["goldCiteForms"] {
   const r = readCacheJson(cache, "problem-decisions-retired.json");
   return citeFormsFactOf(r.json, r.missing);
@@ -1558,6 +1564,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerWindow, // 2026-12-26 作業員W2（#1835 ③）: 窓が細る前に全部の記録の物差し（owner_window_ahead）
     problemFields: problemFieldFacts(), // 2026-12-26 作業員W2（#1887）: 問題集の欄の届き（problem_fields_reach・ファイル1つ）
     goldCiteForms: goldCiteFormsFacts(), // 2026-12-31 作業員W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形（gold_cite_forms_held・ファイル1つ）
+    examLessons: examLessonsFacts(), // 2027-01-02 作業員W2（#1661）: 試験の外れが学びの下書きに返っているか（exam_lessons_back・ファイル1つ）
     strategyBuiltOff,
     examSpare: examSpareFacts(), // 2026-12-25 作業員W2（#1680）
     strategyReadout: strategyReadoutFacts(), // 2026-12-25 作業員W1（#1681）: 作戦の表の読み出しの新しさと朝の1行

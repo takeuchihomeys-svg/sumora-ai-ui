@@ -75,7 +75,8 @@ import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapsh
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
 import { mustSeeLines } from "./must-see"; // 2027-01-02 統括役（竹内さん 01/02 10時台「絶対見るものは絶対見るようにして」・KB b180ea8a・CLAUDE.md 絶対ルール 10）: 絶対に見る物を芯の一番上に
-import { QD_SCOPE_REFUSED_MARK } from "./quality-daily-write"; // 2027-01-02 作業員W1（#2282）: 表の決まりの断りの目印（晩の費用0の仕事の落ちの型）
+import { QD_SCOPE_REFUSED_MARK } from "./quality-daily-write";
+import { examLessonsBackVerdict, EXAM_LESSONS_FILE, EXAM_LESSONS_STALE_H, type ExamLessonsFact } from "./exam-lessons-back"; // 2027-01-02 作業員W2（#1661）: 試験の外れが学びの下書きに返っているか // 2027-01-02 作業員W1（#2282）: 表の決まりの断りの目印（晩の費用0の仕事の落ちの型）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -278,6 +279,8 @@ export type FlowFacts = {
   mapPillar?: MapPillarFact | null;
   /** 2026-12-31 作業員W2（#2061）: 退役の見張りの記録（exam-cache/problem-decisions-retired.json）の at と決めを引く形の数え citeForms（scripts/lib/exam-problem-decisions.ts の citeFormsFactOf）。ファイルが無ければ null・読んでいなければ undefined */
   goldCiteForms?: CiteFormsFact | null;
+  /** 2027-01-02 作業員W2（#1661）: 学びの下書きの控え（exam-cache/exam-lessons-shadow.json）。null＝控えが無い・読んでいなければ undefined */
+  examLessons?: ExamLessonsFact;
   /** 2026-12-25 統括役（#1681 段1・W1 の頼み）: 地図まわりの「作ったまま off」の作戦の表への割り当て（scripts/strategy-builtoff-check.ts と同じ条件）。読めなければ null・読んでいなければ undefined */
   strategyBuiltOff?: StrategyBuiltOffFact | null;
   /** 2026-12-25 作業員W2（#1680）: 試験の OpenAI の余りの記録（exam-cache/openai-spare の runs.jsonl・gate.jsonl）。runs.jsonl が無ければ null・読んでいなければ undefined */
@@ -2773,6 +2776,19 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     kb: ["e6d3fb79"],
     ledgerItem: 2061,
     judge: (f) => citeFormsVerdict(f.goldCiteForms, f.nowMs),
+  },
+  {
+    // 2027-01-02 作業員W2（台帳 #1661・統括役 01/02「exam_lessons_back の行」・CLAUDE.md 絶対ルール 9 外れから学ぶ・KB 599027c6）: 中身は scripts/lib/exam-lessons-back.ts の頭（理解の書面）。
+    //   学びの下書きの控えは 12/31 まで 0件のまま毎晩書かれ、誰も気づかなかった。入口ごと（係と作業員の対／本物の外れの表）に「外れがあるのに下書き 0」を赤にする。
+    //   置き場所: 決めを引く形の行の後・外れから学ぶ輪の行（missLearnFlowRows）の前
+    id: "exam_lessons_back",
+    label: "試験の外れが毎晩、統括の学びの下書きに返っている（外れがあるのに下書き 0 の入口が無い）",
+    must: `晩の鎖の最後の手（scripts/exam-lessons-shadow.ts）の控え exam-cache/${EXAM_LESSONS_FILE} が${EXAM_LESSONS_STALE_H}時間以内・係と作業員の対の確かな悪化があればその下書きが1本以上・本物の外れの表（#1661 C2）の窓に外れがあればその下書きが1本以上（7日で外れが 0 は黄）`,
+    owner: "作業員W2",
+    next: "古い・無い: 係の晩の費用0の仕事の出力（night-out/<晩>/ の「試験の外れ→統括の学びの下書き」の行）と exam-night-jobs.ts の行を見る。下書き 0: 行の「書かなかった訳」を見る（正解が分からない＝spec の accept・答えの行が無い＝結果の置き場・比べの物差しで外れた回が無い＝rowVerdictOf と比べの読みのずれ）。表の入口を止めた: NIGHT_LESSONS_REALMISS",
+    kb: ["599027c6"],
+    ledgerItem: 1661,
+    judge: (f) => examLessonsBackVerdict(f.examLessons, f.nowMs),
   },
   // 2027-01-02 作業員W1（#2293・#2283 の子・竹内さん 01/02 10時台「外れから学んで改善していく…絶対事項として」・KB 599027c6）: 外れから学ぶ輪の手（①層・②持ち主・⑦段の途中の効き・OpenAI の対）と、④ realmiss_nightly を含むまとめの1行（正本 miss-learn-loop.ts）
   ...missLearnFlowRows(),
