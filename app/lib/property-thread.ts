@@ -24,6 +24,7 @@
 import { splitPropertyName, matchRoomRefs, buildingKeyOf, type RoomRef } from "./customer-state";
 import { alternativeCaptureEnabled } from "./staff-capture";
 import { jstParts } from "./jst-date";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 import { staleMaterialOf, staleMaterialLine } from "./stale-material";
 // 2026-10-08 8巡目（記録の続き・竹内「オススメした物件と、お客さんが送ってきた物件をちゃんと保管できていればできる」）
 import { extractScreenshotProperty, seriesTokens } from "./own-property-match";
@@ -658,10 +659,16 @@ export function roomSourceLine(r: PtRoom): string | null {
  * ブレイン・返信の材料（今の番が物件の話の時だけ）。今の番の物件を先に、その物件の出来事を時刻順に。
  * 同じ会話で状況が動いた他の物件（見積・確認・交渉・お客様の反応があった物）を短く添える（最大 maxOthers 件）。
  */
+/** 比べの元の1行（anchorRef は PROPERTY_REF_ANCHOR_HINT=on の時だけ作られる＝off では通らない）。書き手の印 property_ref_anchor_hint // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口） */
+function anchorRefNoteMarked(r: NonNullable<PropertyThreadState["anchorRef"]>, turnText: string): string {
+  const t = anchorRefLines(r, turnText).join("\n");
+  if (t) noteWriterMark("property_ref_anchor_hint");
+  return t;
+}
 export function buildPropertyThreadNote(s: PropertyThreadState, opts: { maxOthers?: number; maxEvents?: number } = {}): string {
   // 2026-10-13 区切り4（レビュー）: 引用・名指しが無い番は、推定の ▶（turnHints＝並びの何番目・内覧の日にちの返事）を材料の文にだけ出す
   const targets = s.turnTargets.length ? s.turnTargets : (s.turnHints ?? []);
-  if (!targets.length) return s.turnReferent ? buildReferentNote(s, opts) : s.anchorRef ? anchorRefLines(s.anchorRef, s.turnReferentText ?? "").join("\n") : "";
+  if (!targets.length) return s.turnReferent ? buildReferentNote(s, opts) : s.anchorRef ? anchorRefNoteMarked(s.anchorRef, s.turnReferentText ?? "") : "";
   const maxEvents = opts.maxEvents ?? 6;
   const targetKeys = [...new Set(targets.map((t) => t.roomKey))];
   const lines: string[] = ["【🏠 物件ごとの状況（この会話の台帳・今の番の物件を先に）】"];

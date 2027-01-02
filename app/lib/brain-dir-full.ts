@@ -5,6 +5,7 @@
 //   新（BRAIN_DIR_FULL・既定 off・段で入れる）: 600字までは全文。超える時だけ、頭の160字＋後ろの文のうち手・答える物・約束の語を含む文を順に（全体 600字まで）。
 //   切った所は「…」1つ。brain-core には触れない（方向の文そのものは変えない・渡し方だけ）。
 import { stagedOnGlobal } from "./staged-global";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 
 export function brainDirFullOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
   return stagedOnGlobal("BRAIN_DIR_FULL", env);
@@ -19,6 +20,7 @@ const KEY_RE = /内覧|内見|ご案内|見学|見積|ピックアップ|探し|
 export function brainDirForWriter(dir: string | null | undefined, on: boolean): string {
   const d = String(dir ?? "");
   if (!on) return d.slice(0, BRAIN_DIR_OLD_CUT);
+  if (d.length > BRAIN_DIR_OLD_CUT) noteWriterMark("brain_dir_full"); // 書き手の印（on で旧の切り口より長い方向を渡した番＝off と文が違う番）
   if (d.length <= BRAIN_DIR_FULL_MAX) return d;
   const head = d.slice(0, BRAIN_DIR_OLD_CUT);
   const rest = d.slice(BRAIN_DIR_OLD_CUT);

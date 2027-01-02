@@ -569,7 +569,8 @@ function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   // 2026-11-13 作業員7b（作業員4 の実物 12348・統括役の頼み・T2 の型）: 持ち込みの物件の画像でも、お客様の問いが審査の事情（場面 S3_screening・「審査落ちててここって厳しいですよね？」）で、
   //   ブレインが AIX を空にして返信の依頼を書いた番は、持ち込みの網（募集状況＋御見積書の約束）を当てない（ブレインの返信のまま・竹内さんは AIX【電話】で審査の打合せ）。
   //   弱い所 349 の審査の番の守り（TWO_STAGE_SCREENING_NO_REWRITE）と同じ形を、持ち込みの網の前に置く。既定 off（BROUGHT_SCREENING_NO_PROMISE=on）
-  if (broughtBoth && broughtScreeningNoPromiseOn() && i.screeningBrainReply === true) return null;
+  // 2027-01-02 作業員W2（#2253 Q4・#113）: on でこの守りが2段の約束を外した番の試験の印（off では通らない行＝off で立たない・答えは変えない）
+  if (broughtBoth && broughtScreeningNoPromiseOn() && i.screeningBrainReply === true) { if (i.marks) i.marks.brought_screening_no_promise = 1; return null; }
   // 2026-11-13 作業員7b（ASK_PARTS_SPLIT・S5）: ブレインの依頼の部分（parts）が全部「今言える」（資料・会社の事実・確認が要る部分なし）と言っている番は、持ち込みの網の約束を当てない
   if (broughtBoth && askPartsSplitOn() && i.askPartsAllNow === true) return null;
   if (broughtBoth && i.brought) {

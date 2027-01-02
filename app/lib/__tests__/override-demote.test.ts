@@ -105,7 +105,7 @@ t("on で下げる＝ブレインの答えのまま・食い違いを記録", ((
   t("持込の予告: on で待ち合わせは残す", customerWillSendOverrides([], "meeting_place", { BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "on" }) === false);
   const bc2 = (require("node:fs") as typeof import("node:fs")).readFileSync((require("node:path") as typeof import("node:path")).join(__dirname, "..", "brain-core.ts"), "utf8");
   t("配線: 持込の予告の条件に customerWillSendOverrides", bc2.includes("customerWillSendFirst && customerWillSendOverrides(demotedOverrides, finalAix)"));
-  t("配線: 印を写す（保存の前）", bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") > 0 && bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") < bc2.indexOf("material_marks: Object.keys(materialMarks).length"));
+  t("配線: 印を写す（保存の前）", bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") > 0 && bc2.indexOf("markDemotedFamilies(materialMarks, demotedOverrides)") < bc2.indexOf("material_marks: switchActedMarks(materialMarks"));
 }
 // 2026-12-16 作業員W1（KB d4d7b2cf 室内写真もブレインに任せる）
 {

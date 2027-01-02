@@ -61,7 +61,19 @@ export const SWITCH_WRITER_MARK: Readonly<Record<string, { mark: string; path: W
   AIX_ESTIMATE_IMAGE_ROLE: { mark: "estimate_image_role", path: "aix", ledger: 1074 },
   LISTING_NAME_STRIP: { mark: "listing_name_stripped", path: "aix", ledger: 1074 },
   FC_VERIFY_KEEP_OTHERS: { mark: "fc_verify_keep_others", path: "draft", ledger: 0 }, // 2026-12-24 W1（q800 #23218・KB 246945a7）: 照合の後に残した指摘の数（最終チェックは書き手の段の中）
-  NEAR_OPINION_LINE_TO_COMPOSE: { mark: "near_opinion_line", path: "draft", ledger: 1793 }, // 2026-12-26 W1（#1793）: on で近い番の意見の1行が書き手に渡す設計図の注記に載った番だけ（writer-part-marks・記録だけ）
+  NEAR_OPINION_LINE_TO_COMPOSE: { mark: "near_opinion_line", path: "draft", ledger: 1793 },
+  // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）: on の枝の中でだけ付く（off では付かない）
+  PROMPT_TIME_WORDS_LEDGER: { mark: "time_words_ledger", path: "draft", ledger: 1317 },
+  PROPERTY_REF_ANCHOR_HINT: { mark: "property_ref_anchor_hint", path: "draft", ledger: 1337 },
+  REPLY_CONDITION_TIERS: { mark: "reply_condition_tiers", path: "draft", ledger: 1241 },
+  SITUATION_WRITER_TIMELINE_PROMISES: { mark: "situation_writer_timeline_promises", path: "draft", ledger: 855 },
+  H4_CELL_STRIP: { mark: "h4_cell_strip", path: "draft", ledger: 1514 },
+  BRAIN_DIR_FULL: { mark: "brain_dir_full", path: "draft", ledger: 1352 },
+  REPLY_HINT_RESPECT_SAID: { mark: "reply_hint_respect_said", path: "draft", ledger: 1098 },
+  CONDITION_SHAPE_KEEP_FIRST_ONLY: { mark: "condition_shape_first_only", path: "draft", ledger: 179 },
+  PAIR_BRAIN_FIRST: { mark: "pair_brain_first", path: "draft", ledger: 1348 },
+  COMPOSE_PHRASE_CATALOG: { mark: "compose_phrase_catalog", path: "draft", ledger: 195 },
+  COMPOSE_PLAN_ROWS_V2: { mark: "compose_plan_rows_v2", path: "draft", ledger: 271 }, // 2026-12-26 W1（#1793）: on で近い番の意見の1行が書き手に渡す設計図の注記に載った番だけ（writer-part-marks・記録だけ）
 };
 
 /** 2026-12-01 作業員A（AIX の連携の地図の土台②）: AIX の文の書き手が受け取った物の印（スイッチに付かない・記録だけ・exam-aix-text の行の writerMarks）

@@ -97,10 +97,10 @@ export function pickupTiersMaterialText(line: string): string {
   return s ? `\n【物件出しの条件の段（お客様の答えから・事実だけ。第一で探し、第一で少ない時は第二の段で広げる。要確認は決めつけずに確かめる）】\n${s}` : "";
 }
 
-function putMark(marks: TiersMarks | undefined, n: number) {
+function putMark(marks: TiersMarks | undefined, n: number, key = "condition_tiers") {
   if (!marks || n <= 0) return;
-  if (typeof marks === "function") marks("condition_tiers", n);
-  else marks.condition_tiers = n;
+  if (typeof marks === "function") marks(key, n);
+  else marks[key] = n;
 }
 
 /**
@@ -125,6 +125,9 @@ export async function brainPickupTiersMaterial(
     const text = pickupTiersMaterialText(lineOf(t));
     if (text) {
       putMark(marks, text.length);
+      // 2027-01-02 作業員W2（#2253 Q4 の残り・#1202）: フォームの後の発言の築年数・広さを1行に添えた番だけの印（turn_line は CONDITION_TIERS_TURN_AGE_SIZE が on の時だけ
+      //   condition-tiers-server.withTurnAgeSize が書く＝off では立たない）。condition_tiers の字数は off でも立つので、スイッチの効きを分けられなかった
+      if (t?.turn_line) putMark(marks, 1, "tiers_turn_age_size");
       console.log(JSON.stringify({ tag: "brain:condition-tiers", conversationId: conversationId ?? null, tiers: t?.tiers?.length ?? 0, unsure: t?.unsure?.length ?? 0, source: t?.source ?? null }));
     }
     return text;

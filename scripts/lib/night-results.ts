@@ -5,7 +5,7 @@
 //   効いた問題: 目当ての印が付いた問題で、前（off＝main の基準）の過半数が不合格・今（on）の過半数が合格。守りの問題: 組の --only のうち効く問題でない物（今の過半数が合格か）。
 //   自動で on の条件（3つ）: ①DeepSeek の組で悪化0 ②効いた問題が1つ以上 ③同じスイッチの Claude の確かめ（LLM_TEST_FINAL_CLAUDE=1）の組も悪化0。
 //     対象外: on にしたスイッチが2つ以上の組（どれが効いたか分からない）・AIX の文を変えるスイッチ（AIX_ で始まる・exam-aix-text の組）・段階で読む名簿に無いスイッチ（表に書いても効かない）・竹内さんの確認待ちの行。
-import { SWITCH_TARGET_MARK } from "./exam-snapshot-need";
+import { ON_ONLY_MARKS, targetMarkOf } from "./exam-snapshot-need";
 import { GUARD_KIND_JA, type GuardKind, type GuardGateMode } from "./exam-guard-kinds";
 import type { OwnerStd } from "./exam-owner-standard";
 import { parseStage, stageOf, stageText, type Stage } from "../../app/lib/rollout";
@@ -28,10 +28,13 @@ export type NightGroup = {
   worseRef?: string[]; effectRef?: string[]; guardWorseRef?: string[];
   /** 2026-12-24 作業員W2（#1606）: 判定で分母から外した「試行で測れない問題」（result の unmeasurable）と、組の --only */
   unmeasurable?: string[]; only?: string[];
+  /** 2027-01-02 作業員W2（#2253 Q4）: on の時だけ立つ作りの印（ON_ONLY_MARKS）が比べる元（off の側）の答案に立った問題＝印の作りの外れ（効いた問題の数えは当てにならない） */
+  offMarked?: string[];
 };
 /** 印の言い換え（目当ての印と同じ部品が付ける別の印・11/29 a-mil の far_move_in_search_now） */
 export const MARK_ALIAS: Readonly<Record<string, readonly string[]>> = { ROUTE_MOVE_IN_LATER_SPLIT: ["far_move_in_search_now"] };
-const marksOf = (sw: string): string[] => [SWITCH_TARGET_MARK[sw], ...(MARK_ALIAS[sw] ?? [])].filter((x): x is string => !!x);
+// 2027-01-02 作業員W2（#2253 Q4）: 書き手の段の印（writer-marks-table・答案の row.writerMarks）も目当ての印に（旧はブレインの段の表だけ＝書き手の部品の1本ずつの組は触れた問題が0）
+const marksOf = (sw: string): string[] => [targetMarkOf(sw), ...(MARK_ALIAS[sw] ?? [])].filter((x): x is string => !!x);
 
 export function kindOfVerdict(v: string): Kind {
   const s = String(v ?? "");
@@ -66,6 +69,8 @@ export function readGroup(o: {
   const claude = String(o.env.LLM_TEST_FINAL_CLAUDE ?? "") === "1";
   const keys = marksOf(o.switch);
   const reached = [...new Set(o.nowRows.filter((r) => keys.some((k) => r.marks && k in r.marks)).map((r) => r.id))];
+  const onOnly = keys.filter((k) => ON_ONLY_MARKS.has(k));
+  const offMarked = onOnly.length ? [...new Set(o.baseRows.filter((r) => onOnly.some((k) => Number((r.marks ?? {})[k] ?? 0) > 0)).map((r) => r.id))] : [];
   const now = majorityPass(o.nowRows), base = majorityPass(o.baseRows);
   const fl = o.flaky ?? new Set<string>();
   // 2026-12-24 #1640（竹内さんの決め c6366918・KB 2cea51db）: 正解の元が従業員の送信・分からない問題は、良くなった・悪くなったに数えない（参考の欄に並べる）
@@ -94,7 +99,7 @@ export function readGroup(o: {
   return {
     label: o.label, switch: o.switch, onSwitches, claude, at: o.at, kind, verdict: o.verdict.slice(0, 120), effect,
     guardsPass: guards.filter((id) => now.get(id) === true), guardsFail: guards.filter((id) => now.get(id) === false && !fl.has(id)), reached, worse: worseReal, worseFlaky, ...guardPart, ...refPart,
-    only: [...o.only], ...(o.unmeasurable?.length ? { unmeasurable: [...o.unmeasurable] } : {}),
+    only: [...o.only], ...(o.unmeasurable?.length ? { unmeasurable: [...o.unmeasurable] } : {}), ...(offMarked.length ? { offMarked } : {}),
   };
 }
 

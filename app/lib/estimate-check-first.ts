@@ -92,7 +92,7 @@ export function openEstimatePromiseText(messages: ReadonlyArray<Msg>, maxStaffTe
  * 見積の約束の AIX を、確認＋見積の約束なら【物件確認した】にする（a092eb66 ①）。
  * 最後のこちらの文（媒体を除く）が確認＋見積の約束の時だけ＝その後に確認の結果を送っていれば（最後の文が報告）変えない。
  */
-export function promiseEstimateCheckFirst<T extends PromiseAix>(promiseAix: T, messages: ReadonlyArray<Msg>, convId: string | null = null, env: Env = typeof process !== "undefined" ? process.env : {}): T {
+export function promiseEstimateCheckFirst<T extends PromiseAix>(promiseAix: T, messages: ReadonlyArray<Msg>, convId: string | null = null, env: Env = typeof process !== "undefined" ? process.env : {}, marks: Record<string, number> | null = null): T {
   if (!promiseAix || promiseAix.kind !== "estimate" || promiseAix.action !== "estimate_sheet") return promiseAix;
   if (!estimateCheckFirstOn(env)) return promiseAix;
   const lastStaff = [...messages].reverse().find((m) => m.sender === "staff" && !isMedia(String(m.text ?? "")) && String(m.text ?? "").trim());
@@ -100,6 +100,8 @@ export function promiseEstimateCheckFirst<T extends PromiseAix>(promiseAix: T, m
   // 2026-12-24 作業員W2（ESTIMATE_CHECK_FIRST_WIDE・既定 off＝ここで今まで通り返る）: 最後の文で当たらない時だけ、まだ果たしていない見積の約束の文を広げた形で読む
   const wide = !narrow && estimateCheckFirstWideOn(env) && isCheckAndEstimatePromiseWide(openEstimatePromiseText(messages));
   if (!narrow && !wide) return promiseAix;
+  // 2027-01-02 作業員W2（#2253 Q4・#1523）: 広げた形で当たった番の試験の印（wide は on の時だけ true＝off では立たない・答えは変えない・brain-core の markSink）
+  if (wide && marks) marks.estimate_check_first_wide = 1;
   console.log(JSON.stringify({ tag: "brain:estimate-check-first", conversationId: convId, from: wide ? "promise_wide" : "promise", would: "estimate_sheet", to: "property_check_result" }));
   return { action: "property_check_result", kind: "check" } as T; // 呼び出し側の型（resolveStaffPromiseAix の答え）は action に property_check_result・kind に check を持つ
 }

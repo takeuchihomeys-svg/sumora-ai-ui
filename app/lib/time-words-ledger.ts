@@ -9,6 +9,7 @@
 //   スイッチ PROMPT_TIME_WORDS_LEDGER（段・既定 off）。判定は呼ぶ側で timeWordsLedgerOn() を見る。
 import { jstDayStartMs, jstParts, WEEKDAYS_JA } from "./jst-date";
 import { stagedOnGlobal } from "./staged-global";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 
 type Env = Record<string, string | undefined>;
 const DAY_MS = 24 * 3600 * 1000;
@@ -64,6 +65,7 @@ export function buildTimeWordsLedger(msgs: ReadonlyArray<LedgerMsg>, nowMs: numb
     rows.push(`・${dayLabel(t)}・${days}日前 ${who}「${excerpt(text, hit.index, hit[0].length)}」`);
   }
   if (rows.length === 0) return "";
+  if (timeWordsLedgerOn()) noteWriterMark("time_words_ledger", rows.length); // 書き手の印（on の時だけ・行の数）
   return `\n\n【🗓 時を表す言葉の発言日（今日は ${dayLabel(nowMs)}・日本時間）】\n${rows.join("\n")}\n` +
     "→ 履歴の「年明け」「来月」「明日」「〇月」「先日」等は、その発言の日から数えた時。今日と比べ、まだ来ていない時期を来た事のように書かない" +
     "（例: 9/23 の「年明けに連絡します」は 12/10 にはまだ年明け前）。前の発言の時の言葉を受ける時は、今日から見た言い方に直すか日付に触れない。";

@@ -138,6 +138,10 @@ const ROUTE_EXTRA_MARKS = ["route_strategy", "route_arm", "scene_tree", "propert
 export function routeEvidenceMarks(evidence: ReadonlyArray<string> | null | undefined, materialMarks: Record<string, number>, flowMarks: { il?: string; sxt?: string; mtt?: string; rfc?: string }): void {
   const ev = evidence ?? [];
   if (ev.some((e) => e.startsWith("次の一手を番で選び直し:"))) materialMarks.route_next_by_turn = 1;
+  // 2027-01-02 作業員W2（#2253 Q4・統括役の決め イ＝今ある根拠から取る印）: on の時だけ付く根拠（apply-route-map）から。off では根拠が付かない＝印も立たない
+  //   apply_check_first＝APPLY_INTENT_CHECK_FIRST が「申込の前の確かめ」の分かれ道を開いた番／lapsed_from_history＝VIEWING_LAPSED_FROM_HISTORY が内覧の記録で実施の未確認を変えた番
+  if (ev.some((e) => e.startsWith("申込の前の確かめ:"))) materialMarks.apply_check_first = 1;
+  if (ev.some((e) => e.startsWith("内覧の記録で実施を確かめた:"))) materialMarks.lapsed_from_history = 1;
   // 2026-12-15 作業員W3（#617・APPLY_ROUTE_NEXT_SHADOW_MARK 既定 off）: off の番で選び直しが当たる番の影の印（記録だけ・材料は変えない）
   if (ev.some((e) => e.startsWith("次の一手を番で選び直す候補（影）:"))) materialMarks.route_next_by_turn_shadow = 1;
   const il = ev.find((e) => e.startsWith("葉:"));

@@ -38,6 +38,8 @@ export type ContractTermsMaterial = {
   allSent?: number;
   /** 2026-11-29 作業員A（#882 ②・CONTRACT_TERMS_SCREENING_GUARANTOR=on の時だけ）: 審査の通りやすさの問いから保証会社の行を読んだ（印 contract_screening_guarantor） */
   byScreening?: boolean;
+  /** 2027-01-02 作業員W2（#2253 Q4・#1573・CONTRACT_TERMS_PARKING_REQUEST=on の時だけ）: 駐車場を借りたいと頼む文から駐車場の行を読んだ（印 contract_terms_parking） */
+  byParking?: boolean;
 };
 
 export function contractTermsAnswerEnabled(): boolean {
@@ -132,6 +134,7 @@ export async function loadContractTermsAnswer(o: {
   const plainTopics = detectContractTermTopics(o.customerText);
   const topics = detectContractTermTopics(o.customerText, { screeningGuarantor, parkingRequest }).filter((t) => !(o.excludeTopics ?? []).includes(t));
   const byScreening = screeningGuarantor && topics.includes("guarantor_company") && !plainTopics.includes("guarantor_company");
+  const byParking = parkingRequest && topics.includes("parking") && !plainTopics.includes("parking");
   if (!topics.length) return null;
   const { data: lastCust } = await supabase.from("messages").select("created_at, quoted_message_id")
     .eq("conversation_id", o.conversationId).eq("sender", "customer").order("created_at", { ascending: false }).limit(1);
@@ -203,7 +206,7 @@ export async function loadContractTermsAnswer(o: {
   }
   const routes = usable.map((t) => routeContractTerm(t, material, { questionText: o.customerText, moveInDocRoute: moveInDocRouteActive() }));
   const t: ContractTarget = { name: target.name, roomNo: target.roomNo };
-  return { topics: usable, target: t, routes, allInMaterial: allInMaterialOf(routes), note: buildContractTermsNote(t, routes), source, ...(byScreening && usable.includes("guarantor_company") ? { byScreening: true } : {}) };
+  return { topics: usable, target: t, routes, allInMaterial: allInMaterialOf(routes), note: buildContractTermsNote(t, routes), source, ...(byScreening && usable.includes("guarantor_company") ? { byScreening: true } : {}), ...(byParking && usable.includes("parking") ? { byParking: true } : {}) };
 }
 
 /** 時間の枠つき（返信生成・ブレインは待ちすぎない）。枠を過ぎたら null＝今まで通り */

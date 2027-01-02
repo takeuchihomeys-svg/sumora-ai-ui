@@ -1008,6 +1008,7 @@ type PromptOverrides = {
  */
 function conditionKeepShapeLine(no: string, isFirstEverReply: boolean): string {
   const firstOnly = stagedOnGlobal("CONDITION_SHAPE_KEEP_FIRST_ONLY", process.env); // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
+  if (firstOnly && !isFirstEverReply) noteWriterMark("condition_shape_first_only"); // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）: on で2回目以降の締めを行動宣言にした番
   if (!firstOnly || isFirstEverReply) return no === "④" ? "サポート継続宣言 — 「〇〇さんがご満足頂くお部屋が見つかるまで全力でサポートさせて頂きます😌！！」の方向で締める".replace(/^/, "④ ") : "「〇〇さんがご満足頂くお部屋が見つかるまで全力でサポートさせて頂きます😌！！」で締める".replace(/^/, "⑤ ");
   return `${no} 締め — 行動宣言（ピックアップしてお送りする約束）で締める。継続の約束（全力でサポート）は決まりで足さない（竹内さんは2回目以降の言い直しでは6割が入れない・入れる時は上の【🧭】・方向の文に従う）`;
 }
