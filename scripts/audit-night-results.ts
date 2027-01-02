@@ -10,13 +10,13 @@ import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync, m
 import { join, dirname } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 // 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
-import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, finalCheckWhenOf, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
+import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, finalCheckWhenOf, finalCheckPerDayMax, trimFinalCheckPlans, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
 // 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない控え・後の関所・待ちの長さ・作業ツリーを揃える・比べられなかった物の積み直し・最後の確かめの結果を 7日読む
 import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, finalCheckLedgerPath, readFinalCheckLedger, finalCheckLabelSeen, refusalForLabelSince,
   finalCheckRerunOf, finalCheckHoldWhy, finalCheckAlignDecision, finalCheckResultUsable, switchCodeFilesOf, prependLedgerLines, finalCheckLabelOf,
   FINAL_CHECK_ADD_TIMEOUT, FINAL_CHECK_FRAME_SEC_DEFAULT, FINAL_CHECK_LEDGER_ITEM, FINAL_CHECK_KIND_JA, FINAL_CHECK_RESULT_DAYS, FINAL_CHECK_RETRY_KINDS,
   type FinalCheckAddOutcome, type FinalCheckRefusalRow } from "./lib/final-check-auto";
-import { syncExamWorktree, queuePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
+import { syncExamWorktree, queuePairPin, sameVersionPartners, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
@@ -153,7 +153,8 @@ function alignBeforeFinalChecks(cwd: string): string {
   const jobsIn = (re: RegExp) => { try { return readdirSync(Q).filter((f) => re.test(f)).map((f) => readJson<{ label?: string; cwd?: string; hold?: unknown }>(join(Q, f))).filter((j): j is { label: string; cwd?: string; hold?: unknown } => !!j && typeof j.label === "string"); } catch { return []; } };
   const same = (a?: string) => !!a && a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === cwd.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const claimedHere = jobsIn(/\.json\.claimed$/).some((j) => same(j.cwd));
-  const partnersOf = (label: string): PairPartnerRun[] => pairPartnerLabels(label).flatMap((l) => { const r = readJson<{ at?: string; runHead?: string }>(join(RES, `${l}.json`)); return r ? [{ label: l, at: r.at ?? null, runHead: r.runHead ?? null }] : []; });
+  // 01/02 統括役: 同じ版の相手は sameVersionPartners（対に加えて、1本だけ on の組 one-… → その晩の main の組）＝one-… が待つ時も揃えない
+  const partnersOf = (label: string): PairPartnerRun[] => sameVersionPartners(label).flatMap((l) => { const r = readJson<{ at?: string; runHead?: string }>(join(RES, `${l}.json`)); return r ? [{ label: l, at: r.at ?? null, runHead: r.runHead ?? null }] : []; });
   const pin = queuePairPin({ waiting: jobsIn(/\.json$/), cwd, partnersOf, head: headOfCwd(cwd), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
   const d = finalCheckAlignDecision({ env: process.env, claimedHere, pairPin: pin });
   if (!d.go) return `積む前に作業ツリーを揃えない（${d.why}）`;
@@ -393,7 +394,9 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
         const rerun = finalCheckRerunOf(decisions, finGroups);
         const candNames = [...new Set(decisions.filter((d) => (d.code === "no_claude" || rerun.has(d.switch)) && d.effect.length > 0).map((d) => d.switch))];
         const hold = await finalCheckHoldsOf(sb, candNames, gateMode !== "off" ? (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) : null);
+        // 1回に積む本数（統括役 01/02 の足し）: まず昼の上限（FINAL_CHECK_DAY_MAX・既定 4）で案を作り、送り先と時刻が決まった後で晩は 2本に切る（越えた案は後回し＝控えへ）
         const fin0 = planFinalChecks({ decisions, groups: finGroups, jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day,
+          limits: { perMorning: Math.max(FINAL_CHECK_LIMITS.perMorning, finalCheckPerDayMax(process.env, false)) },
           ledger: ledger0, hold: (sw) => hold.get(sw) ?? null, rerun });
         // 本番のブレインの送り先（最後の確かめの入口 llm-test-harness と同じ読み・積む案がある時だけ DB を読む）。OpenAI なら依頼に OpenAI の印＝積む時の関所が
         //   試験の OpenAI の晩の上限（$10・竹内さんの決め d2c52b34）に入れて数える。読めない時は積まない（理由は final-check-auto.finalCheckBrainRouteOf）
@@ -405,16 +408,17 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
             brain = finalCheckBrainRouteOf(bp.prodOpenai); brainLine = bp.line;
           } catch (e) { brainLine = `読めない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）`; }
         }
+        // 流す時刻（統括役 01/02 の続き②・KB 612ac823）: 送り先が OpenAI の朝の回は今日の昼 12時から1本ずつ（その日の晩の上限に数える）・ほかは今晩 22時から
+        const when = brain === "unknown" ? null : finalCheckWhenOf({ nowMs: Date.now(), brain, env: process.env });
+        const perRun = finalCheckPerDayMax(process.env, when ? when.night : true);
         const fin: { plans: FinalCheckPlan[]; skips: FinalCheckSkip[] } = brain === "unknown" && fin0.plans.length
           ? { plans: [], skips: [...fin0.skips, ...fin0.plans.map((p) => ({ switch: p.switch, why: `本番のブレインの送り先が読めない＝試験の OpenAI の晩の上限（d2c52b34）に数えられない（${p.label}・${brainLine.slice(0, 80)}）`, defer: true }))] }
-          : fin0;
+          : trimFinalCheckPlans(fin0, perRun);
         if (fin.plans.length || fin.skips.length) console.log(`\n### 最後の確かめを積む（#2059・no_claude のスイッチ・${finMode === "on" ? "積む" : "案だけ"}）`);
         if (fin0.plans.length) console.log(`  本番のブレインの送り先: ${brain === "openai" ? "OpenAI＝依頼に EXAM_BRAIN_PROVIDER=openai（関所が試験の OpenAI の晩の上限 $10 に入れて数える）" : brain === "claude" ? "Claude＝印なし（Claude と DeepSeek の晩の上限で数える）" : "読めない＝積まない"}｜${brainLine.slice(0, 160)}`);
         if (rerun.size) console.log(`  比べられなかった最後の確かめ（積み直しの候補・2本まで）: ${[...rerun].map(([sw, v]) => `${sw}（${v}）`).join("・")}`);
         for (const s of fin.skips) console.log(`  ・ ${s.switch}: 積まない（${s.why}）`);
-        // 流す時刻（統括役 01/02 の続き②・KB 612ac823）: 送り先が OpenAI の朝の回は今日の昼 12時から1本ずつ（その日の晩の上限に数える）・ほかは今晩 22時から
-        const when = brain === "unknown" ? null : finalCheckWhenOf({ nowMs: Date.now(), brain, env: process.env });
-        if (when && fin.plans.length) console.log(`  流す時刻: ${when.why}`);
+        if (when && fin.plans.length) console.log(`  流す時刻: ${when.why}・1回に ${perRun}本まで${when.night ? "" : "（昼・FINAL_CHECK_DAY_MAX・越える物は係の晩の上限の関所が断る＝控えに残る）"}`);
         const qa = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
         const frameSec = Number(arg("frame-sec", String(FINAL_CHECK_FRAME_SEC_DEFAULT))) || FINAL_CHECK_FRAME_SEC_DEFAULT;
         // ④ 積む前に作業ツリーを揃える（--add の関所「作業ツリーが origin/main より古い」で断られないように・試験の最中と対の後ろが待つ時はしない）
