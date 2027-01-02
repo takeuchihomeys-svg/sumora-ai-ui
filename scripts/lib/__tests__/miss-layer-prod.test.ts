@@ -7,7 +7,7 @@ import {
   mapTreeStageOf, factOnlyMissOf, MISS_LAYER_SWITCH_GATED, TREE_SWITCH_OFF_NOTE,
   type ProdTableRow, type ProdWatchRow, type TreeNodeLite,
 } from "../miss-layer-prod";
-import { examMissLayerInputOf, examMissLayerOf, recInAccept, examMissFilesOf, stageOfStation, type ExamMissRow, type ExamSpecLite } from "../miss-layer-exam";
+import { examMissLayerInputOf, examMissLayerOf, recInAccept, examMissFilesOf, stageOfStation, h3UnseenNotesOf, tableUnlinkedWhyOf, type ExamMissRow, type ExamSpecLite } from "../miss-layer-exam";
 import { checkMissLayerMark, missLayerOf, missLayerTally, type MissLayerMark } from "../../../app/lib/miss-layer";
 import { mapTreeKeysOf, MAP_TREE_JOIN } from "../../../app/lib/map-tree-key";
 import { ROUTE_NODES } from "../../../app/lib/apply-route-map";
@@ -165,6 +165,26 @@ console.log("■ 試験の答案（同じ層・同じ印の名前）");
   t("#2289 試験の off の脚（mtt も木の印も無い）は木×届くにしない・注 tree_switch_off", (() => { const x = examMissLayerInputOf(R(), spec, { table: table(), tree: thickTree }); return !!x && !x.flags.some((f) => f.sub === "not_delivered") && (x.notes ?? []).includes("tree_switch_off"); })());
   t("合格の答案は一致の番（比べの側）", keep(examMissLayerOf(R({ score: { pass: true }, path: { ok: true } }), spec))?.ok === true);
   t("駅の id → 段（一番細かい段）", stageOfStation("proposing") === "proposing" && stageOfStation("pickup") === "searching" && stageOfStation("estimate") === "estimate_sent" && stageOfStation("x") === null);
+  // 2027-01-02 作業員W2（台帳 #2290）: 駅と表を見ていない訳の注（型にしない・何番ずつかを数える）
+  const J = (x: unknown) => JSON.stringify(x);
+  t("#2290 段の比べを見ていない訳: 問題に駅が無い・段の表に無い・答案に段が無い・5段の名でない（2つ付く事もある・傘は h3_unseen）",
+    J(h3UnseenNotesOf(null, "hearing")) === J(["h3_unseen", "h3_unseen:no_station"]) && J(h3UnseenNotesOf("x", "hearing")) === J(["h3_unseen", "h3_unseen:station_off_map"])
+    && J(h3UnseenNotesOf("hearing", "")) === J(["h3_unseen", "h3_unseen:no_brain_phase"]) && J(h3UnseenNotesOf("", "searching")) === J(["h3_unseen", "h3_unseen:no_station", "h3_unseen:brain_phase_unknown"])
+    && J(h3UnseenNotesOf("hearing", "hearing")) === J(["h3_unseen", "h3_unseen:other"]));
+  t("#2290 答案: 駅の無い問題は注 h3_unseen:no_station（駅を見ていない）・駅と段が揃えば注なし（段の比べを見た）", (() => {
+    const a = examMissLayerInputOf(R(), { ...spec, station: null }), b = examMissLayerInputOf(R(), spec), c = examMissLayerInputOf(R({ trace: null }), spec);
+    return !!a && (a.notes ?? []).includes("h3_unseen:no_station") && !a.seen.includes("station") && !!b && !(b.notes ?? []).some((n) => n.startsWith("h3_unseen")) && b.seen.includes("station")
+      && !!c && (c.notes ?? []).includes("h3_unseen:no_brain_phase");
+  })());
+  t("#2290 表の行に結べない訳（傘 table_unlinked は今まで通り）: 会話の行が無い・2分の外（1時間未満／1日未満／1日以上）・問題に時刻が無い・問題が無い", (() => {
+    const far = (h: number) => examMissLayerInputOf(R(), spec, { table: table(row({ atMs: T0 + h * 3_600_000 })), tree: thickTree });
+    const other = examMissLayerInputOf(R(), spec, { table: table(row({ conv8: "bbbbbbbb" })), tree: thickTree });
+    const noKey = examMissLayerInputOf(R(), { ...spec, at: null }, { table: table(), tree: thickTree });
+    const has = (x: ReturnType<typeof examMissLayerInputOf>, n: string) => !!x && (x.notes ?? []).includes("table_unlinked") && (x.notes ?? []).includes(n) && (x.notes ?? []).filter((k) => k.startsWith("table_unlinked:")).length === 1;
+    return has(other, "table_unlinked:no_conv_rows") && has(far(0.5), "table_unlinked:far_lt1h") && has(far(5), "table_unlinked:far_lt1d") && has(far(30), "table_unlinked:far_ge1d")
+      && has(noKey, "table_unlinked:no_key") && tableUnlinkedWhyOf(null, table()) === "table_unlinked:no_problem";
+  })());
+  t("#2290 結べた番は table_unlinked の注なし", (() => { const x = examMissLayerInputOf(R(), spec, { table: table(), tree: thickTree }); return !!x && !(x.notes ?? []).some((n) => n.startsWith("table_unlinked")); })());
   t("勧め → 正解の道: 返信は 返信／2段・AIX は鍵の頭", recInAccept("", ["2段:check"]) === true && recInAccept("aix:*", ["返信"]) === false && recInAccept("property_check_result", ["AIX:property_check_result/available"]) === true && recInAccept("a+b", ["AIX:bx"]) === true && recInAccept("x", []) === null);
 }
 
