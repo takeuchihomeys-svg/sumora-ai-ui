@@ -45,7 +45,7 @@ const frExam = factRootQdRows(factRootTally([]), { day, scope: "exam", source: "
 t(`事実の根の試験の行（audit-exam-writer-match・scope exam）も ${frExam.length}行とも外＝同じ晩に同じ断り`, frExam.length > 0 && qdScopeSplit(frExam).refused.length === frExam.length);
 t("scope の無い行は DDL の既定 all＝内", qdScopeSplit([{ scope: undefined }, { scope: null }]).refused.length === 0);
 
-console.log("■ ③ 案イの形（scope を名前に入れて all で書く・今は使っていない）");
+console.log("■ ③ 案イの形（scope を名前に入れて all で書く・統括役 01/02 の決め）");
 const asAll = qdScopeIntoMetric([...prodRows, ...examRows]);
 t("案イの後は全部決まりの内", qdScopeSplit(asAll).refused.length === 0);
 t("試験の行は miss_layer:exam:<名> に（例 miss_layer:coverage → miss_layer:exam:coverage・detail に元の scope）",
@@ -60,6 +60,7 @@ console.log("■ ④ 書く台本が組ごとに書く所を通る（1回の ups
 for (const p of ["scripts/audit-miss-layer.ts", "scripts/audit-exam-writer-match.ts"]) {
   const s = src(p);
   t(`${p}: upsertQdGroups を使い、quality_daily へ直の upsert が無い`, s.includes("upsertQdGroups(") && !/from\("quality_daily"\)\s*\.upsert\(/.test(s));
+  t(`${p}: 試験の組は案イの形（qdScopeIntoMetric）で書く`, /qdScopeIntoMetric\(/.test(s));
 }
 const ml = src("scripts/audit-miss-layer.ts");
 t("audit-miss-layer: 本番の組と試験の組が別の組", /label: `本番・/.test(ml) && /label: `試験・/.test(ml));

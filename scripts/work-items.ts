@@ -178,6 +178,7 @@ async function cmdAdd() {
     priority: arg("priority") ? Number(arg("priority")) : null, requested_quote: arg("quote") || null, requested_at: arg("requested-at") || new Date().toISOString(),
     next_step: nextStep, work_log_task: arg("work-log-task") || null, kb_ids: list(arg("kb")), quality_target: arg("quality") || null,
     ...(rootKeys.length ? { root_keys: rootKeys } : {}),
+    ...(await parentPatchOf(sb(), null)), // 2027-01-02 作業員W1（#2282）: --parent=<id>
   };
   const pl = parseLine(row.next_step);
   if (lineTarget(row) && !pl.has) {
@@ -372,6 +373,41 @@ function addLineArgOf(): string {
 //   --from が閉じていない（開いた行の名前は動かさない）・--to が閉じている・--to に別の名前がある。
 //   閉じた＝done・dropped（scripts/lib/switch-life.ts の LIFE_CLOSED と同じ＝一生の表が名前の行を閉じたと読む段）。
 export const MOVE_SWITCH_CLOSED: ReadonlySet<string> = new Set(["done", "dropped"]);
+// 2027-01-02 作業員W1（#2282・統括役の頼み「#2289・#2290 の親が #2217 か確かめる（違えば直す）」「柱7（#1782）の子」）: --parent=<id> で親の行を付ける
+//   （--add と --stage・DB を手で書き換えない＝台帳の道具の口）。断る: 親が無い・親が閉じている（done・dropped）・親が自分か自分の子孫（輪になる）
+export type ParentChainRow = { id: number; parent_id: number | null; stage: string };
+/** 親を付けてよいか（純関数）。chain＝親から上へたどった行（親が先頭）。付けてよければ null */
+export function parentRefuseOf(selfId: number | null, parent: number, chain: readonly ParentChainRow[]): string | null {
+  if (!Number.isInteger(parent) || parent <= 0) return `--parent の形が違う（#番号の数）`;
+  if (selfId != null && parent === selfId) return `#${selfId} を自分の親にはできない`;
+  const top = chain[0];
+  if (!top || top.id !== parent) return `親 #${parent} が無い`;
+  if (MOVE_SWITCH_CLOSED.has(top.stage)) return `親 #${parent} は閉じている（${top.stage}）`;
+  if (selfId != null && chain.some((r) => r.id === selfId)) return `親 #${parent} は #${selfId} の子孫（輪になる）`;
+  return null;
+}
+async function parentChainOf(db: SupabaseClient, parent: number): Promise<ParentChainRow[]> {
+  const out: ParentChainRow[] = [];
+  let cur: number | null = parent;
+  for (let i = 0; i < 20 && cur != null && !out.some((r) => r.id === cur); i++) {
+    const { data, error } = await db.from("work_items").select("id,parent_id,stage").eq("id", cur).maybeSingle();
+    if (error) throw new Error(`親の行を読めない（${error.message}）`);
+    if (!data) break;
+    const r = data as ParentChainRow;
+    out.push({ id: r.id, parent_id: r.parent_id ?? null, stage: r.stage });
+    cur = r.parent_id ?? null;
+  }
+  return out;
+}
+async function parentPatchOf(db: SupabaseClient, selfId: number | null): Promise<{ parent_id: number } | Record<string, never>> {
+  const raw = arg("parent").trim().replace(/^#/, "");
+  if (!raw) return {};
+  const parent = Number(raw);
+  const why = parentRefuseOf(selfId, parent, Number.isInteger(parent) && parent > 0 ? await parentChainOf(db, parent) : []);
+  if (why) throw new Error(`親を付けない: ${why}`);
+  console.log(`親: #${parent}`);
+  return { parent_id: parent };
+}
 export type MoveSwitchRow = { id: number; stage: string; switch_name: string | null; next_step?: string | null };
 export type MoveSwitchPlan =
   | { kind: "move"; name: string; from: number; to: number; why: string; fromStage: string; toStage: string; mark: string; fromNext: string; fromNote: string; toNote: string }
@@ -493,6 +529,7 @@ async function cmdStage() {
   const stopBlocker = stopReasonBlocker(to, note, arg("blocker"), cur.blocker as string | null);
   if (stopBlocker) patch.blocker = stopBlocker;
   if (arg("owner")) patch.owner = arg("owner"); // 2026-12-12 作業員R1（統括役の頼み「台帳の持ち主を替える」・DB を手で書き換えない）
+  Object.assign(patch, await parentPatchOf(db, id)); // 2027-01-02 作業員W1（#2282）: --parent=<id> で親の行を付け替える
   if (flag("dry")) { console.log(JSON.stringify({ id, from: cur.stage, ...patch, note })); return; }
   const { error: e2 } = await db.from("work_items").update(patch).eq("id", id);
   if (e2) throw new Error(e2.message);

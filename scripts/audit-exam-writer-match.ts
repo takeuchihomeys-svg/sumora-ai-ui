@@ -13,6 +13,7 @@ import { matchDraft, writerMatchTable, type WriterMatch } from "./lib/exam-write
 import { examFactRootsInputOf, examShiftDaysOf, examStaffTextsOf, type ExamProblemFr } from "./lib/fact-root-exam";
 import { factRootLinesOf, factRootQdRows, factRootTally, type FactRootItem } from "../app/lib/fact-root";
 import { qdWriteOk, upsertQdGroups } from "./lib/quality-daily-write";
+import { qdScopeIntoMetric } from "../app/lib/quality-daily-scope";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const flag = (k: string) => process.argv.includes(`--${k}`);
@@ -75,8 +76,8 @@ if (WRITE && tally) {
     const day = new Date(now + 9 * 3_600_000).toISOString().slice(0, 10);
     const q = factRootQdRows(tally, { day, scope: "exam", source: "scripts/audit-exam-writer-match.ts", extra: { labels, answers: shiftSt.n, shiftExact: shiftSt.exact, shiftMoved: shiftSt.moved } });
     // 2027-01-02 作業員W1（#2282）: scope exam は quality_daily_scope_chk の外で 01/01 の晩から断られていた。決まりの外の行は送らずに断りの文（終わりの番号 1）。
-    //   形（ア: DDL で 'exam' を足す／イ: qdScopeIntoMetric で fact_root:exam:*@all）は統括役と竹内さんの決め待ち
-    const res = await upsertQdGroups(sb, [{ label: `試験・${day}`, rows: q }]);
+    //   形は案イ（統括役 01/02 の決め・DDL なし）: qdScopeIntoMetric で fact_root:exam:<名>@all（例 fact_root:exam:coverage）。#2221 の線も同じ名前
+    const res = await upsertQdGroups(sb, [{ label: `試験・${day}`, rows: qdScopeIntoMetric(q) }]);
     if (!qdWriteOk(res)) process.exitCode = 1;
   })().catch((e) => { console.error(e); process.exitCode = 1; });
 }

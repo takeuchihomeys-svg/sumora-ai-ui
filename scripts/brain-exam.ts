@@ -117,6 +117,7 @@ const PROBLEMS_PICK = problemsFileOf(process.argv.slice(2));
 const PROBLEMS_FILE = DEFAULT_PROBLEMS_FILE;
 import { filterGateExcluded, readGateExcluded } from "./lib/exam-application-gate";
 import { problemSceneMaterial, scenePiiGateOn } from "./lib/exam-scene-pii";
+import { examLearnLines, examLearnMarksOf, type LearnProblem, type LearnSpec } from "./lib/exam-learn-block"; // 2027-01-02 作業員W1（#2283 の子・KB 599027c6）: 外れから学ぶの塊
 const SPEC_FILE = "scripts/brain-exam/spec.json";
 const RESULTS_DIR = "scripts/brain-exam/results";
 const PREFIX = "bexam-";
@@ -1232,6 +1233,14 @@ function summarize(label: string, baseline: string | null): string {
     const kbr = p.rows.flatMap((r) => r.kbRules ?? []);
     if (kbr.length) L.push(`      知見の決まりに反した: ${[...new Map(kbr.map((h) => [h.kbId, h])).values()].map((h) => `${h.kbId.slice(0, 8)}「${h.name}」${h.why}`).join("／")}`);
     if (!p.pass || (last.draft && !last.draft.pass)) { const ls = topLinks(kbLinksForReport[p.id]); if (ls.length) L.push(`      関係する知見: ${formatLinks(ls)}`); }
+  }
+  // 2027-01-02 作業員W1（#2283 の子・統括役の頼み2・竹内さん 01/02 10時台「外れから学んで改善していく…絶対事項…試験とかでもさ、絶対やらなあかんこと絶対読むように」・KB 599027c6）:
+  //   ✕を見た人が根本の原因の手を必ず読むように、問題ごとの後に1塊（✕の id の頭8字・この回の✕の外れの層・次の手の5行・✕0は1行）。決まった計算・LLM 0・DB 0（scripts/lib/exam-learn-block）
+  {
+    const learnSpec = (() => { try { return new Map((JSON.parse(readFileSync(SPEC_FILE, "utf8")) as Array<{ id: string }>).map((x) => [x.id, x] as const)); } catch { return new Map<string, { id: string }>(); } })();
+    const lm = examLearnMarksOf(pp.map((p): LearnProblem => ({ id: p.id, pass: p.pass, rows: p.rows as unknown as LearnProblem["rows"] })), (id) => (learnSpec.get(id) ?? probs.get(id) ?? null) as LearnSpec | null);
+    const ll = examLearnLines(lm);
+    L.push(`\n${ll[0]}`, ...ll.slice(1));
   }
   if (baseline) {
     const bRows = rescore(readResults(baseline), probs);

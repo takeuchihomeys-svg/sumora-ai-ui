@@ -29,7 +29,7 @@ export function qdScopeSplit<R extends { scope?: string | null }>(rows: readonly
 }
 
 /**
- * 案イ（コードだけ・DDL なし）の形: 決まりの外の scope を物差しの名前に入れ、scope は all で書く（純関数・今は使っていない＝統括役と竹内さんの決め待ち）。
+ * 案イ（コードだけ・DDL なし・統括役 01/02 の決め）の形: 決まりの外の scope を物差しの名前に入れ、scope は all で書く（純関数・audit-miss-layer と audit-exam-writer-match の試験の組）。
  *   miss_layer:coverage@exam → miss_layer:exam:coverage@all ／ fact_root:top@exam → fact_root:exam:top@all（「:」が無い名前は後ろに :<scope>）。
  *   同じ形の前例: 12/28 の mp:shadow_hit:staff（scope all）・exam:*・toolmap:station:exam:n。読む側（close-line の線・朝の1枚）の名前も同じ変更で直す。
  */
