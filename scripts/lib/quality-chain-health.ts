@@ -88,7 +88,8 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   { name: "第2の竹内の輪（採点→外れ→考え）", owner: "W1", re: /^st2_loop:scored_new$/, from: "2027-01-02" },
   // 2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 出口の数（scripts/exit-plan.ts --write・朝の鎖の EXIT_PLAN_MORNING_STEP・毎回 scope off ほか十数行）。朝に書く＝day は朝の日付（晩の鍵の翌日）。
   //   入るのは 01/02 の束の後＝最初の朝は 01/03（晩の鍵 01/02）＝01/02 の晩から数える（束がずれたら from もずらす）
-  { name: "出口の数（作ったまま off の次の手）", owner: "統括役", re: /^exit_chain$/, from: "2027-01-02" },
+  //   2027-01-02 作業員W2（#2233）: 表の決まり quality_daily_scope_chk（scope は4つの字だけ）に合わせ、書く形を exit_chain:<中身>・scope all に直した（案イ）＝印は exit_chain:off
+  { name: "出口の数（作ったまま off の次の手）", owner: "統括役", re: /^exit_chain:off$/, from: "2027-01-02" },
   // 2027-01-02 作業員W1（#2217・#2221・統括役 01/02 15時台の選択 ア「落ちた晩に朝赤にならないのは『止まったのに気づかない』と同じ型なので、次の sha に」）:
   //   外れの層→事実の根→土台の穴の3段（晩の鎖 exam-night-jobs の nightZeroCostSteps・隣り合わせ）。01/01 の晩は外れの層が1回の upsert で断られて0行でも、朝は赤にならなかった。
   //   書いたかの印は3本とも foundation_gap:*（scope all・day＝晩の鍵 foundationGapNightOf）: miss_layer:* と fact_root:* の day は「今-1日」＝0時の前に回った晩は
@@ -319,8 +320,9 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("exam_takeuchi", (q) => q.eq("metric", "exam_takeuchi:coverage").eq("scope", "all"), recent),
     // 2027-01-02 作業員W1（#1667）: 名簿に足した第2の竹内の輪も読む（書いたかの印 st2_loop:scored_new・scope takeuchi の1行だけ・⑨ の試験が見本で止める）
     lite("st2_loop", (q) => q.eq("metric", "st2_loop:scored_new").eq("scope", "takeuchi"), recent),
-    // 2027-01-02 統括役（#2253）: 名簿に足した出口の数も読む（書いたかの印 exit_chain・scope off の1行だけ・⑨ の試験が見本で止める）
-    lite("exit_chain", (q) => q.eq("metric", "exit_chain").eq("scope", "off"), recent),
+    // 2027-01-02 統括役（#2253）: 名簿に足した出口の数も読む（書いたかの印 exit_chain:off・scope all の1行だけ・⑨ の試験が見本で止める）
+    //   2027-01-02 作業員W2（#2233）: 前の印（metric exit_chain・scope off）は表の決まりの外で書けない形だった＝書く側 scripts/exit-plan.ts と同じ名前に
+    lite("exit_chain", (q) => q.eq("metric", "exit_chain:off").eq("scope", "all"), recent),
     // 2027-01-02 作業員W1（#2217・#2221）: 名簿に足した3段の印（foundation_gap:* の scope all の1行ずつ・day は晩の鍵・⑨ の試験が見本で止める）
     lite("foundation_gap miss_layer", (q) => q.eq("metric", "foundation_gap:miss_layer").eq("scope", "all"), recent),
     lite("foundation_gap fact_root", (q) => q.eq("metric", "foundation_gap:fact_root").eq("scope", "all"), recent),

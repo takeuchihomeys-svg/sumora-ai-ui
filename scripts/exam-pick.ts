@@ -15,6 +15,7 @@ import { embedTexts } from "../app/lib/design-knowledge-rag-server";
 import { altUsageUsd } from "../app/lib/llm-price";
 import { callDeepSeek } from "../app/lib/vision-alt-provider";
 import { askOrderOf, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_JA, parsePick, PICK_DIR, PICK_LIMITS, pickFileOf, pickKeyOf, pickMode, rankPicks, sha12, vecOf, type AiSide, type MissPick, type PickFile, type SwitchCard, type TailInput } from "./lib/exam-pick";
+import { calibLinesOf } from "./lib/exam-pick-score"; // 2027-01-02 作業員W2（#2233）: 前の晩の答え合わせ（score-<晩>.json の lines・8本・1本120字まで）
 import { EXIT_JA, EXIT_PLAN_DIR, type ExitCode } from "./lib/exit-plan";
 import { EXIT_DAY_FROM, EXIT_DAY_TO } from "./lib/exit-plan-auto";
 import { ownerStandardIndex } from "./lib/exam-owner-standard";
@@ -140,7 +141,8 @@ async function main(): Promise<void> {
   const dropped: string[] = [], pass = <T,>(kind: string, xs: readonly T[], idOf: (x: T) => string, text: (x: T) => string): T[] => xs.filter((x) => { const w = st2TextBlockReason(text(x), "deepseek"); if (w) dropped.push(`${kind} ${idOf(x)}（${w}）`); return !w; });
   const P0 = pass("P0", (p0.data ?? []) as Array<{ id: string; title: string; insight: string }>, (x) => x.id.slice(0, 8), (x) => `${x.title} ${x.insight}`), TH = pass("考え", (th.data ?? []) as Array<{ id: string; name: string; statement: string; when_yes: string | null; when_no: string | null; hit_n: number | null; miss_n: number | null }>, (x) => x.id, (x) => `${x.name} ${x.statement} ${x.when_yes ?? ""} ${x.when_no ?? ""}`);
   const AX = pass("AIX", (ax.data ?? []) as Array<{ key: string; button: string | null; picker_label: string | null; meaning: string | null; when_use: string | null; boundary: string | null }>, (x) => x.key, (x) => `${x.meaning ?? ""} ${x.when_use ?? ""} ${x.boundary ?? ""}`), CARDS = pass("スイッチ", cards, (x) => x.sw, (x) => `${x.desc} ${x.detail ?? ""} ${x.result}`);
-  const calib = ls(join(cache, PICK_DIR)).filter((f) => /^score-\d{4}-\d\d-\d\d\.json$/.test(f)).sort().slice(-3).reverse().flatMap((f) => (readJson<{ lines?: string[] }>(join(cache, PICK_DIR, f))?.lines ?? []).map((x) => `${f.slice(11, 16)} の晩: ${S1(x, 160)}`)).slice(0, 12);
+  // 当たり外れ（必ず読む物の calib）: 今夜より前で一番新しい朝の答え合わせ（exit-plan.ts --write の morningPickCheck が書く score-<晩>.json・壊れた控えは飛ばしてその前の晩）
+  const calib = calibLinesOf(cache, night).lines;
   const head = buildHead({ p0: P0, thoughts: TH, aix: AX, cards: CARDS, calib, ...(flag("long") ? { digest: ["brain", "aix", "reply"].map((a) => { const f = join(root, "memory", `rules_digest_${a}.md`); return existsSync(f) ? readFileSync(f, "utf8") : ""; }).join("\n\n") } : {}) });
   say(`  必ず読む物 ${head.text.length.toLocaleString()}字（${head.sections.filter((s) => s.chars).map((s) => `${HEAD_JA[s.key].split("（")[0].split(":")[0].slice(0, 16)} ${s.n}・${s.chars.toLocaleString()}字`).join("／")}）・印 ${head.hash}${dropped.length ? `・関所で外した ${dropped.length}: ${dropped.slice(0, 8).join("・")}` : ""}`);
   if (head.missing.length) throw new Error(`必ず読む物が欠けている（${head.missing.map((k) => HEAD_JA[k]).join("・")}）＝選ばせない`);

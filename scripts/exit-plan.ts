@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { applyPicks, pickFileOf, pickMode, type PickFile } from "./lib/exam-pick";
+import { brainQdRowsOf, morningPickCheck, readPickFile } from "./lib/exam-pick-score"; // 2027-01-02 作業員W2（#2233）: 朝の答え合わせと quality_daily exit_chain:brain_*
+import { qdWriteOk, upsertQdGroups, type QdWriteGroup } from "./lib/quality-daily-write";
 import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitCapUsdOf, exitGatesOf, exitHistOf, exitMainLabelOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
 import { mergeOneResults, oneGroupsOf, oneLabelOf } from "./lib/one-only";
 import { readOneResults, usableOneResults } from "./lib/one-only-files";
@@ -178,11 +180,25 @@ async function main(): Promise<void> {
   mkdirSync(join(cache, EXIT_PLAN_DIR), { recursive: true }); writeFileSync(file, JSON.stringify(rec));
   if (flag("write")) {
     const day = new Date(t0 + 9 * 3_600_000).toISOString().slice(0, 10), source = "scripts/exit-plan.ts（統括役・#2253）";
-    const base = (scope: string, value: number, n: number, detail?: unknown) => ({ day, metric: "exit_chain", scope, value, n, source, detail: detail ?? null });
+    // 2027-01-02 作業員W2（#2233）: 表の決まり quality_daily_scope_chk（scope は takeuchi・all・draft・employee だけ・app/lib/quality-daily-scope）に合わせ、中身の名は物差しの名に入れて
+    //   scope は all（統括役 01/02 の決め「案イ」＝qdScopeIntoMetric と同じ名前: exit_chain:off・exit_chain:code:stack 等）。前の形（metric exit_chain・scope off ほか）は
+    //   決まりの外で、1回の upsert が丸ごと断られる形だった（01/02 17時台に本番の DB で確かめた: CHECK は4つの字だけ・exit_chain の行はまだ0行＝朝の段は 01/03 の朝が初め）。
+    //   読む側 quality-chain-health（書いたかの印）も同じ名前（exit_chain:off・all）に直した
+    const base = (key: string, value: number, n: number, detail?: unknown) => ({ day, metric: `exit_chain:${key}`, scope: "all", value, n, source, detail: detail ?? null });
     const rows = [base("off", offN, plan.rows.length, { line: exitPlanLine(plan) }), base("passable", passable, offN), base("stacked", oneTonight.size, EXIT_LIMITS.perNight, { labels: [...oneTonight], runs: rec.runs.length, refused: rec.runs.flatMap((r) => r.refused).slice(-10) }),
       base("results", ones.use.filter((r) => t0 - Date.parse(r.at) < 86_400_000).length, oneTonight.size, { dropped: ones.dropped.slice(0, 12) }), ...EXIT_CODES.map((c) => base(`code:${c}`, plan.counts[c], plan.rows.length, { names: plan.rows.filter((r) => r.code === c).map((r) => r.sw).slice(0, 60) }))];
-    const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });
-    console.log(error ? `  quality_daily に書けない（${error.message}）` : `  quality_daily exit_chain ${rows.length}行（${day}）`);
+    // 2027-01-02 作業員W2（#2233・KB cb9a0410・56470b45・統括役 01/02 17時の頼み）: 試験のブレインの朝の答え合わせ。その晩の控え pick-<晩>.json と1本だけの組の控えで
+    //   予想した組ごとの当たり外れを数え、score-<晩>.json に書く（次の晩の scripts/exam-pick.ts が必ず読む物の当たり外れの段に入れる・calibLinesOf）。
+    //   3行: exit_chain:brain_used（積んだ組のうち試験のブレインの並びから出た数＝計画の控えの runs[].queued・見張り exam_brain_used と同じ数え）・brain_hit（予想の当たり）・
+    //   brain_build（候補で直らない番の作る案の数）。並べに使った控えは積んだ回の runs[].brain.night（前の晩の控えで並べた晩はそれで数え・控え無しで並べた晩は控えなし）
+    const check = morningPickCheck(cache, nightKey, readOneResults(cache, t0));
+    const qRun = [...rec.runs].reverse().find((r) => r.queued.length > 0), usedNight = qRun?.brain ? qRun.brain.night : undefined;
+    const usedPick = usedNight === null ? null : usedNight && usedNight !== nightKey ? readPickFile(cache, usedNight) : check.pick;
+    const brainRows = brainQdRowsOf(usedPick, rec.runs.flatMap((r) => r.queued), check.score, { day, source, night: nightKey });
+    console.log(`  試験のブレインの答え合わせ ${nightKey}: ${check.path ? `比べた ${check.score.n}組・直った ${check.score.hit}組・比べられない ${check.score.notCompared}組（${check.path}）` : "その晩の控えが無い（書かない）"}・積んだ ${brainRows[0].n}本のうち並びから ${brainRows[0].value}本`);
+    // 組ごとに書く（1つの組が断られても、もう片方は残る・決まりの外の行は送らずに断りの文＝流れの点検 night_zero_cost_jobs が赤にする）
+    const groups: QdWriteGroup[] = [{ label: `出口の数・${day}`, rows }, { label: `試験のブレイン・${day}`, rows: brainRows.map((r) => ({ ...r, day, source })) }];
+    if (!qdWriteOk(await upsertQdGroups(sb, groups))) process.exitCode = 1;
   }
   console.log(`  控え: ${file}（${Math.round((Date.now() - t0) / 1000)}秒）`);
 }
