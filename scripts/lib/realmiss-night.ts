@@ -38,10 +38,11 @@ export const REALMISS_REBUILD_NIGHTS = 3;
 /** 作り直しの先頭の名簿（exam-cache/realmiss-night/ の中・晩の控えと同じ所・作り直しの係が先に読む） */
 export const REALMISS_REBUILD_FIRST_FILE = "rebuild-first.json";
 
-/** 回の止まり: ok＝全部の問題に結果の行（終わりの番号 0）・guard＝全部の問題に結果の行（終わりの番号 1＝歯止め）・cap＝上限・fetch＝通信の落ち・other＝ほか */
-export type PartStop = "ok" | "guard" | "cap" | "fetch" | "other";
-/** 回の区切りの印の数（out.log の brain-exam の1回分・下ごしらえの回は入れない） */
-export type PartMarks = { nulls: number; strict: number; fetch: number; guard: number; cap: number };
+/** 回の止まり: ok＝全部の問題に結果の行（終わりの番号 0）・guard＝全部の問題に結果の行（終わりの番号 1＝歯止め）・cap＝上限・fetch＝通信の落ち・
+ *   balance＝残高切れ（2027-01-02 W2・#1707・統括役 12時前の決め: 回の口に「Insufficient Balance」の行があり、ブレインが null の回がある）・other＝ほか */
+export type PartStop = "ok" | "guard" | "cap" | "fetch" | "balance" | "other";
+/** 回の区切りの印の数（out.log の brain-exam の1回分・下ごしらえの回は入れない）。balance＝「Insufficient Balance」の行（1以上の時だけ付く・前の版の控えには無い） */
+export type PartMarks = { nulls: number; strict: number; fetch: number; guard: number; cap: number; balance?: number };
 export type NightPartRec = { key: string; label: string; ids: number; done: number | null; exit: number | null; spentUsd: number | null; capUsd: number | null; stop: PartStop; skipped?: string; marks: PartMarks | null };
 /** 比べの1問（main・on＝その組に結果の行がある・comparable＝比べに使えた） */
 export type NightRowIn = { id: string; scene: string; kind: string; main: boolean; on: boolean; comparable: boolean };
@@ -128,14 +129,20 @@ export function partMarksOfLog(text: string, partLabel: string): PartMarks | nul
   const j = rest.search(/\n=== (?:テスト「|\d{4}-\d{2}-\d{2}T)/);
   const sec = j < 0 ? rest : rest.slice(0, j);
   const count = (re: RegExp) => (sec.match(re) ?? []).length;
-  return { nulls: count(/失敗: ブレインが null/g), strict: count(/llm-cassette strict: 要求が録音と違う/g), fetch: count(/fetch failed/g), guard: count(/⛔ LLM_TEST_MODE=/g), cap: count(/⏹ 費用の上限/g) };
+  // 2027-01-02 W2（#1707）: 残高切れ（DeepSeek の 402 の「Insufficient Balance」）。12/31 の全部 on は 936行・12/23〜12/30 は 0（時間切れの晩と分ける）
+  const balance = count(/Insufficient Balance/g);
+  return { nulls: count(/失敗: ブレインが null/g), strict: count(/llm-cassette strict: 要求が録音と違う/g), fetch: count(/fetch failed/g), guard: count(/⛔ LLM_TEST_MODE=/g), cap: count(/⏹ 費用の上限/g), ...(balance ? { balance } : {}) };
 }
 
 /** 回の止まり（純関数）。流さなかった回は上限の訳なら cap・全部の問題に結果の行があれば終わりの番号 0 は ok・1 は guard・途中までは印（上限・通信）と額で決める */
 export function partStopOf(p: Pick<PartRunLite, "skipped" | "completed" | "exit" | "spentUsd" | "capUsd">, m: PartMarks | null): PartStop {
   if (p.skipped) return /上限/.test(p.skipped) ? "cap" : "other";
-  if (p.completed) return p.exit === 0 ? "ok" : "guard";
+  // 2027-01-02 W2（#1707）: 残高切れでブレインが null になった回は、結果の行が全部あっても（歯止めで終わっても）残高切れ（12/31 の全部 on の外れの回は stop=guard・null 48 だった）。
+  //   途中で止まった回は上限の印が先（12/31 の main の足した問題: 上限で 27/29 に止まり、残高の印 2・null 1＝止めたのは上限。残高の印は stopsText が横に出す）
+  const bal = !!m && (m.balance ?? 0) > 0 && m.nulls > 0;
+  if (p.completed) return bal ? "balance" : p.exit === 0 ? "ok" : "guard";
   if (m && m.cap > 0) return "cap";
+  if (bal) return "balance";
   if (m && m.fetch > 0) return "fetch";
   if (fin(p.spentUsd) && fin(p.capUsd) && p.capUsd > 0 && p.spentUsd >= p.capUsd * 0.98) return "cap";
   return "other";
@@ -207,7 +214,7 @@ export function nightMissRotText(r: NightMissRot | null | undefined): string | n
 
 const KIND_JA: Record<string, string> = { miss: "外れ", added: "足した", guard: "守り" };
 const PART_JA: Record<string, string> = { m: "外れ", a: "足した問題", g: "守り", x: "選んだ問題" };
-const STOP_JA: Record<PartStop, string> = { ok: "流れた", guard: "歯止めだけ", cap: "上限", fetch: "通信の落ち", other: "途中で止まった" };
+const STOP_JA: Record<PartStop, string> = { ok: "流れた", guard: "歯止めだけ", cap: "上限", fetch: "通信の落ち", balance: "残高切れ", other: "途中で止まった" };
 /** 場面ごとの数の字（多い順・k 場面まで） */
 export function dropScenesText(s: Readonly<Record<string, number>>, k = 6): string {
   const e = Object.entries(s).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
@@ -216,7 +223,9 @@ export function dropScenesText(s: Readonly<Record<string, number>>, k = 6): stri
 const kindsText = (s: Readonly<Record<string, number>>) => Object.entries(s).map(([k, c]) => `${KIND_JA[k] ?? k} ${c}`).join("・");
 /** 止まった回の字（流れた・歯止めだけの回は出さない） */
 export function stopsText(rec: Pick<RealmissNightRecord, "parts">): string {
-  const one = (g: "main" | "on") => rec.parts[g].filter((p) => p.stop !== "ok" && p.stop !== "guard").map((p) => `${PART_JA[p.key] ?? p.key} ${STOP_JA[p.stop]}${p.skipped ? "で流さない" : ""}`);
+  // 2027-01-02 W2（#1707）: 残高切れの回はブレインが null の数・ほかの止まりで残高の印がある回は印の数を横に（止めた訳と残高の両方が朝に読める）
+  const balText = (p: NightPartRec) => (p.stop === "balance" ? `（ブレインが null ${p.marks?.nulls ?? "?"}）` : (p.marks?.balance ?? 0) > 0 ? `（残高の印 ${p.marks?.balance}）` : "");
+  const one = (g: "main" | "on") => rec.parts[g].filter((p) => p.stop !== "ok" && p.stop !== "guard").map((p) => `${PART_JA[p.key] ?? p.key} ${STOP_JA[p.stop]}${p.skipped ? "で流さない" : ""}${balText(p)}`);
   const a = one("main"), b = one("on");
   return [...(a.length ? [`main の${a.join("・")}`] : []), ...(b.length ? [`全部 on の${b.join("・")}`] : [])].join("／");
 }
