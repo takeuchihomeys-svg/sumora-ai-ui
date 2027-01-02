@@ -573,7 +573,6 @@
   "scripts/lib/brain-reach.ts|rollout_overrides|1000ちょうど": 1,
   "scripts/lib/dev-server-test-guard.ts|llm_usage_logs": 1,
   "scripts/lib/exam-ledger-attach.ts|work_items|1000ちょうど": 1,
-  "scripts/lib/exam-rag-store.ts|?LINK_TABLE": 1,
   "scripts/lib/kb-digest-plan.ts|system_design_thinking|1000ちょうど": 1,
   "scripts/lib/kb-reach-gap-load.ts|rollout_overrides|1000ちょうど": 1,
   "scripts/lib/ledger-lag-load.ts|rollout_overrides": 1,

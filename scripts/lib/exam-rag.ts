@@ -9,6 +9,7 @@
 //     答えは問題 id で束ねて比べる（perProblem・planBaseline・揺れの記録）＝並べ替えで比べの結果は変わらない。
 //   ここは DB も fetch も LLM も持たない（埋め込み・読み書きは exam-rag-store.ts）。
 import { createHash } from "node:crypto";
+import { safeSlice, stripBrokenSurrogates } from "../../app/lib/safe-slice";
 
 export type Vec = number[];
 export type KbLinkKind = "auto" | "fixed";
@@ -30,6 +31,9 @@ export type ExamCard = {
 export function cardEmbeddingInput(c: Pick<ExamCard, "type" | "sub" | "tags" | "words" | "answer">): string {
   return [`場面: ${c.type}${c.sub ? `／${c.sub}` : ""}${c.tags.length ? `（${c.tags.join("・")}）` : ""}`, `言葉: ${c.words}`, `正解: ${c.answer}`].join("\n").slice(0, 3000);
 }
+/** 札の字の切り方: 絵文字の真ん中で切らない・壊れた字と NUL を外す。
+ *  2027-01-02 統括役: q815・q861 の2問で .slice(0, 300) が絵文字の真ん中に当たり、表が「invalid input syntax for type json」で束ごと断って、12/26 より後の問題が1つも目録に入っていなかった */
+export function cardText(s: string, n: number): string { return stripBrokenSurrogates(safeSlice(s.replace(/\u0000/g, ""), n)); }
 export function hashText(s: string): string { return createHash("sha256").update(s).digest("hex").slice(0, 16); }
 
 type ProblemLike = {
@@ -39,10 +43,10 @@ type ProblemLike = {
 /** 問題 → 札（mask は伏せる関数＝brain-exam-mask の maskExamText＋maskForEmbedding を呼ぶ側が渡す。純関数のまま試せるように） */
 export function cardOfProblem(p: ProblemLike, o: { specHash: string; stage: "brain" | "draft"; mask: (s: string) => string; files: string[]; actions?: string[] }): ExamCard {
   const lastStaff = [...(p.context ?? [])].reverse().find((m) => m.s === "staff" && (m.t ?? "").trim())?.t ?? "";
-  const words = `${o.mask(String(p.customer ?? "")).slice(0, 300)}${lastStaff ? `\n（直前のこちら）${o.mask(lastStaff).slice(0, 200)}` : ""}`;
+  const words = `${cardText(o.mask(String(p.customer ?? "")), 300)}${lastStaff ? `\n（直前のこちら）${cardText(o.mask(lastStaff), 200)}` : ""}`;
   return {
     id: p.id, specHash: o.specHash, type: p.type, sub: String(p.sub ?? ""), tags: [...(p.tags ?? [])],
-    stage: o.stage, words, answer: o.mask(String(p.staffText ?? "")).slice(0, 300), accept: [...(p.accept ?? [])],
+    stage: o.stage, words, answer: cardText(o.mask(String(p.staffText ?? "")), 300), accept: [...(p.accept ?? [])],
     parts: { files: [...o.files], actions: [...new Set(o.actions ?? [])].sort() },
     convHash: p.conv ? hashText(`conv:${p.conv}`) : "", addedAt: p.addedAt ?? null,
     source: (p.tags ?? []).includes("お手本") ? "takeuchi_send" : "spec",

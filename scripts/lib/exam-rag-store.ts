@@ -10,6 +10,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { examCacheRoot, NEAR_INDEX_BUILT, NEAR_INDEX_DIR, nearIndexFile } from "./llm-cassette";
 import { atomicWriteJson, updateJsonFile } from "./exam-shared-file";
 import { cosine, prefixKeyOfBody, type ExamCard, type KbLink, type KbSnapshot, type Vec } from "./exam-rag";
+import { readRowsUpTo } from "../../app/lib/read-all-rows";
+import { safeSlice, stripBrokenSurrogates } from "../../app/lib/safe-slice";
 
 export const RAG_DIR = join(examCacheRoot(), "brain-exam-rag");
 export const CARDS_FILE = join(RAG_DIR, "cards.json");
@@ -49,27 +51,47 @@ export async function loadCards(sb: SupabaseClient | null): Promise<Record<strin
       for (const r of (data ?? []) as CardRow[]) out[r.id] = toCard(r);
       if ((data ?? []).length < 500) break;
     }
+    // 2027-01-02 統括役: 表に書けなかった札は手元にだけある → 表に無い id は手元で補う（exam-near-resolve がこの答えを手元へ写す時にも消えない）
+    for (const [id, c] of Object.entries(readJson<{ cards?: Record<string, ExamCard> }>(CARDS_FILE, {}).cards ?? {})) if (!out[id]) out[id] = c;
     return out;
   }
   return readJson<{ cards?: Record<string, ExamCard> }>(CARDS_FILE, {}).cards ?? {};
 }
-export async function saveCards(sb: SupabaseClient | null, cards: ExamCard[]): Promise<"db" | "local"> {
-  if (await useDbStore(sb)) {
-    // 2026-10-16 確かめる人: 表への書き込みが失敗しても試験を止めない（手元の置き場に書く・次の読みで札が無い問題は安全側で入る）
-    try {
-      for (let i = 0; i < cards.length; i += 50) {
-        const { error } = await sb!.from(CARD_TABLE).upsert(cards.slice(i, i + 50).map(toRow), { onConflict: "id" });
-        if (error) throw new Error(`${CARD_TABLE} upsert: ${error.message}`);
-      }
-      return "db";
-    } catch (e) { console.warn(`表に書けない → 手元の置き場に書く: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
+/** 束で書く（write は落ちた訳か null を返す）。束が落ちたら1行ずつ書き直し、落ちた行だけを返す＝1行の悪い札で後ろの束を全部落とさない。
+ *  1束が1行も書けない時は表そのものが書けない＝残りは回さずに全部を落ちた行で返す（2027-01-02 統括役・目録が 12/25 から増えていなかった直し） */
+export async function writeInBatches<T>(rows: T[], write: (part: T[]) => Promise<string | null>, size = 50): Promise<Array<{ row: T; why: string }>> {
+  const failed: Array<{ row: T; why: string }> = [];
+  for (let i = 0; i < rows.length; i += size) {
+    const part = rows.slice(i, i + size);
+    const err = await write(part);
+    if (!err) continue;
+    let ok = 0;
+    for (const row of part) { const e = await write([row]); if (e) failed.push({ row, why: e }); else ok++; }
+    if (!ok && part.length > 1) { for (const row of rows.slice(i + size)) failed.push({ row, why: err }); break; }
   }
-  updateJsonFile<{ version: number; cards: Record<string, ExamCard> }>(CARDS_FILE, () => ({ version: 1, cards: {} }), (cur) => {
+  return failed;
+}
+const whyOf = (e: unknown): string => String(e instanceof Error ? e.message : (e as { message?: string } | null)?.message ?? e).slice(0, 160);
+/** 書いた先と、表に書けなかった物（手元の置き場には入れてある）。呼ぶ側は failed が空でなければ 0 で終わらない */
+export type SaveOut = { store: "db" | "local"; failed: Array<{ id: string; why: string }> };
+export async function saveCards(sb: SupabaseClient | null, cards: ExamCard[]): Promise<SaveOut> {
+  let rest = cards; const failed: SaveOut["failed"] = [];
+  const db = await useDbStore(sb);
+  if (db) {
+    // 2026-10-16 確かめる人: 表への書き込みが失敗しても試験を止めない（手元の置き場に書く・次の読みで札が無い問題は安全側で入る）
+    const bad = await writeInBatches(cards, async (part) => {
+      try { const { error } = await sb!.from(CARD_TABLE).upsert(part.map(toRow), { onConflict: "id" }); return error ? whyOf(error) : null; } catch (e) { return whyOf(e); }
+    });
+    for (const b of bad) failed.push({ id: b.row.id, why: b.why });
+    if (bad.length) console.warn(`表（${CARD_TABLE}）に書けない札 ${bad.length}/${cards.length} → 手元の置き場に書く: ${bad.slice(0, 5).map((b) => `${b.row.id}（${b.why.slice(0, 60)}）`).join("・")}`);
+    rest = bad.map((b) => b.row);
+  }
+  if (rest.length) updateJsonFile<{ version: number; cards: Record<string, ExamCard> }>(CARDS_FILE, () => ({ version: 1, cards: {} }), (cur) => {
     const next = { ...cur.cards };
-    for (const c of cards) next[c.id] = c;
+    for (const c of rest) next[c.id] = c;
     return { version: 1, cards: next };
   });
-  return "local";
+  return { store: db ? "db" : "local", failed };
 }
 
 // ─── 問題 ↔ 知見の紐付け ───────────────────────────────────────────────
@@ -83,33 +105,43 @@ type LinkRow = { problem_id: string; kb_id: string; kind: string; score: number;
 export async function loadLinks(sb: SupabaseClient | null): Promise<Record<string, KbLink[]>> {
   if (await useDbStore(sb)) {
     const out: Record<string, KbLink[]> = {};
-    const { data, error } = await sb!.from(LINK_TABLE).select("problem_id, kb_id, kind, score, note, created_at, system_design_thinking(title, insight)").limit(20000);
+    // 2027-01-02 統括役: .limit(20000) は1回 1,000行で静かに切れていた（3,340行のうち 1,000行＝約200問だけが読めて、残りの問題は毎晩「つなぎが無い」と数えられていた）→ 頁で読む
+    const { data, error } = await readRowsUpTo<LinkRow>((a, b) => sb!.from(LINK_TABLE).select("problem_id, kb_id, kind, score, note, created_at, system_design_thinking(title, insight)").order("problem_id").order("kb_id").range(a, b) as never, 40_000, true);
     if (error) throw new Error(`${LINK_TABLE}: ${error.message}`);
     const mask = await kbTextMask();
-    for (const r of (data ?? []) as unknown as LinkRow[]) (out[r.problem_id] ??= []).push({ kbId: r.kb_id, kind: r.kind === "fixed" ? "fixed" : "auto", score: r.score, title: r.system_design_thinking?.title ? mask(r.system_design_thinking.title) : undefined, decided: r.system_design_thinking?.insight ? mask(r.system_design_thinking.insight).slice(0, 120) : undefined, note: r.note ?? undefined, at: r.created_at });
+    for (const r of data) (out[r.problem_id] ??= []).push({ kbId: r.kb_id, kind: r.kind === "fixed" ? "fixed" : "auto", score: r.score, title: r.system_design_thinking?.title ? mask(r.system_design_thinking.title) : undefined, decided: r.system_design_thinking?.insight ? mask(r.system_design_thinking.insight).slice(0, 120) : undefined, note: r.note ?? undefined, at: r.created_at });
     return out;
   }
   return readJson<Record<string, KbLink[]>>(LINKS_FILE, {});
 }
-/** 問題ごとに紐付けを置き換える（change は今の紐付けを受けて次を返す） */
-export async function updateLinks(sb: SupabaseClient | null, change: (cur: Record<string, KbLink[]>) => Record<string, KbLink[]>): Promise<"db" | "local"> {
-  if (await useDbStore(sb)) try {
-    const cur = await loadLinks(sb);
+/** 問題ごとに紐付けを置き換える（change は今の紐付けを受けて次を返す）。
+ *  2027-01-02 統括役: 1問で落ちても次の問題へ進む・先に書いてから余りを消す（書けなかった問題の前の紐付けは残る） */
+export async function updateLinks(sb: SupabaseClient | null, change: (cur: Record<string, KbLink[]>) => Record<string, KbLink[]>): Promise<SaveOut> {
+  if (await useDbStore(sb)) {
+    const failed: SaveOut["failed"] = [];
+    let cur: Record<string, KbLink[]>;
+    try { cur = await loadLinks(sb); } catch (e) { const why = whyOf(e); console.warn(`紐付けの表を読めない → 手元の置き場に書く: ${why}`); updateJsonFile<Record<string, KbLink[]>>(LINKS_FILE, () => ({}), change); return { store: "local", failed: [{ id: "*", why }] }; }
     const next = change(cur);
     for (const [pid, ls] of Object.entries(next)) {
-      const before = JSON.stringify(cur[pid] ?? []);
-      if (before === JSON.stringify(ls)) continue;
-      const del = await sb!.from(LINK_TABLE).delete().eq("problem_id", pid);
-      if (del.error) throw new Error(`${LINK_TABLE} delete: ${del.error.message}`);
-      if (ls.length) {
-        const ins = await sb!.from(LINK_TABLE).insert(ls.map((l) => ({ problem_id: pid, kb_id: l.kbId, kind: l.kind, score: l.score, note: l.note ?? null, created_at: l.at })));
-        if (ins.error) throw new Error(`${LINK_TABLE} insert: ${ins.error.message}`);
-      }
+      if (JSON.stringify(cur[pid] ?? []) === JSON.stringify(ls)) continue;
+      try {
+        if (ls.length) {
+          const up = await sb!.from(LINK_TABLE).upsert(ls.map((l) => ({ problem_id: pid, kb_id: l.kbId, kind: l.kind, score: l.score, note: l.note ? safeSlice(stripBrokenSurrogates(l.note), 200) : null, created_at: l.at })), { onConflict: "problem_id,kb_id" });
+          if (up.error) throw up.error;
+        }
+        const q = sb!.from(LINK_TABLE).delete().eq("problem_id", pid);
+        const del = await (ls.length ? q.not("kb_id", "in", `(${ls.map((l) => l.kbId).join(",")})`) : q);
+        if (del.error) throw del.error;
+      } catch (e) { failed.push({ id: pid, why: whyOf(e) }); }
     }
-    return "db";
-  } catch (e) { console.warn(`紐付けの表に書けない → 手元の置き場に書く: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`); }
+    if (failed.length) {
+      console.warn(`紐付けの表（${LINK_TABLE}）に書けない問題 ${failed.length} → 手元の置き場に書く: ${failed.slice(0, 5).map((f) => `${f.id}（${f.why.slice(0, 60)}）`).join("・")}`);
+      updateJsonFile<Record<string, KbLink[]>>(LINKS_FILE, () => ({}), (c) => ({ ...c, ...Object.fromEntries(failed.map((f) => [f.id, next[f.id] ?? []])) }));
+    }
+    return { store: "db", failed };
+  }
   updateJsonFile<Record<string, KbLink[]>>(LINKS_FILE, () => ({}), change);
-  return "local";
+  return { store: "local", failed: [] };
 }
 
 // ─── 直して通った時の紐付けの控え（知見の id がまだ無い＝親が kb-insert する前は題で控え、次の --index で id に解く） ───
