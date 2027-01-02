@@ -201,12 +201,14 @@ export function refusalCounts(ds: readonly AutoOnDecision[]): { total: number; r
 export const REFUSAL_METRIC = "auto_stage_refusals";
 /** quality_daily に書く1行（純）。top＝断った訳の上位5つの1行（朝の流れの点検 試験の PDCA の A の段が同じ行で出す） */
 /** 2026-12-31 統括役（台帳 #2059 (a)）: cmdPairs＝作業員の対の読み（読んだ対の数・名・読まない訳ごとの数・scripts/lib/night-cmd-pairs.ts）。渡さなければ detail に出さない（今まで通り） */
-export function refusalRowOf(day: string, ds: readonly AutoOnDecision[], ctx: { hours: number; groups: number; autoOn: boolean; applied: readonly string[]; applySkip: Readonly<Record<string, readonly string[]>>; cmdPairs?: { read: number; names: readonly string[]; skipped: Readonly<Record<string, number>> } }) {
+export function refusalRowOf(day: string, ds: readonly AutoOnDecision[], ctx: { hours: number; groups: number; autoOn: boolean; applied: readonly string[]; applySkip: Readonly<Record<string, readonly string[]>>; cmdPairs?: { read: number; names: readonly string[]; skipped: Readonly<Record<string, number>> };
+  /** 2027-01-02 統括役（#2253）: 1本だけ on の組の控えを何本読んで何本のスイッチを判定に入れたか・使わない控えと訳（流れの点検が「控えはあるのに判定が読んでいない」を見る） */ oneOnly?: { read: number; switches: readonly string[]; dropped: ReadonlyArray<{ label: string; why: string }> } }) {
   const rc = refusalCounts(ds);
   const top = (Object.entries(rc.byCode) as Array<[AutoOnCode, number]>).filter(([c, n]) => c !== "ok" && n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => `${AUTO_ON_CODE_JA[c]} ${n}`).join("・");
   return {
     day, metric: REFUSAL_METRIC, scope: "all", value: rc.refused, n: rc.total,
-    detail: { hours: ctx.hours, groups: ctx.groups, byCode: rc.byCode, names: rc.names, top: top || (rc.total ? "断った物なし" : "判定の組が無い"), autoOn: ctx.autoOn, applied: [...ctx.applied], applySkip: ctx.applySkip, ...(ctx.cmdPairs ? { cmdPairs: { read: ctx.cmdPairs.read, names: [...ctx.cmdPairs.names], skipped: { ...ctx.cmdPairs.skipped } } } : {}) },
+    detail: { hours: ctx.hours, groups: ctx.groups, byCode: rc.byCode, names: rc.names, top: top || (rc.total ? "断った物なし" : "判定の組が無い"), autoOn: ctx.autoOn, applied: [...ctx.applied], applySkip: ctx.applySkip, ...(ctx.cmdPairs ? { cmdPairs: { read: ctx.cmdPairs.read, names: [...ctx.cmdPairs.names], skipped: { ...ctx.cmdPairs.skipped } } } : {}),
+      ...(ctx.oneOnly ? { oneOnly: { read: ctx.oneOnly.read, switches: ctx.oneOnly.switches.slice(0, 60), dropped: ctx.oneOnly.dropped.slice(0, 12) } } : {}) },
     source: "scripts/audit-night-results.ts（作業員W2・#1640 ③）",
   };
 }

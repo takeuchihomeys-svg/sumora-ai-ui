@@ -86,6 +86,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   //   晩の鎖 exam-night-jobs の nightZeroCostSteps・土台の穴を台帳へのすぐ後・毎晩4行 st2_loop:*（ア〜エ）・scope takeuchi・エが 0 の晩も書く）。書いたかの印は st2_loop:scored_new。
   //   day は晩の日（台本の主の日＝晩の鍵と同じ・0時の前に回っても外れない）。入るのは 01/02 の束の後＝01/02 の晩から数える（束がずれたら from もずらす）
   { name: "第2の竹内の輪（採点→外れ→考え）", owner: "W1", re: /^st2_loop:scored_new$/, from: "2027-01-02" },
+  // 2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 出口の数（scripts/exit-plan.ts --write・朝の鎖の EXIT_PLAN_MORNING_STEP・毎回 scope off ほか十数行）。朝に書く＝day は朝の日付（晩の鍵の翌日）。
+  //   入るのは 01/02 の束の後＝最初の朝は 01/03（晩の鍵 01/02）＝01/02 の晩から数える（束がずれたら from もずらす）
+  { name: "出口の数（作ったまま off の次の手）", owner: "統括役", re: /^exit_chain$/, from: "2027-01-02" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -300,6 +303,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("exam_takeuchi", (q) => q.eq("metric", "exam_takeuchi:coverage").eq("scope", "all"), recent),
     // 2027-01-02 作業員W1（#1667）: 名簿に足した第2の竹内の輪も読む（書いたかの印 st2_loop:scored_new・scope takeuchi の1行だけ・⑨ の試験が見本で止める）
     lite("st2_loop", (q) => q.eq("metric", "st2_loop:scored_new").eq("scope", "takeuchi"), recent),
+    // 2027-01-02 統括役（#2253）: 名簿に足した出口の数も読む（書いたかの印 exit_chain・scope off の1行だけ・⑨ の試験が見本で止める）
+    lite("exit_chain", (q) => q.eq("metric", "exit_chain").eq("scope", "off"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),

@@ -8,7 +8,7 @@
 //     正解の元 …… <exam-dir>/writer-labels.json と problems.json（answerFrom＝竹内さんの送信・決め）
 //     段が効かない名 … scripts/lib/stage-up-candidates-load.ts の stageUpHold（pct:10 で見る）
 //     本番の影の負け … 同じく shadowGateOf（shadow_brain_runs・直近30日）
-//     確認待ち …… work_items の owner_question_id／owner_question_uuid のあるスイッチ（audit-night-results の pending と同じ読み）
+//     確認待ち …… 台帳の段が答え待ちか、結んだ問いがまだ open のスイッチ（scripts/lib/owner-pending.ts・audit-night-results と出口の計画と同じ読み。2027-01-02 までは問いの id があるだけで待ちとみて、答え済みの物も止めていた）
 //     第2の竹内 …… --st2=<file>（W1 の見立て係 scripts/lib/backlog-st2.ts の st2LedgerPlanRow を built_off に当てた行・{rows:[{id,action,certainty,basis,target}]}）
 //       （01/02 は W1 の枝 w1-2235-st2-0101 の部品を作業員の控えで当てた。当てる前に親を st2ParentFor で付け替える＝作ったまま off を集めただけの束を
 //        「束ねる」と読まない。#2235 が main に入ったら、この台本から st2LedgerPlanRow を直に呼ぶ形にする・--st2 が無い時は ⑥ を全部「分からない」に数える）
@@ -27,6 +27,7 @@ import { offSwitchesInDir } from "./lib/switch-mark-coverage";
 import { loadAllAllowlists, coveredSwitches, MARK_EXEMPT } from "./audit-switch-marks";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { readNightEffects } from "./lib/switch-effect-files";
+import { loadOwnerPending } from "./lib/owner-pending";
 import { effectSourceCounts, EFFECT_TARGET_SOURCES, EFFECT_TARGET_SOURCE_JA } from "./lib/effect-targets";
 import { dutyTableCounts, DUTY_TABLE_KIND_JA } from "./lib/duty-table-of";
 import { SWITCH_WRITER_MARK } from "./lib/writer-marks-table";
@@ -129,12 +130,12 @@ export async function runOnReady(sb: SupabaseClient, o: RunOnReadyOpts = {}) {
   const probById = new Map((problems ?? []).map((p) => [p.id, p]));
   const st2File = o.st2File ? readJson<{ rows: Array<St2View & { id: number }> }>(o.st2File) : null;
   const st2 = new Map((st2File?.rows ?? []).map((r) => [r.id, { action: r.action, certainty: r.certainty, basis: r.basis, target: r.target ?? null } as St2View]));
-  const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
-  const pending = new Set(((pq ?? []) as Array<{ switch_name: string }>).map((x) => String(x.switch_name).trim()));
+  const ownerWait = await loadOwnerPending(sb);
   const { data: ov } = await sb.from("rollout_overrides").select("switch_name, stage, reason, set_by, updated_at");
   const shadow = shadowGateOf((ov ?? []) as never, await loadShadowHitRows(sb), now).blocks;
   const staged = new Set(STAGED_SWITCHES.map((s) => s.name));
   const names = [...new Set(off.verdicts.map((v) => (v.row.switch_name ?? "").trim()).filter(Boolean))];
+  const pending: ReadonlySet<string> = new Set(ownerWait ? ownerWait.keys() : names); // 読めない時は全部を確認待ちとみる（答え待ちを越えて進めない）
   const hold = stageUpHold(names.map((n) => ({ switch_name: n, stage: "pct:10" }) as never));
 
   const ownerGoldOf = (ids: readonly string[]): string[] | null => {

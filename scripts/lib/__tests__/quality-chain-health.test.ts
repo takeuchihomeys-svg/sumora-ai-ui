@@ -50,7 +50,8 @@ const jst = (s: string) => Date.parse(`${s}+09:00`);
   // 2026-12-31 統括役（#1965 ①・#2068・作業員W2 の気づき）: 朝の鎖の GRASP_HIT_MORNING_STEP の2つ（grasp:substate・grasp:hit:*）と MAP_TWO_STEP_MORNING_STEP（two_step）を足して20本（W2 5）・書く最初の晩のある物に 12/30 の1本と 12/31 の2本
   // 2027-01-01 作業員W2（#2225・#2184）: 朝の鎖の EXAM_SHADOW_AGREE_MORNING_STEP（exam_shadow_agree）と EXAM_TAKEUCHI_MORNING_STEP（exam_takeuchi:coverage）を足して22本（W2 7）・書く最初の晩のある物に 01/01 と 01/02 の2本
   // 2027-01-02 作業員W1（#1667）: 晩の鎖の第2の竹内の輪（st2_loop:scored_new）を足して23本（W1 8）・書く最初の晩のある物に 01/02 の1本
-  ok("①: 名簿は23本（F 1・D 5・W1 8・統括役 2・W2 7）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数と 12/31 の返信の外れの最初に切れたつなぎと 12/30 の AIX-META の朝の数えと 12/31 の把握の欄ごとの当たりと 12/31 の地図の2段の一手と 01/01 の影の向きの合う率と 01/02 の竹内さんの番の分けと 01/02 の第2の竹内の輪", NIGHT_JOBS.length === 23 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 8 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 2 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30,2026-12-31,2026-12-30,2026-12-31,2026-12-31,2027-01-01,2027-01-02,2027-01-02");
+  // 2027-01-02 統括役（#2253）: 朝の鎖の EXIT_PLAN_MORNING_STEP（exit_chain）を足して24本（統括役 3）・書く最初の晩のある物に 01/02 の1本
+  ok("①: 名簿は24本（F 1・D 5・W1 8・統括役 3・W2 7）・書く最初の晩のある物は 12/27 の地図の表・輪のつなぎ目の表・逆の既定の数え・AIX の表と 12/28 のバックデータの点検と 12/29 の追客の枝と 12/30 の印の置き場の見張りと 12/28 の駅の想定の表と 12/30 の RAG の効きの数と 12/31 の返信の外れの最初に切れたつなぎと 12/30 の AIX-META の朝の数えと 12/31 の把握の欄ごとの当たりと 12/31 の地図の2段の一手と 01/01 の影の向きの合う率と 01/02 の竹内さんの番の分けと 01/02 の第2の竹内の輪と 01/02 の出口の数", NIGHT_JOBS.length === 24 && NIGHT_JOBS.filter((j) => j.owner === "W2").length === 7 && NIGHT_JOBS.filter((j) => j.owner === "D").length === 5 && NIGHT_JOBS.filter((j) => j.owner === "F").length === 1 && NIGHT_JOBS.filter((j) => j.owner === "W1").length === 8 && NIGHT_JOBS.filter((j) => j.owner === "統括役").length === 3 && NIGHT_JOBS.filter((j) => j.from).map((j) => j.from).join() === "2026-12-27,2026-12-27,2026-12-27,2026-12-27,2026-12-28,2026-12-29,2026-12-30,2026-12-28,2026-12-30,2026-12-31,2026-12-30,2026-12-31,2026-12-31,2027-01-01,2027-01-02,2027-01-02,2027-01-02");
   const h0 = chainHealth([], [], [], now);
   ok("①: 何も書いていない晩は7本とも job の赤", h0.items.filter((x) => x.kind === "job").length === 7 && h0.line.includes("昨夜の書き 0/7"), h0.line);
   ok("①: 7本とも書いた晩は job の赤なし", !chainHealth(jobs("2026-12-10"), [], [], now).items.some((x) => x.kind === "job"));
@@ -324,6 +325,7 @@ void (async () => {
       "地図の2段の一手の後の2段目の AIX": { metric: "map:promise:kept_true:two_step", scope: "takeuchi", nextDay: true }, // 2026-12-31 統括役（#2068・朝に書く）
       "試験の判定と本番の影の向きが合う率": { metric: "exam_shadow_agree", nextDay: true }, // 2027-01-01 W2（#2184・朝に書く・scope all）
       "第2の竹内の輪（採点→外れ→考え）": { metric: "st2_loop:scored_new", scope: "takeuchi" }, // 2027-01-02 W1（#1667・晩に書く・day は晩の日）
+      "出口の数（作ったまま off の次の手）": { metric: "exit_chain", scope: "off", nextDay: true }, // 2027-01-02 統括役（#2253・朝に書く）
       "竹内さんの番を試験の正解に分けたか": { metric: "exam_takeuchi:coverage", nextDay: true }, // 2027-01-01 W2（#2225・朝に書く・書いたかの印は scope all）
     };
     const night9 = "2027-01-02", now9 = jst("2027-01-03T08:30:00"); // 2027-01-01 W2（#2225）: 01/02 の晩から数える行を足したので 01/02 へ。 昨夜＝12/31（名簿の全部の行の書く最初の晩より後・2026-12-31 統括役 #2045: 12/31 の晩から数える行を足したので1晩後ろへ）

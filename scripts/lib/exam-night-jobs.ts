@@ -37,14 +37,16 @@ export function nightZeroCostDue(lastKey: string | null | undefined, nowMs: numb
 /** 2026-12-24 作業員W2（台帳 #1599 ②・統括役 12/24 20時「結果を次の晩 22:05 でなく、回が終わった朝に読む」）: 前の晩の結果の読み（audit-night-results・自動で on の候補・--apply）を、
  *  晩の組が全部終わった朝にも1回流す（今までは次の晩の初め 22:05 だけ＝結果から段上げの判断まで 14〜21時間）。窓と回し方は not-on-subdivide の notOnMorningDue と同じ:
  *  JST 4:00〜8:59 の間で ①係の列が空 ②7時台 ③self-improve を流す直前 のどれか・同じ晩は1回・列が空でない時に流した回（complete=false）は後で列が空になったらもう1回。
- *  止める: EXAM_NIGHT_RESULTS_MORNING=off。純関数 */
-export function nightResultsMorningDue(last: { key?: string | null; complete?: boolean } | null | undefined, nowMs: number, o: { queueEmpty: boolean; selfImproveDue: boolean }, env: Record<string, string | undefined> = {}): { due: boolean; key: string } {
-  const key = nightKeyOf(nowMs);
-  if ((env.EXAM_NIGHT_RESULTS_MORNING ?? "").trim().toLowerCase() === "off") return { due: false, key };
-  const h = new Date(nowMs + 9 * 3_600_000).getUTCHours();
-  if (h < 4 || h >= 9) return { due: false, key };
-  if (last?.key === key && (last.complete || !o.queueEmpty)) return { due: false, key };
-  return { due: o.queueEmpty || h >= 7 || o.selfImproveDue, key };
+ *  止める: EXAM_NIGHT_RESULTS_MORNING=off。純関数
+ *  2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 「そろった」（complete）＝列が空か、JST 8時を過ぎた（係は 8〜22時に DeepSeek の試験を流さない＝列に残っていてもその晩の結果はもう増えない）。
+ *   今までは列が空の時だけだったので、夜だけの依頼が列に残る朝（12/26〜01/01 の6朝のうち5朝）は 6時半の1回で終わり、その後に終わった組（1本だけ on の組は並びの後ろ）を読むのが
+ *   次の晩の 23時台になっていた（半日遅れ）。6〜7時台に流した回は、8時を過ぎたらもう1回だけ流す */
+export function nightResultsMorningDue(last: { key?: string | null; complete?: boolean } | null | undefined, nowMs: number, o: { queueEmpty: boolean; selfImproveDue: boolean }, env: Record<string, string | undefined> = {}): { due: boolean; key: string; complete: boolean } {
+  const key = nightKeyOf(nowMs), h = new Date(nowMs + 9 * 3_600_000).getUTCHours(), complete = o.queueEmpty || h >= 8;
+  if ((env.EXAM_NIGHT_RESULTS_MORNING ?? "").trim().toLowerCase() === "off") return { due: false, key, complete };
+  if (h < 4 || h >= 9) return { due: false, key, complete };
+  if (last?.key === key && (last.complete || !complete)) return { due: false, key, complete };
+  return { due: o.queueEmpty || h >= 7 || o.selfImproveDue, key, complete };
 }
 /** 朝の回の引数（晩の初めの回と同じ読みと --apply）。原因を分ける組の md への足し（--write-candidates）と学びの入口（--lessons-out）は晩の初めの回だけ（同じ組を2回足さない）。
  *  表は晩の初めの物と別の名にする（呼ぶ側が -night-results-morning.json を渡す＝晩の初めの表を上書きしない） */
@@ -134,10 +136,15 @@ export const EXAM_SHADOW_AGREE_MORNING_STEP: { name: string; args: string[]; tim
  *  晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は見張りの番の全部（id・会話・時刻・場面・札の書き手だけ）と竹内さんの記録（会話と時刻だけ）の頁の読みと
  *  quality_daily の上書きだけ。台本の中の門（nightOkJst＝JST 22時〜翌9時）の外は書かずに終わる（朝の鎖の窓 4〜8:59 と同じ）。止まったら quality-chain-health の NIGHT_JOBS が赤 */
 export const EXAM_TAKEUCHI_MORNING_STEP: MorningStep = { name: "竹内さんの番を試験の正解に分けたか（quality_daily exam_takeuchi:*・#2225）", args: ["scripts/audit-exam-takeuchi.ts", "--write"], timeoutMin: 5 };
+/** 2027-01-02 統括役（台帳 #2253・KB 180ef0ef・竹内さん 01/02「見つかったんやったら全部反映するまでせえへんとあかへん」）: 出口の数＝作ったまま off の全部に次の手を付けた計画の数
+ *  （scripts/exit-plan.ts --write・quality_daily exit_chain・scope off／passable／stacked／results／code:<分かれ道>・1日の上書き）。積まない（--queue を付けない＝積むのは係の夜の手配だけ）。
+ *  朝に回す＝朝の判定（audit-night-results --apply）が控えを読み、段の表を動かした後の数。晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は台帳と段の表と影の行の軽い読みと
+ *  quality_daily の十数行だけ。止まったら quality-chain-health の NIGHT_JOBS が次の朝に赤 */
+export const EXIT_PLAN_MORNING_STEP: MorningStep = { name: "出口の数（作ったまま off の次の手・quality_daily exit_chain・#2253）", args: ["scripts/exit-plan.ts", "--write"], timeoutMin: 4 };
 /** 朝の回（前の晩の結果の読みの後）に続けて流す費用0の仕事（順に・前が落ちても次は流す）。
  *  #1961（12/31）: 3本目はバックデータを埋める段＝表（conductor_turn_vectors）を読む段（AIX の表・バックデータの点検・grasp）より前（順の形は試験が止める） */
 export function nightResultsMorningSteps(): MorningStep[] {
-  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, EXAM_SHADOW_AGREE_MORNING_STEP, EXAM_TAKEUCHI_MORNING_STEP];
+  return [EXAM_PART_REACH_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, EXAM_SHADOW_AGREE_MORNING_STEP, EXAM_TAKEUCHI_MORNING_STEP, EXIT_PLAN_MORNING_STEP];
 }
 /** 流す台本（順に・前が落ちても次は流す）。json は係の置き場の印のフォルダに置く */
 /** 2026-12-24 W2（#1623）: 試験の問題の目録とつなぎ・近さの選びの記録の2本（埋め込みの費用がわずかにかかる・止める EXAM_NIGHT_RAG_INDEX=off）。日曜の晩はつなぎを全部付け直す */

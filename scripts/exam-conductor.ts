@@ -2149,6 +2149,49 @@ async function fitLoopAutoHook(): Promise<void> {
     log(`  ⚠ 当てはめの輪（#1721）: ${why}${tryNo < FA.FIT_AUTO_MAX_TRIES ? `・${FA.FIT_AUTO_RETRY_MIN}分後にもう一度` : "・この晩は試さない"}`);
   } catch (e) { log(`当てはめの輪（#1721）を飛ばした: ${e instanceof Error ? e.message : String(e)}`); }
 }
+/**
+ * 2027-01-02 統括役（台帳 #2253・KB 180ef0ef・竹内さん 01/02「オフをオンにするところのちゃんとやり方」「できる限り自動で自立してできるように」）: 出口の計画を係が夜に自分で流す。
+ *   今夜の main の組が終わったら計画の台本（scripts/exit-plan.ts --queue・LLM 0・1本積むのに約7秒）を1回流し、作ったまま off を効きそうな順に1本だけ on の組で積む。
+ *   列の1本だけの組が1本以下になるたびに、前の組の結果を見て次を選ぶ（1回4本・1晩10本・12回まで。晩の上限と取り分は --add の関所がそのまま見る・--force は使わない）。
+ *   朝に残った組（前の晩の main の答えを使う）は withdrawn/ へ片付ける。落ちても試験の列は止めない。決まりと理解の書面は scripts/lib/exit-plan-auto.ts・止める EXAM_EXIT_PLAN=off
+ */
+let exitAutoNoted = "";
+async function exitPlanHook(): Promise<void> {
+  try {
+    const XA = await import("./lib/exit-plan-auto");
+    const cache = examCacheRoot(), now = Date.now(), inQ = readdirSync(ROOT);
+    for (const f of XA.exitStaleOnes(inQ, now)) {
+      try { mkdirSync(join(ROOT, "withdrawn"), { recursive: true }); renameSync(join(ROOT, f), join(ROOT, "withdrawn", `${f}${XA.EXIT_STALE_SUFFIX}`)); log(`出口の計画（#2253）: 前の晩の1本だけの組が残っていたので列から外した（${f}・次の晩に選び直す）`); } catch { /* 係がもう取った（.claimed） */ }
+    }
+    const { nightKeyOf } = await import("./lib/exam-night-jobs");
+    const key = nightKeyOf(now), mmdd = XA.mmddOfKey(key), mark = XA.readExitAutoMark(cache, key);
+    const facts = { mainLabel: "?" as string | null, mainHold: null as string | null, pending: XA.exitPendingOnes(inQ, mmdd), skip: existsSync(XA.exitAutoSkipFile(cache, key)) };
+    // 先に main の組を見ずに決まる所（窓の外・間・列の残り）だけで返す＝毎回の輪で控えを読まない
+    const pre = XA.exitAutoDue(mark, facts, now, process.env);
+    if (!pre.due && !pre.hold) return;
+    const { exitMainLabelOf } = await import("./lib/exit-plan");
+    const RA = await import("./lib/realmiss-auto");
+    const ended = (l: string) => !!readJson<{ endedAt?: string } | null>(join(process.cwd(), "scripts", "brain-exam", "results", `${l}.realmiss.json`), null)?.endedAt;
+    const due = XA.exitAutoDue(mark, { ...facts, mainLabel: exitMainLabelOf(mmdd, ended), mainHold: XA.exitMainHoldOf(RA.readRealmissMark(cache, key), RA.REALMISS_AUTO_MAX_TRIES) }, now, process.env);
+    if (!due.due) {
+      if (due.hold && mark?.hold !== due.hold) { XA.writeExitAutoMark(cache, { key, runs: mark?.runs ?? [], hold: due.hold }); log(`出口の計画（#2253）: この晩は積まない（${due.hold}）`); }
+      return;
+    }
+    if (!jobEnvGate("出口の計画を積む（#2253）", key) || !serviceKeyPresentOrNotify(null)) return;
+    if (!XA.claimExitAuto(join(ROOT, "claim-locks"), key, due.runNo, `pid ${process.pid}`)) {
+      const k = `${key}:${due.runNo}`; if (exitAutoNoted !== k) { exitAutoNoted = k; log(`出口の計画（#2253）: 別の係が流す（札 ${key} の ${due.runNo}回目は取られている）`); }
+      return;
+    }
+    const mode = XA.exitAutoMode(process.env), t0 = Date.now(), runs = mark?.runs ?? [];
+    const put = (r: Omit<import("./lib/exit-plan-auto").ExitAutoRun, "at">) => XA.writeExitAutoMark(cache, { key, runs: [...runs, { at: new Date().toISOString(), ...r }] });
+    put({ rc: null, queued: 0, refused: 0, why: due.why }); // 先に印＝途中で落ちても同じ回を続けて流さない
+    const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...XA.exitAutoArgv(mode)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 12 * 60_000 });
+    const res = XA.exitAutoResultOf(String(r.stdout ?? ""));
+    const err = r.status === 0 ? "" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}・${String(r.stderr ?? "").split(/\r?\n/).find((x) => /rror|読めない|required/.test(x))?.trim().slice(0, 120) ?? ""}）`;
+    put({ rc: r.status, queued: res.queued, refused: res.refused, why: (err || res.note || due.why).slice(0, 200) });
+    log(`出口の計画（#2253${mode === "shadow" ? "・shadow" : ""}・${due.why}）: ${err || `積んだ ${res.queued}・断られた ${res.refused}`}・${Math.round((Date.now() - t0) / 1000)}秒・${res.line.slice(0, 200)}${res.note ? `・${res.note.slice(0, 160)}` : ""}`);
+  } catch (e) { log(`出口の計画（#2253）を飛ばした: ${e instanceof Error ? e.message : String(e)}`); }
+}
 
 /**
  * 2026-12-30 統括役（台帳 #2079・竹内さん 12/29「試験のたびの振り返りを作ってよいで」・KB 8c118a18）: 試験の頼みを1本流し終えるたびに、
@@ -2945,6 +2988,8 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
         await realmissAutoHook();
         // 2026-12-30 作業員W2（台帳 #1721 (3)・統括役 12/30 15時台の決め）: 当てはめの輪も係が自分で積む（本物の外れの表の次・晩の費用0の仕事より先）
         await fitLoopAutoHook();
+        // 2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 出口の計画＝今夜の main の組が終わった後、作ったまま off を効きそうな順に1本だけ on の組で積む（前の晩の残りの片付けも）
+        await exitPlanHook();
         // 2026-11-25 作業員A（統括役の決め・新しい cron は足さない）: 晩の初めに1回、費用0の仕事（駅ごとの元の数・駅ごとの物差し・AIX の外れの数）を流す。
         //   順に流し、前が落ちても次は流す。失敗しても試験は止めない（scripts/lib/exam-night-jobs.ts・止める EXAM_NIGHT_ZERO_COST=off）
         const nzFile = join(MARKS, "night-zero-cost-last.json");
@@ -3007,13 +3052,13 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
           const qEmptyNr = !readJobs().some((x) => x.runner !== "tsc-remote" && x.runner !== "tsc" && !(x.runner === "cmd" && x.readOnly));
           const nr = nightResultsMorningDue(readJson<{ key?: string; complete?: boolean } | null>(nrFile, null), Date.now(), { queueEmpty: qEmptyNr, selfImproveDue: si.due }, process.env);
           if (nr.due && jobEnvGate("前の晩の結果の読み（朝の回）", nr.key) && serviceKeyPresentOrNotify(null)) {
-            mkdirSync(MARKS, { recursive: true }); writeFileSync(nrFile, JSON.stringify({ key: nr.key, complete: qEmptyNr, at: new Date().toISOString() }));
+            mkdirSync(MARKS, { recursive: true }); writeFileSync(nrFile, JSON.stringify({ key: nr.key, complete: nr.complete, at: new Date().toISOString() }));
             const nrArgs = nightResultsMorningArgs(join(MARKS, `route-progress-60d-${nr.key}-night-results-morning.json`));
             const t0 = Date.now();
             const r = spawnSyncBeat("npx", ["tsx", "--env-file=.env.local", ...nrArgs.map((x) => (/\s/.test(x) ? `"${x}"` : x))], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 10 * 60_000 });
             saveNightOut(nightOutDirOf(examCacheRoot(), nr.key), "audit-night-results-morning", nightOutBodyOf({ name: "前の晩の結果の読み（朝の回・#1599）", args: nrArgs, status: r.status, sec: Math.round((Date.now() - t0) / 1000), stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), at: new Date().toISOString() }));
             const ups = String(r.stdout ?? "").split(/\r?\n/).filter((l) => /で on にした$/.test(l.trim())).length;
-            log(`前の晩の結果の読み（朝の回・晩 ${nr.key}・列が${qEmptyNr ? "空" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・段上げ ${ups}・${Math.round((Date.now() - t0) / 1000)}秒`);
+            log(`前の晩の結果の読み（朝の回・晩 ${nr.key}・列が${qEmptyNr ? "空" : nr.complete ? "残るが8時を過ぎた＝この晩の結果はそろった" : "まだ残る"}）: ${r.status === 0 ? "済み" : `落ちた（終わりの番号 ${r.status}${r.error ? "・" + r.error.message : ""}）`}・段上げ ${ups}・${Math.round((Date.now() - t0) / 1000)}秒`);
             // 2026-12-26 作業員W1（台帳 #1786・統括役 12/26「exam-conductor の朝の鎖（nightResultsMorningArgs の並び）に同じ1行を足すのも OK（LLM 0・約3秒・合流の時に私が見ます）」）:
             //   連携の4つ（晩の初めと同じ1行 EXAM_PART_REACH_STEP）を朝の回にも流す＝その晩の実際の外れの対を同じ朝に数える（晩の初めだけだと朝の報告が1晩遅れる）。
             //   出力は night-out/<晩>/<台本>-morning.txt（晩の初めの出力を上書きしない）。落ちても次へ進む

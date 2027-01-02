@@ -211,6 +211,11 @@ export function exitStackedOf(jobs: ReadonlyArray<{ label: string; env?: Record<
   return out;
 }
 
+/** 今夜の main の組の名（純関数）: 積み直した名（c・b・r）が先・終わった控えのある物。どれも終わっていなければ null（計画の台本と係の手配が同じ物を見る） */
+export function exitMainLabelOf(mmdd: string, ended: (label: string) => boolean): string | null {
+  return ["c", "b", "r", ""].map((s) => `rt-main-${mmdd}${s}`).find(ended) ?? null;
+}
+
 /** 一覧の1行（数）と、どの道にも次の手があるかの自己点検 */
 export function exitPlanLine(p: ExitPlan): string {
   const c = EXIT_CODES.filter((k) => p.counts[k]).map((k) => `${EXIT_JA[k]} ${p.counts[k]}`).join("・");

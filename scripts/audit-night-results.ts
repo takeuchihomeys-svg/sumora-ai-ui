@@ -8,18 +8,18 @@
 //   実行: npx tsx --env-file=.env.local scripts/audit-night-results.ts [--hours=24] [--write-candidates] [--apply] [--json=<出力>]
 import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 // 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
 import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, finalCheckWhenOf, finalCheckPerDayMax, trimFinalCheckPlans, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
 // 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない控え・後の関所・待ちの長さ・作業ツリーを揃える・比べられなかった物の積み直し・最後の確かめの結果を 7日読む
 import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, finalCheckLedgerPath, readFinalCheckLedger, finalCheckLabelSeen, refusalForLabelSince,
-  finalCheckRerunOf, finalCheckHoldWhy, finalCheckAlignDecision, finalCheckResultUsable, switchCodeFilesOf, prependLedgerLines, finalCheckLabelOf,
+  finalCheckRerunOf, finalCheckHoldWhy, finalCheckAlignDecision, finalCheckResultUsable, prependLedgerLines, finalCheckLabelOf,
   FINAL_CHECK_ADD_TIMEOUT, FINAL_CHECK_FRAME_SEC_DEFAULT, FINAL_CHECK_LEDGER_ITEM, FINAL_CHECK_KIND_JA, FINAL_CHECK_RESULT_DAYS, FINAL_CHECK_RETRY_KINDS,
   type FinalCheckAddOutcome, type FinalCheckRefusalRow } from "./lib/final-check-auto";
 import { syncExamWorktree, queuePairPin, sameVersionPartners, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
+import { readGroup, autoOnCandidates, splitPlanLines, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
 import { readProdEnvCache } from "./lib/exam-prod-env"; // 12/31 #2059 (a) の守り: 今の段（本番の env の控え）
 // 2026-12-31 統括役（台帳 #2059 (a)）: 作業員の対の試験（runner=cmd の X-off と X-on）を1つの組に束ねて読む
 import { cmdPairsOf, pairVerdictOf, cmdPairsOn, cmdPairSkipCounts, pairKeyOf, CMD_PAIRS_SWITCH, type CmdPairJob } from "./lib/night-cmd-pairs";
@@ -33,7 +33,12 @@ import { SWITCH_TARGET_MARK, rowMarksOf } from "./lib/exam-snapshot-need";
 import { OWN_ROWS } from "../app/lib/conductor-ownership";
 import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
 import { MARK_EXEMPT } from "./audit-switch-marks";
-import { readObs, flakeVerdict } from "./lib/exam-flake";
+// 2027-01-02 統括役（台帳 #2253・出口の鎖・KB 180ef0ef）: 出口の計画（scripts/exit-plan.ts＝試す側）とこの判定（決める側）が同じ部品で見る＝揺れる問題・竹内さん待ち・1本だけ on の組の控え・自分のコードが変わったか
+import { nightFlakyOf } from "./lib/night-problem-marks";
+import { loadOwnerPending } from "./lib/owner-pending";
+import { oneGroupsOf } from "./lib/one-only";
+import { readOneResults, usableOneResults } from "./lib/one-only-files";
+import { gitReader, ownCodeChangedSince } from "./lib/switch-own-code";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
 import { stageUpHold, loadShadowHitRows, shadowGateOf, runStageUpCandidates } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない／2027-01-01 統括役（#2183）: 本番の影で負けた名も
@@ -48,22 +53,9 @@ import { stageOf, stageText, type RolloutOverride } from "../app/lib/rollout";
 import { stageUpAutoMode, planAutoStageUp, stageUpAutoQualityRow, stageUpAutoReason, STAGE_UP_AUTO_SET_BY } from "./lib/stage-up-auto"; // 2027-01-02 作業員W2（竹内さんの決め a172936d・統括役 01/02 の続き③）: 自動の段上げの一覧（今は dry）
 import type { OverrideRow } from "../app/lib/stage-up-candidates";
 
-/** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
-const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
-/** 2026-11-29 作業員A（統括役の決め 2）: L の試験の土台の印（exam-foundation.json の flags・いつも落ちる／いつも割れる）も揺れの元に。今夜の表だけ（20時間より古い表は使わない）・NIGHT_RESULTS_FOUNDATION_FLAGS=off で止まる */
-const FOUNDATION = (() => {
-  if (String(process.env.NIGHT_RESULTS_FOUNDATION_FLAGS ?? "on").trim().toLowerCase() === "off") return { ids: new Set<string>(), fresh: false, at: null as string | null };
-  try { return foundationFlakyIds(JSON.parse(readFileSync(join(examCacheRoot(), "exam-foundation.json"), "utf8")), Date.now()); } catch { return { ids: new Set<string>(), fresh: false, at: null as string | null }; }
-})();
-const flakyMemo = new Map<string, boolean>();
-function isFlaky(id: string): boolean {
-  if (DISTRUST.has(id)) return true;
-  if (FOUNDATION.ids.has(id)) return true;
-  if (flakyMemo.has(id)) return flakyMemo.get(id)!;
-  const obs = readObs(id); const last = [...obs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
-  const v = last ? flakeVerdict(obs, { problemHash: last.problemHash, model: last.model }).verdict === "flaky" : false;
-  flakyMemo.set(id, v); return v;
-}
+/** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（base-distrust.json）・今夜の試験の土台の印（exam-foundation.json・20時間まで・NIGHT_RESULTS_FOUNDATION_FLAGS=off で止まる）・
+ *  係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り）。見分けの中身は scripts/lib/night-problem-marks.ts（2027-01-02 に外へ出した・中身は同じ） */
+const { isFlaky, distrust: DISTRUST, foundation: FOUNDATION } = nightFlakyOf({ cacheRoot: examCacheRoot() });
 const flakyOn = () => String(process.env.NIGHT_RESULTS_FLAKY ?? "on").trim().toLowerCase() !== "off";
 /** 2026-12-24 作業員W2（台帳 #1587 の足し・統括役 12/24 20時「一致が上がっても守りが悪くなったら上げない」）: 守りの種類（間違った AIX・約束の取りこぼし・個人情報）を問題の札から。
  *  読めない時は null（守りの関所は働かない＝下の「守りの関所」の行に出す）。AUTO_STAGE_GUARD_GATE=off|worse|on（既定 on） */
@@ -174,18 +166,10 @@ async function writeFinalCheckStuckLines(sb: SbAny, rows: FinalCheckRefusalRow[]
     return rows.map((r) => r.switch);
   } catch (e) { console.log(`  台帳に書けない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）`); return []; }
 }
-/** (c②) 流した版 runHead から今（作業ツリーの HEAD）までに、そのスイッチの名を読む本番のコード（app/）が変わったか。数えられない時は null */
-function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null | undefined): string[] | null {
-  if (!sw || !runHead) return null;
-  try {
-    const g = (a: string[]) => execFileSync("git", ["-C", cwd, ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 20_000 });
-    let listed = "";
-    try { listed = g(["grep", "-l", "-F", sw, "HEAD", "--", "app"]); } catch (e) { if ((e as { status?: number }).status === 1) return []; throw e; } // 1＝名を読むファイルが無い
-    const files = switchCodeFilesOf(listed.split(/\r?\n/).filter(Boolean));
-    if (!files.length) return [];
-    return g(["diff", "--name-only", runHead, "HEAD", "--", ...files]).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-  } catch { return null; }
-}
+/** (c②)・1本だけ on の組: 流した版から今（作業ツリーの HEAD）までに、そのスイッチの自分のコードが変わったか（数えられない時は null）。
+ *  2027-01-02 統括役: 名を読むファイルが1つでも変われば「変わった」にしていた＝brain-core のような大きな入れ物は毎日変わるので、最後の確かめの 7日読みが1日で切れる形だった。入れ物はその名の行だけを見る（scripts/lib/switch-own-code.ts） */
+const KNOWN_SWITCHES = new Set(STAGED_SWITCHES.map((s) => s.name)), gitHere = gitReader(process.cwd());
+const ownChanged = (sw: string, from: string | null) => (sw ? ownCodeChangedSince({ cwd: process.cwd(), sw, from, known: KNOWN_SWITCHES, git: gitHere }) : null);
 
 (async () => {
   const hours = Number(arg("hours", "24")) || 24;
@@ -208,7 +192,8 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
       // 24時間より前は最後の確かめの結果だけ（ほかは今まで通り読まない・読まない組にも数えない）
       if (!job || job.runner !== "brain-exam" || String(job.env?.LLM_TEST_FINAL_CLAUDE ?? "").trim() !== "1") continue;
       const sw = r.switch || job.switch || "", runHead = (r as { runHead?: string }).runHead ?? null;
-      const u = finalCheckResultUsable({ ageMs: Date.now() - Date.parse(r.at!), runHead, changedFiles: switchCodeChangedSince(process.cwd(), sw, runHead) });
+      const ch = ownChanged(sw, runHead);
+      const u = finalCheckResultUsable({ ageMs: Date.now() - Date.parse(r.at!), runHead, changedFiles: ch ? (ch.changed ? [ch.why] : []) : null });
       finOld.push(`${r.label}（${u.use ? "使う" : "使わない"}: ${u.why}）`);
       if (!u.use) continue;
     }
@@ -305,10 +290,25 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
   }
   const effectGroups = effectAgg ? switchEffectGroups(effectAgg, { at: new Date().toISOString(), ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}) }) : [];
 
+  // 2027-01-02 統括役（台帳 #2253・出口の鎖）: 1本だけ on の組（係が夜に積む one-…・計画は scripts/exit-plan.ts・作りは scripts/lib/one-only.ts）の控えを 7日足し上げ、スイッチごとに1つの組にして
+  //   ここで判定の組に合流させる＝段上げの判定・最後の確かめの積み・断った訳の数・--json の groups（on-ready の ①）が全部同じ組を見る。
+  //   使わない控え: 判定に使わない印（版か DROP が main と違う）・試した版の後に自分のコードが変わった・変わったか数えられない（訳を出す）。止める: EXIT_ONE_GROUPS=off（控えは残る）
+  const ones = String(process.env.EXIT_ONE_GROUPS ?? "").trim().toLowerCase() !== "off" ? usableOneResults(readOneResults(examCacheRoot(), Date.now()), ownChanged) : { use: [], dropped: [] };
+  const oneGroups = oneGroupsOf(ones.use, { ...(flakyOn() ? { flaky: isFlaky } : {}), ...(OWNER_IX?.readable ? { ownerOf: (id: string) => OWNER_IX!.of(id) } : {}), ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}) });
+  if (ones.use.length + ones.dropped.length) {
+    console.log(`\n### 1本だけ on の組（#2253・7日の控え ${ones.use.length + ones.dropped.length}・使う ${ones.use.length}・スイッチ ${oneGroups.length}本を判定の組へ）`);
+    for (const g of oneGroups) console.log(`- ${g.switch}: ${g.kind}・${g.verdict}${g.effect.length ? `・効いた ${g.effect.join(",")}` : ""}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.guardWorse?.length ? `・守りが悪くなった ${g.guardWorse.join(",")}` : ""}`);
+    for (const d of ones.dropped.slice(0, 10)) console.log(`  使わない控え ${d.label}: ${d.why}`);
+  }
+  groups.push(...oneGroups);
+
   // 自動で on の候補
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } }); // 12/06 作業員L 2代目: 手元の .env.local に service の鍵が無く落ちていた＝他の台本と同じく公開の鍵へ
-  const { data: pq } = await sb.from("work_items").select("switch_name").not("switch_name", "is", null).or("owner_question_id.not.is.null,owner_question_uuid.not.is.null");
-  const pending = new Set(((pq ?? []) as Array<{ switch_name: string }>).map((x) => x.switch_name));
+  // 2027-01-02 統括役（#2253）: 竹内さん待ち＝台帳の段が答え待ちか、結んだ問いがまだ open の物だけ（前は問いの id があるだけで待ちとみて、答え済みの3本が自動の on からずっと外れていた・scripts/lib/owner-pending.ts）。
+  //   読めない時はこの回の自動の on を全部止める（答え待ちを越えて上げない）
+  const ownerWait = await loadOwnerPending(sb);
+  if (!ownerWait) console.log("\n⚠ 竹内さん待ちの問いが読めない＝この回は自動で on を全部止める（判定は「竹内さんの確認待ち」と出る）");
+  const pending: ReadonlySet<string> = ownerWait ? new Set(ownerWait.keys()) : new Set([...groups, ...effectGroups].map((g) => g.switch));
   // 2026-12-07 作業員L 2代目（統括役の頼み 2・決め: 既定は警告＋12/08 以降の新しいスイッチだけ止める）: 段上げの前の関所＝受け持ち表に行があること（AUTO_ON_DUTY_GATE=off|warn|block）
   const dutyOpt = { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT };
   const gateMode = dutyGateMode(), dutyBase = loadDutyBaseline(() => readFileSync(join(__dirname, "..", DUTY_BASELINE_FILE), "utf8"));
@@ -474,7 +474,7 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
     // 2026-12-24 作業員W2（台帳 #1640 ③・統括役「断った訳を毎晩 quality_daily に数で」）: 段上げの on/off と別に、判定の訳の数を毎晩1行（記録だけ・止める AUTO_STAGE_REFUSALS=off）。
     //   14日で判定61本・上がった0本の時に、どこで止まっているか（束だけ・効いた問題0・Claude の確かめがまだ…）を朝の流れの点検（試験の PDCA の A の段）が同じ行で出す
     if (String(process.env.AUTO_STAGE_REFUSALS ?? "").trim().toLowerCase() !== "off") {
-      const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip, ...(cmdPairStat ? { cmdPairs: cmdPairStat } : {}) }); // 12/31 #2059 (a): 読んだ対と読まない訳の数
+      const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip, ...(cmdPairStat ? { cmdPairs: cmdPairStat } : {}), oneOnly: { read: ones.use.length, switches: oneGroups.map((g) => g.switch), dropped: ones.dropped.map((d) => ({ label: d.label, why: d.why.slice(0, 120) })) } }); // 12/31 #2059 (a): 読んだ対と読まない訳の数／01/02 #2253: 1本だけ on の組
       const { error: re } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
       console.log(re ? `  断った訳の数を書けない（${re.message}）` : `  断った訳の数（quality_daily ${row.metric}）: 判定 ${row.n}・断った ${row.value}（${row.detail.top}）`);
     }

@@ -16,11 +16,20 @@ export function splitOwnFiles(files: ReadonlyArray<{ path: string; text: string 
   for (const f of files) { const n = new Set((f.text.match(NAME_RE) ?? []).filter((x) => known.has(x))).size; (n >= HUB_SWITCHES ? hubs : own).push(f.path); }
   return { own, hubs };
 }
+/** 同じ引数の読みを1回に（何十本も続けて見る時に、大きな入れ物の中身を毎回 git から読み直さない）。作業ツリーの版が動いた後は作り直す事 */
+export function gitReader(cwd: string): (args: string[]) => string {
+  const memo = new Map<string, string>();
+  return (a) => {
+    const k = a.join("\0"), m = memo.get(k); if (m !== undefined) return m;
+    const v = execFileSync("git", ["-C", cwd, ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 20_000, maxBuffer: 1 << 26 });
+    memo.set(k, v); return v;
+  };
+}
 export type OwnCodeChange = { changed: boolean; why: string };
 /** 版 from から今（HEAD）までに変わったか。読めない時は null */
 export function ownCodeChangedSince(o: { cwd: string; sw: string; from: string | null; known: ReadonlySet<string>; git?: (args: string[]) => string }): OwnCodeChange | null {
   if (!o.from || !/^[0-9a-f]{7,40}$/.test(o.from)) return null;
-  const git = o.git ?? ((a: string[]) => execFileSync("git", ["-C", o.cwd, ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 20_000, maxBuffer: 1 << 26 }));
+  const git = o.git ?? gitReader(o.cwd);
   try {
     let listed = "";
     try { listed = git(["grep", "-l", "-w", "-F", o.sw, "HEAD", "--", "app"]); } catch (e) { if ((e as { status?: number }).status === 1) return { changed: false, why: "名を読む本番のコードが無い" }; throw e; }

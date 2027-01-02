@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitGatesOf, exitHistOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
+import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitGatesOf, exitHistOf, exitMainLabelOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
 import { mergeOneResults, oneGroupsOf, oneLabelOf } from "./lib/one-only";
 import { readOneResults, usableOneResults } from "./lib/one-only-files";
 import { ownCodeChangedSince } from "./lib/switch-own-code";
@@ -53,7 +53,7 @@ async function main(): Promise<void> {
 
   // ─── 今夜の main の組（控え・候補・答え） ───
   const noteOf = (l: string) => readJson<MainNote>(join(RESULTS, `${l}.realmiss.json`));
-  const mainLabel = ["c", "b", "r", ""].map((s) => `rt-main-${mmdd}${s}`).find((l) => noteOf(l)?.endedAt) ?? `rt-main-${mmdd}`;
+  const mainLabel = exitMainLabelOf(mmdd, (l) => !!noteOf(l)?.endedAt) ?? `rt-main-${mmdd}`;
   const note = noteOf(mainLabel);
   const head = (() => { try { return execFileSync("git", ["-C", root, "rev-parse", "--short=9", "HEAD"], { encoding: "utf8" }).trim(); } catch { return "?"; } })();
   const candFiles = ls(join(cache, "realmiss-candidates")).filter((f) => /^\d{8}\.json$/.test(f)).sort();

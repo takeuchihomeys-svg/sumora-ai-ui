@@ -1,6 +1,6 @@
 // 2026-11-25 作業員A: 試験の係が晩の初めに1回流す費用0の仕事（scripts/lib/exam-night-jobs.ts）
 // 実行: npx tsx scripts/lib/__tests__/exam-night-jobs.test.ts
-import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, EXAM_SHADOW_AGREE_MORNING_STEP, EXAM_TAKEUCHI_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps, REPLY_MISS_CHAIN_STEP_HEAD, REPLY_MISS_CHAIN_FLOOR_DAY, REPLY_MISS_CHAIN_MAX_WINDOWS, nightReplyMissChainDirOf, replyMissChainWindowEnds, replyMissChainNightSteps } from "../exam-night-jobs";
+import { nightKeyOf, nightZeroCostDue, nightZeroCostSteps, examRagNightSteps, nightResultsMorningDue, nightResultsMorningArgs, ALL_TESTS_NIGHT_BUDGET_MIN, qualityChainNightSteps, nightResultsMorningSteps, EXAM_PART_REACH_STEP, EXAM_FIX_LOOP_STEP, STATION_LEARN_MORNING_STEP, BACKDATA_FILL_MORNING_STEP, AIX_REGISTRY_MORNING_STEP, BACKDATA_DAILY_MORNING_STEP, COST_RECORD_WATCH_STEP, GRASP_HIT_MORNING_STEP, MAP_TWO_STEP_MORNING_STEP, EXAM_SHADOW_AGREE_MORNING_STEP, EXAM_TAKEUCHI_MORNING_STEP, EXIT_PLAN_MORNING_STEP, nightSubdivideDirOf, RAG_QUALITY_NIGHT_STEP, ragQualityNightSteps, REPLY_MISS_CHAIN_STEP_HEAD, REPLY_MISS_CHAIN_FLOOR_DAY, REPLY_MISS_CHAIN_MAX_WINDOWS, nightReplyMissChainDirOf, replyMissChainWindowEnds, replyMissChainNightSteps } from "../exam-night-jobs";
 import { LEDGER_TOP_CHECK, NIGHT_JOBS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER } from "../quality-chain-health";
 import { nightOkJst } from "../exam-takeuchi-coverage";
 import { llmReachOf, codeLinesOf, LLM_CALL_SIGN, LLM_REACH_SAFE } from "../llm-reach";
@@ -107,7 +107,11 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1599: 朝の回の鍵は終わった晩（12/24 の晩）", key === "2026-12-24" && nightKeyOf(at("2026-12-24T22:05:00")) === key);
   t("#1599: 4時より前・9時から後は流さない", !nightResultsMorningDue(null, at("2026-12-25T03:50:00"), { queueEmpty: true, selfImproveDue: true }).due && !nightResultsMorningDue(null, at("2026-12-25T09:00:00"), { queueEmpty: true, selfImproveDue: true }).due);
   t("#1599: 列が空になれば4時台でも流す・列が残る間は7時台か self-improve の直前まで待つ", nightResultsMorningDue(null, at("2026-12-25T04:30:00"), { queueEmpty: true, selfImproveDue: false }).due && !nightResultsMorningDue(null, at("2026-12-25T05:00:00"), { queueEmpty: false, selfImproveDue: false }).due && nightResultsMorningDue(null, at("2026-12-25T07:05:00"), { queueEmpty: false, selfImproveDue: false }).due && nightResultsMorningDue(null, at("2026-12-25T06:40:00"), { queueEmpty: false, selfImproveDue: true }).due);
-  t("#1599: 同じ晩は1回・列が残る間に流した回は、列が空になったらもう1回", !nightResultsMorningDue({ key, complete: true }, at("2026-12-25T08:00:00"), { queueEmpty: true, selfImproveDue: true }).due && !nightResultsMorningDue({ key, complete: false }, at("2026-12-25T08:00:00"), { queueEmpty: false, selfImproveDue: true }).due && nightResultsMorningDue({ key, complete: false }, at("2026-12-25T08:00:00"), { queueEmpty: true, selfImproveDue: false }).due);
+  t("#1599: 同じ晩は1回・列が残る間に流した回は、列が空になったらもう1回", !nightResultsMorningDue({ key, complete: true }, at("2026-12-25T08:00:00"), { queueEmpty: true, selfImproveDue: true }).due && !nightResultsMorningDue({ key, complete: false }, at("2026-12-25T07:50:00"), { queueEmpty: false, selfImproveDue: true }).due && nightResultsMorningDue({ key, complete: false }, at("2026-12-25T07:50:00"), { queueEmpty: true, selfImproveDue: false }).due);
+  // 2027-01-02 統括役（#2253）: 夜だけの依頼が列に残る朝も、8時を過ぎたらその晩の結果はそろった＝もう1回だけ（8時より前に流した回の後に終わった組を、次の晩まで待たせない）
+  { const q = { queueEmpty: false, selfImproveDue: false }, early = nightResultsMorningDue(null, at("2026-12-25T07:05:00"), q), late = nightResultsMorningDue({ key, complete: early.complete }, at("2026-12-25T08:01:00"), q);
+    t("#2253: 列が残る朝は 7時台の回を「そろっていない」と書き、8時を過ぎたらもう1回・その回は「そろった」＝3回目は流さない", early.due && !early.complete && late.due && late.complete && !nightResultsMorningDue({ key, complete: late.complete }, at("2026-12-25T08:30:00"), q).due);
+    t("#2253: 8時を過ぎても 9時からは流さない・前の晩の印ではなくその晩の印で見る", !nightResultsMorningDue({ key, complete: false }, at("2026-12-25T09:00:00"), q).due && nightResultsMorningDue({ key: "2026-12-23", complete: true }, at("2026-12-25T08:01:00"), q).due); }
   t("#1599: =off で止まる", !nightResultsMorningDue(null, at("2026-12-25T07:30:00"), { queueEmpty: true, selfImproveDue: true }, { EXAM_NIGHT_RESULTS_MORNING: "off" }).due);
   const a = nightResultsMorningArgs("m/route-progress-60d-2026-12-24-night-results-morning.json");
   const nightStep = nightZeroCostSteps("x.json").find((s) => s.args[0] === "scripts/audit-night-results.ts")!;
@@ -184,7 +188,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   // 朝の鎖（exam-conductor の朝の回・前の晩の結果の読みの後）: 連携の4つの1行（晩の初めと同じ物・引数がずれない）→ 駅の学びの確かな物だけ当てる1行
   //   2026-12-26 W2: 2本目を足した（統括役 12/26 #1445「毎朝の鎖に1行入れる」・KB b7a0c71e）。連携の4つの1行の決まり（DB の読み書きなし）は今のまま、駅の学びの1行は確かな物だけ書く（下で絞る）
   const ms = nightResultsMorningSteps();
-  t("#1786: 朝の回の1本目は連携の4つの1行・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 10 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
+  t("#1786: 朝の回の1本目は連携の4つの1行・晩の初めの1行と同じ（正本 EXAM_PART_REACH_STEP）", ms.length === 11 && JSON.stringify(ms[0]) === JSON.stringify(xs[i("scripts/audit-exam-part-reach.ts")]) && JSON.stringify(ms[0]) === JSON.stringify(EXAM_PART_REACH_STEP));
   t("#1786: 連携の4つの1行に DB の読み書きを入れない（数だけの --write=auto の1本）", !ms[0].args.includes("--db") && !ms[0].args.includes("--write"));
   t("朝の回の台本はどれも LLM 0（入口から import をたどって LLM の呼び出しの印に届かない）", ms.every((s) => has(s.args[0]) && llmReachOf(s.args[0], read, has, safe).hits.length === 0), ms.map((s) => [s.args[0], llmReachOf(s.args[0], read, has, safe).hits]));
   const sl = ms[1];
@@ -268,13 +272,16 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   //   9本目＝試験の判定と本番の影の向きが合う率（その朝の晩の結果の表と全部 on の組の判定の控えを読む＝前の晩の結果の読みの朝の回の後）。晩の初めには入れない（同じ日に2回書かない）。
   //   台本の門と書き方（夜だけ・--write の時だけ・照らし→upsert・消さない・読む列）は scripts/lib/__tests__/exam-shadow-agree.test.ts が止める
   const sa = ms[8];
-  t("#2184: 朝の回の9本目は試験の判定と本番の影の向きが合う率（正本 EXAM_SHADOW_AGREE_MORNING_STEP・晩の初めには入れない）", JSON.stringify(sa) === JSON.stringify(EXAM_SHADOW_AGREE_MORNING_STEP) && ms.length === 10 && i("scripts/exam-shadow-agree.ts") < 0 && ms.filter((s) => s.args[0] === "scripts/exam-shadow-agree.ts").length === 1);
+  t("#2184: 朝の回の9本目は試験の判定と本番の影の向きが合う率（正本 EXAM_SHADOW_AGREE_MORNING_STEP・晩の初めには入れない）", JSON.stringify(sa) === JSON.stringify(EXAM_SHADOW_AGREE_MORNING_STEP) && ms.length === 11 && i("scripts/exam-shadow-agree.ts") < 0 && ms.filter((s) => s.args[0] === "scripts/exam-shadow-agree.ts").length === 1);
   t("#2184: 引数は --write だけ（窓の日数・控えの置き場を変えない）・上限 5分以下・env を持たない", !!sa && sa.args[0] === "scripts/exam-shadow-agree.ts" && sa.args.slice(1).join(" ") === "--write" && sa.timeoutMin > 0 && sa.timeoutMin <= 5 && !("env" in sa), sa?.args);
   t("#2184: 晩の結果の読み（朝の回の引数）は段の前に流れる＝段は前の晩の結果の読みの台本の名でない", ms.every((s) => s.args[0] !== "scripts/audit-night-results.ts") && nightResultsMorningArgs("x.json")[0] === "scripts/audit-night-results.ts");
   // 2027-01-01 作業員W2（台帳 #2225・KB 4ef50198「本番に反映までやり切る」）: 10本目（一番後）＝竹内さんの番を試験の正解に分けたかの数え（audit-exam-takeuchi --write）。
   //   【線】の物差し exam_takeuchi:coverage が手の1回だけで、どの鎖にも無かった（本番で1行も書かれない）。台本の門と書き方は scripts/lib/__tests__/exam-takeuchi-coverage.test.ts が止める
   const tk = ms[9];
-  t("#2225: 朝の回の10本目（一番後）は竹内さんの番を試験の正解に分けたかの数え（正本 EXAM_TAKEUCHI_MORNING_STEP・晩の初めには入れない・1本だけ）", JSON.stringify(tk) === JSON.stringify(EXAM_TAKEUCHI_MORNING_STEP) && i("scripts/audit-exam-takeuchi.ts") < 0 && ms.filter((s) => s.args[0] === "scripts/audit-exam-takeuchi.ts").length === 1);
+  t("#2225: 朝の回の10本目は竹内さんの番を試験の正解に分けたかの数え（正本 EXAM_TAKEUCHI_MORNING_STEP・晩の初めには入れない・1本だけ）", JSON.stringify(tk) === JSON.stringify(EXAM_TAKEUCHI_MORNING_STEP) && i("scripts/audit-exam-takeuchi.ts") < 0 && ms.filter((s) => s.args[0] === "scripts/audit-exam-takeuchi.ts").length === 1);
+  // 2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 11本目（一番後）＝出口の数（exit-plan --write）。積まない（--queue を付けない＝積むのは係の夜の手配だけ）
+  { const ex = ms[10];
+    t("#2253: 朝の回の11本目は出口の数（正本 EXIT_PLAN_MORNING_STEP・晩の初めには入れない・1本だけ）・引数は --write だけ（--queue を付けない）・上限 5分以下", JSON.stringify(ex) === JSON.stringify(EXIT_PLAN_MORNING_STEP) && i("scripts/exit-plan.ts") < 0 && ms.filter((s) => s.args[0] === "scripts/exit-plan.ts").length === 1 && ex.args.slice(1).join(" ") === "--write" && ex.timeoutMin > 0 && ex.timeoutMin <= 5 && !("env" in ex), ex?.args); }
   t("#2225: 引数は --write だけ（--out で作業ツリーを汚さない）・上限 5分以下・env を持たない", !!tk && tk.args[0] === "scripts/audit-exam-takeuchi.ts" && tk.args.slice(1).join(" ") === "--write" && tk.timeoutMin > 0 && tk.timeoutMin <= 5 && !("env" in tk), tk?.args);
   {
     // 窓の形: 朝の回が流れうる時刻（nightResultsMorningDue が due になる全部の時刻）は、台本の門 nightOkJst の内＝8時台の朝に「夜だけ」で書かずに終わらない（01/01 の門は翌8時まで＝8時台が抜けていた）
@@ -297,6 +304,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
       "scripts/map-two-step-daily.ts": { sample: "map:promise:kept_true:two_step" },
       "scripts/exam-shadow-agree.ts": { sample: "exam_shadow_agree" },
       "scripts/audit-exam-takeuchi.ts": { sample: "exam_takeuchi:coverage" },
+      "scripts/exit-plan.ts": { sample: "exit_chain" },
     };
     const undeclared = ms.map((s) => s.args[0]).filter((f) => !(f in MORNING_QD));
     t("#2225: 朝の段は全部、書く物差しか書かない訳を持つ（段を足したらここで決める）", undeclared.length === 0 && Object.keys(MORNING_QD).every((f) => ms.some((s) => s.args[0] === f)), undeclared);
