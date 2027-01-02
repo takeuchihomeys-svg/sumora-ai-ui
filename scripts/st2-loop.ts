@@ -9,6 +9,9 @@
 //     前に書いた考えの行き先（使われて当たった → 確か・2回続けて外れた／確かめで「ちがう」 → 退く・直した版が確かになった → 元の版を退く）→
 //     今晩の案（問いの外れ: 結べた＝元の考えの新しい版・結べない＝竹内さんの答えの字の考え／本番の番: 同じ型 2番以上・前半と後半の確かめ）を
 //     自己点検の門に通して上限 5本（効く外れの多い型から）。種は書き換えない（新しい行を足して supersedes で結ぶ）。止める ST2_THOUGHT_WRITE=off
+//   2c 試験のブレインの予想で考えを採点（01/02 統括役の頼み B・#2235・正本 scripts/lib/pick-thought-score.ts）: 前の晩までの予想の控え exam-brain/pick-<晩>.json を
+//     1本ずつの組（one-only）の結果と照らす（当たり＝予想したスイッチで良くなった・確か／外れ＝比べられたのに直らなかった／数えない＝予想なし・組が無い・比べられない）。
+//     根拠の考え×番で1回ずつ数え、控え exam-brain/thought-score.json（晩の名で置き換え）と表の hit_n・miss_n・last_scored_at へ（考えの試験の控えの数と足した値）
 //   3 竹内さん本人の番: 本番の見張り（reply_match_28d と同じ番・外れの層）を takeuchi_predictions（send・turn:<id>・watch.brain）へ upsert（人の採点は上書きしない）。
 //   4 物差し: quality_daily の4行（ア〜エ・scope takeuchi・エが 0 の日も 0）。ウの行の detail に今晩書いた数。
 //   5 毎日の4問: 一覧を json と標準出力に（統括役が朝に見て竹内さんに選択式で聞く・予想は ai_verdict の形で付ける・文は場面の分かる形）。
@@ -24,6 +27,7 @@ import { dirname, join, resolve } from "node:path";
 import { importQuestionPredictions, secondTakeuchiPredictOn } from "../app/lib/second-takeuchi-import-server";
 import { thoughtsWithKbHeir } from "../app/lib/kb-heir-server";
 import { thoughtKbHeirLine } from "../app/lib/kb-heir";
+import { scorePickThoughts } from "./lib/pick-thought-score-run";
 import { questionPrediction, isOwnerAnswered, type QuestionRowIn, type St2Prediction } from "../app/lib/second-takeuchi-records";
 import { replyCompletionFrom, COMPLETION_WINDOW_DAYS } from "./lib/owner-model-metrics";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -239,6 +243,11 @@ async function main() {
     warns: life.warns.length, skipped: skipCountsOf(plan.skipped), ids: plan.write.map((c) => c.row.id),
   };
 
+  // 2c 試験のブレインの予想で考えを採点（#2235 B・2027-01-02 作業員W1・正本 scripts/lib/pick-thought-score.ts）: 前の晩までの予想の控え（exam-brain/pick-<晩>.json）を
+  //   1本ずつの組（one-only）の結果と照らし、根拠の考えを番ごとに1回数えて hit_n・miss_n・last_scored_at へ（考えの試験の控えの数と足した値・書くのは考えの表と同じ門）
+  const pickScore = await scorePickThoughts(sb, { cacheRoot: examCacheRoot(), nowMs: now, write: writeOn });
+  if (pickScore.error && writeOn) process.exitCode = 1;
+
   // 5 毎日の4問（問いのある番は外す・書いた仮があれば1問はその確かめ）
   const asked = new Set(qs.filter((q) => q.ref_watch_turn_id != null && q.status !== "obsolete").map((q) => `turn:${q.ref_watch_turn_id}`));
   const askSrc: AskSourceIn[] = sendLinks.map(({ r, l }) => {
@@ -275,7 +284,9 @@ async function main() {
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, JSON.stringify({
       day: mainDay, made_at: nowIso, write: wantWrite, predict_on: predictOn, window: { from: fromIso, to: toIso, all }, read: prod.read,
-      counts, unscored, questions: { n: qs.length, answered: answeredQ }, kb_heir: kbHeir.stat ?? { error: kbHeir.error }, import: imp ? { ok: imp.ok, built: imp.built, written: imp.written, verdicts: imp.verdicts, kept_human: imp.keptHumanVerdict } : null,
+      counts, unscored, questions: { n: qs.length, answered: answeredQ }, kb_heir: kbHeir.stat ?? { error: kbHeir.error },
+      pick_score: { line: pickScore.line, error: pickScore.error, written: pickScore.written, unknown: pickScore.unknown, nights: pickScore.scored.map((s) => ({ night: s.night, based_on: s.basedOn, counts: s.counts, add: s.add })) },
+      import: imp ? { ok: imp.ok, built: imp.built, written: imp.written, verdicts: imp.verdicts, kept_human: imp.keptHumanVerdict } : null,
       watch: { marks: prod.marks.length, rows: kept.rows.length, kept_human: kept.kept, written: watchWritten },
       free_text: { n: freeText.length, cost_line: freeTextCostLine(freeText.length), items: freeText },
       send_misses: sendLinks.map(({ r, l }) => ({ turn: r.target_ref.replace(/^turn:/, ""), layer: elOf(r).layer ?? null, link: l.link, candidates: l.candidates, type_key: elOf(r).type_key ?? null })),
@@ -292,6 +303,7 @@ async function main() {
   }
   console.log(line);
   console.log(`  ${thoughtKbHeirLine(kbHeir.stat, kbHeir.error)}`);
+  console.log(`  ${pickScore.line}`);
   for (const c of plan.write) console.log(`  書く${writeOn ? "" : "（dry）"}: ${c.row.id}（${c.act}・${c.from}・${c.row.status === "confirmed" ? "確か" : "仮"}${c.row.supersedes ? `・元 ${c.row.supersedes}` : ""}・効く外れ ${c.effects}）${c.note}`);
   for (const c of life.changes) console.log(`  行き先${writeOn ? "" : "（dry）"}: ${c.id} → ${c.to === "confirmed" ? "確か" : "退く"}（${c.reason}）`);
   for (const x of life.warns) console.log(`  ⚠ 確かの考えが2回続けて外れ: ${x.id}（${x.refs.join("・")}）＝統括役が読む`);

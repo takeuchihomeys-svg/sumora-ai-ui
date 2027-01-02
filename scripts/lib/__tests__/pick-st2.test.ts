@@ -107,16 +107,18 @@ const COMPOSE = [{ message_id: U(5), main_line: "見積書を作成しお送り�
 type Res = { data: unknown; error: { message: string } | null };
 function fakeDb(o: { failThoughts?: boolean; failRpcFor?: (q: number[]) => boolean; watch?: Array<{ id: number; conversation_id: string }> } = {}) {
   const rpcCalls: Array<Record<string, unknown>> = [];
-  const reads: Array<{ table: string; col: string; n: number; vals: unknown[] }> = [];
+  const reads: Array<{ table: string; col: string; n: number; vals: unknown[]; not?: string | null }> = [];
   const sb = {
     from: (table: string) => {
-      let col = "", vals: unknown[] | null = null;
+      let col = "", vals: unknown[] | null = null, not: string | null = null;
       const q = {
         select: () => q,
+        not: (c: string, op: string, v: string) => { not = `${c}.${op}.${v}`; return q; },
         in: (c: string, v: unknown[]) => { col = c; vals = v; return q; },
         then: (res: (v: Res) => unknown) => {
-          reads.push({ table, col, n: vals?.length ?? -1, vals: [...(vals ?? [])] });
-          if (table === "takeuchi_thoughts") return res(o.failThoughts ? { data: null, error: { message: "考えの表が読めない" } } : { data: TH.map((x) => ({ ...x })), error: null });
+          reads.push({ table, col, n: vals?.length ?? -1, vals: [...(vals ?? [])], not });
+          // 表の側の work の絞り（PostgREST の not.cs.{work}＝場面に work を持つ行を外す）を偽の DB でも当てる
+          if (table === "takeuchi_thoughts") return res(o.failThoughts ? { data: null, error: { message: "考えの表が読めない" } } : { data: TH.filter((x) => !(not === "scenes.cs.{work}" && (x.scenes ?? []).includes("work"))).map((x) => ({ ...x })), error: null });
           if (table === "conductor_turn_vectors") return res({ data: META.filter((m) => (vals ?? []).includes(m.source_key)).map((m) => (col === "source_key" ? { ...m } : m)), error: null });
           if (table === "takeuchi_compose_examples") return res({ data: COMPOSE.filter((c) => (vals ?? []).includes(c.message_id)), error: null });
           if (table === "line_watch_turns") return res({ data: (o.watch ?? []).filter((w) => (vals ?? []).includes(w.id)), error: null });
@@ -165,7 +167,8 @@ function fakeDb(o: { failThoughts?: boolean; failRpcFor?: (q: number[]) => boole
     t("読む: 埋め込みの無い問題は空の組", picks.get("qD")!.thoughts.length === 0 && picks.get("qD")!.likeTurns.length === 0 && stat.noEmbedding === 1);
     const e = picks.get("qE")!;
     t("読む: 会話の分からない問題は p_exclude_conv を空で呼ぶ（数える）", f.rpcCalls.some((x) => x.p_exclude_conv === "") && stat.selfConvUnknown === 1 && e.likeTurns.length === 3, { u: stat.selfConvUnknown });
-    t("読む: 数え（問題 5・考え 4問・近い番 4問・会話の分かった 3）", stat.items === 5 && stat.withThoughts === 4 && stat.withTurns === 4 && stat.selfConvResolved === 3 && stat.thoughtsRead === TH.length && stat.thoughtsUsable === 4, stat);
+    t("読む: 数え（問題 5・考え 4問・近い番 4問・会話の分かった 3）", stat.items === 5 && stat.withThoughts === 4 && stat.withTurns === 4 && stat.selfConvResolved === 3 && stat.thoughtsRead === TH.length - 1 && stat.thoughtsUsable === 4, stat);
+    t("読む: 考えの表は表の側で work の絞りを付けて読む（仕事の考え em:work1 は届かない）", f.reads.some((r) => r.table === "takeuchi_thoughts" && r.not === "scenes.cs.{work}") && ![...picks.values()].some((p) => p.thoughts.some((x) => x.id === "em:work1")), f.reads.filter((r) => r.table === "takeuchi_thoughts"));
     t("読む: 返信の要旨あり・種類だけを数える", stat.replyWithMainLine >= 1 && stat.replyNoMainLine >= 1, stat);
     t("読む: compose は返信の番だけ引く（AIX の番の id は渡さない）", f.reads.some((r) => r.table === "takeuchi_compose_examples" && r.vals.includes(U(5))) && !f.reads.some((r) => r.table === "takeuchi_compose_examples" && r.vals.includes(U(3))), f.reads.filter((r) => r.table === "takeuchi_compose_examples"));
     const all = [...picks.values()].flatMap((p) => [...p.thoughts.flatMap((x) => [x.statement, x.name, x.whenYes, x.whenNo]), ...p.likeTurns.flatMap((x) => [x.gist, x.did, x.after ?? ""])]);

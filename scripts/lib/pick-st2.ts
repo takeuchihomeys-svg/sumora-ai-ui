@@ -8,6 +8,8 @@
 //      出口＝問題の id ごとの PickSt2。LLM 0・埋め込み 0・DB は読むだけ。
 //      例外: 埋め込みが無い（形が違う）問題は引かない（空の組）・考えの表が読めない時は考えを空に・近い番の RPC が落ちた問題は近い番を空にして数える。
 //   ③ 入れ物: 考え＝takeuchi_thoughts（01/02 の今 46本）。仕事の場面（scenes に work）の16本は頭の固定の部分に全部入る＝ここでは外す。退役した考えも外す。
+//      外し方は表の側（.not の work の絞り・scenes は NOT NULL 既定 '{}'＝空の行は落ちない・01/02 の実測 30本）＋手元でもう1度（isWorkThought）。
+//      表を読む台本の見張り（scripts/lib/__tests__/second-takeuchi-thoughts.test.ts）が、絞りの無い読み口を止める。
 //      場面の限り（scenes）がある考えは、その場面の問題にだけ出す（場面が英字の鍵の時だけ当てる・空なら当てない）。
 //      並べ方: 8問以上を渡した呼び出しでは、考えごとの「渡された問題の全部への近さの平均」を引いた値で並べる（ハブの考えを均す・01/02 統括役「アの軽い形」
 //      ＝実測で or:promise_then_aix が7問中6問で1番目だった・出す sim は近さのまま・8問より少ない時は近さの順）。
@@ -26,6 +28,7 @@ import { REPLY_KIND_LABEL, situationGist } from "../../app/lib/conductor-near-op
 import { maskForEmbedding } from "../../app/lib/pii-mask";
 import { AIX_BUTTON_LABELS } from "../../app/lib/aix-taxonomy";
 import { AIX_PICKERS } from "../../app/lib/aix-pickers";
+import { ST2_NOT_WORK_CS } from "./second-takeuchi-thoughts";
 
 export type PickSt2Thought = { id: string; name: string; statement: string; whenYes: string; whenNo: string; sim: number };
 /** move は機械で読む一手の鍵（"AIX:ボタン/ピッカー"・"返信:種類"・"返信"）。did は読む人向けの言葉 */
@@ -222,7 +225,7 @@ export async function loadPickSt2Detailed(sb: SupabaseClient, items: ReadonlyArr
   // 考え（46本・軽い）: 全部読んで手元で近さ
   let thoughts: Array<ThoughtRowLite & { vec: number[] | null }> = [];
   if (kT > 0 && its.some((x) => x.vec)) {
-    const { data, error } = await sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, scenes, status, retired_by, embedding");
+    const { data, error } = await sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, scenes, status, retired_by, embedding").not("scenes", "cs", ST2_NOT_WORK_CS);
     if (error) stat.thoughtsError = error.message;
     else thoughts = ((data ?? []) as ThoughtRowLite[]).map((t) => ({ ...t, vec: vecOf(t.embedding) }));
     stat.thoughtsRead = thoughts.length;
