@@ -4,13 +4,17 @@
 //   出口の上書きの線（brain-gap-finder と同じ）・見た層と見ていない層・壊れた印 0 を見る。
 import {
   prodMissLayerInputOf, prodMissLayerOf, linkTableRow, netFlagsOf, treeFlagsOf, partFlagsOf, ruleOverrideOf, prodTreeOf, PROD_LINK_MS,
+  mapTreeStageOf, factOnlyMissOf, MISS_LAYER_SWITCH_GATED, TREE_SWITCH_OFF_NOTE,
   type ProdTableRow, type ProdWatchRow, type TreeNodeLite,
 } from "../miss-layer-prod";
 import { examMissLayerInputOf, examMissLayerOf, recInAccept, examMissFilesOf, stageOfStation, type ExamMissRow, type ExamSpecLite } from "../miss-layer-exam";
 import { checkMissLayerMark, missLayerOf, missLayerTally, type MissLayerMark } from "../../../app/lib/miss-layer";
 import { mapTreeKeysOf, MAP_TREE_JOIN } from "../../../app/lib/map-tree-key";
 import { ROUTE_NODES } from "../../../app/lib/apply-route-map";
-import { MAP_TREE_MARK } from "../../../app/lib/map-tree-read";
+import { MAP_TREE_MARK, MAP_TREE_SWITCH, MAP_TREE_TIMEOUT_MARK } from "../../../app/lib/map-tree-read";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { MISS_LAYER_WATCH_SELECT } from "../miss-layer-read";
 import type { PartReach } from "../../../app/lib/part-reach";
 import type { DecisionRow, PressRow } from "../aix-miss-watch";
 
@@ -55,13 +59,35 @@ console.log("■ 網の当たり → 層（H8→時間・H2／H1→部品の届�
 
 console.log("■ 木の3つの段（節が薄い・枝が薄い・厚いのに届かない）");
 {
-  t("節が木に無い → node_thin（木×持つ）", treeFlagsOf(row(), prodTreeOf([]), []).flags[0]?.sub === "node_thin");
-  t("返信の枝の合計が厚い・木の印なし → not_delivered（木×届く）", (() => { const x = treeFlagsOf(row(), thickTree, []).flags[0]; return x?.sub === "not_delivered" && x.stage === "delivered"; })());
-  t("木の印があれば当たりなし", treeFlagsOf(row(), thickTree, [MAP_TREE_MARK]).flags.length === 0);
-  t("AIX の枝が薄い → branch_thin", treeFlagsOf(row({ actKind: "aix", aixType: "estimate_sheet" }), thickTree, []).flags[0]?.sub === "branch_thin");
-  t("木に無い AIX の枝 → branch_thin", treeFlagsOf(row({ actKind: "aix", aixType: "viewing_invite" }), thickTree, []).flags[0]?.sub === "branch_thin");
-  t("一手の種類が分からない番は節までで見る（注）", (() => { const x = treeFlagsOf(row({ actKind: null }), thickTree, []); return x.seen && !x.flags.length && x.notes.includes("tree_move_unknown"); })());
-  t("地図に無い駅は木を見ていない", treeFlagsOf(row({ station: "no_such_station" }), thickTree, []).seen === false);
+  t("節が木に無い → node_thin（木×持つ）", treeFlagsOf(row(), prodTreeOf([]), [], "on").flags[0]?.sub === "node_thin");
+  t("返信の枝の合計が厚い・木の印なし・木の1行が on → not_delivered（木×届く）", (() => { const x = treeFlagsOf(row(), thickTree, [], "on").flags[0]; return x?.sub === "not_delivered" && x.stage === "delivered"; })());
+  t("木の印があれば当たりなし", treeFlagsOf(row(), thickTree, [MAP_TREE_MARK], "on").flags.length === 0);
+  t("AIX の枝が薄い → branch_thin", treeFlagsOf(row({ actKind: "aix", aixType: "estimate_sheet" }), thickTree, [], "on").flags[0]?.sub === "branch_thin");
+  t("木に無い AIX の枝 → branch_thin", treeFlagsOf(row({ actKind: "aix", aixType: "viewing_invite" }), thickTree, [], "on").flags[0]?.sub === "branch_thin");
+  t("一手の種類が分からない番は節までで見る（注）", (() => { const x = treeFlagsOf(row({ actKind: null }), thickTree, [], "on"); return x.seen && !x.flags.length && x.notes.includes("tree_move_unknown"); })());
+  t("地図に無い駅は木を見ていない", treeFlagsOf(row({ station: "no_such_station" }), thickTree, [], "on").seen === false);
+}
+
+console.log("■ 2027-01-02 #2289: スイッチが off の番の「届く」は型にしない（木の1行 MAP_TREE_LINE）");
+{
+  const off = treeFlagsOf(row(), thickTree, [], "off");
+  t("off の番: 枝は厚く木の印なしでも印なし・注 tree_switch_off・木は見た", off.flags.length === 0 && off.notes.includes("tree_switch_off") && off.seen === true);
+  t("off の番でも持つの段（節・枝が薄い）は今まで通り印", treeFlagsOf(row(), prodTreeOf([]), [], "off").flags[0]?.sub === "node_thin" && treeFlagsOf(row({ actKind: "aix", aixType: "estimate_sheet" }), thickTree, [], "off").flags[0]?.sub === "branch_thin");
+  t("段: 木の印・読みの時間切れの印・読みの時間（mtt）のどれかで on・どれも無ければ off", mapTreeStageOf([MAP_TREE_MARK], null) === "on" && mapTreeStageOf([MAP_TREE_TIMEOUT_MARK], null) === "on" && mapTreeStageOf([], "120|0") === "on" && mapTreeStageOf(["condition_tiers"], undefined) === "off" && mapTreeStageOf([], "") === "off");
+  t("表: 正本は1行（木 not_delivered ↔ MAP_TREE_LINE ↔ 注）", MISS_LAYER_SWITCH_GATED.length === 1 && MISS_LAYER_SWITCH_GATED[0].switch === MAP_TREE_SWITCH && MISS_LAYER_SWITCH_GATED[0].sub === "not_delivered" && TREE_SWITCH_OFF_NOTE === "tree_switch_off");
+  // 壊す試し（つなぎ）: 本番と試験の組み手が、その番の段を mapTreeStageOf で渡している（"on" の決め打ち・段を外すと下の振る舞いの試験と一緒に落ちる）
+  const prodSrc = readFileSync(join(__dirname, "..", "miss-layer-prod.ts"), "utf8"), examSrc = readFileSync(join(__dirname, "..", "miss-layer-exam.ts"), "utf8");
+  const calls = (s: string) => [...s.matchAll(/treeFlagsOf\(([^;\n]*)\)/g)].map((m) => m[1]).filter((a) => !a.startsWith("row: ProdTableRow"));
+  t("つなぎ: 本番の組み手は treeFlagsOf に mapTreeStageOf(…, dg?.mtt) を渡す（1か所）", calls(prodSrc).length === 1 && calls(prodSrc)[0].includes("mapTreeStageOf(mtkOf(dg), dg?.mtt)"));
+  t("つなぎ: 試験の組み手は treeFlagsOf に mapTreeStageOf(…, fm?.mtt) を渡す（1か所）", calls(examSrc).length === 1 && calls(examSrc)[0].includes("mapTreeStageOf(mtk, fm?.mtt)"));
+}
+
+console.log("■ 2027-01-02 #2289: 一手が合って事実だけが違う外れ → 書き手（exit_writer:fact）・駅と木は注");
+{
+  t("fact_one_side は一手が合った番", factOnlyMissOf({ reason: "fact_one_side" }));
+  t("fact_conflict は一手の違いが両方空の番だけ", factOnlyMissOf({ reason: "fact_conflict", missing_acts: [], extra_acts: [] }) && !factOnlyMissOf({ reason: "fact_conflict", missing_acts: ["check_promise"], extra_acts: [] }) && !factOnlyMissOf({ reason: "fact_conflict" }));
+  t("ほかの訳は事実の外れでない", !factOnlyMissOf({ reason: "acts_missing", missing_acts: [], extra_acts: [] }) && !factOnlyMissOf({ reason: "wording_far" }));
+  t("つなぎ: 見張りの番の読みが一手の違いの欄を読む（無いと fact_conflict が全部 false）", MISS_LAYER_WATCH_SELECT.includes("missing_acts:verdict_detail->missing_acts") && MISS_LAYER_WATCH_SELECT.includes("extra_acts:verdict_detail->extra_acts"));
 }
 
 console.log("■ 出口の上書き（brain-gap-finder の rule_override と同じ線）");
@@ -92,8 +118,19 @@ console.log("■ 本番の1番（層の順・見た層・注）");
   t("表の行に駅が無い → 駅（駅×持つ・駅が足りない）", m.layer === "station" && m.sub === "no_station");
   m = keep(prodMissLayerOf(w(), dec({ sg: "viewed" }), presses, { table: table(), tree: thickTree }))!;
   t("ブレインに渡した段と地図の駅が違う → 駅 sg_differs", m.layer === "station" && m.flags.some((f) => f.sub === "sg_differs"));
+  m = keep(prodMissLayerOf(w(), dec({ mtt: "120|1" }), presses, { table: table(), tree: thickTree }))!;
+  t("駅が合い、木は厚いのに届いていない（木の1行が on の番）→ 木×届く", m.layer === "tree" && m.sub === "not_delivered");
   m = keep(prodMissLayerOf(w(), dec(), presses, { table: table(), tree: thickTree }))!;
-  t("駅が合い、木は厚いのに届いていない → 木×届く", m.layer === "tree" && m.sub === "not_delivered");
+  t("#2289 木の1行が off の番（mtt も木の印も無い）→ 木×届くにしない（注 tree_switch_off・次の層へ）", m.layer !== "tree" && !m.flags.some((f) => f.sub === "not_delivered") && m.notes.includes("tree_switch_off"));
+  m = keep(prodMissLayerOf(w({ reason: "fact_conflict", missing_acts: [], extra_acts: [] }), dec({ sg: "viewed", mtt: "120|1" }), presses, { table: table(), tree: thickTree }))!;
+  t("#2289 一手が合った事実の外れ → 書き手（exit_writer:fact）・駅と木の印は注へ", m.layer === "exit_writer" && m.sub === "fact" && m.brk?.part === "書き手" && !m.flags.some((f) => f.layer === "station" || f.layer === "tree") && m.notes.includes("station:sg_differs@fact_only") && m.notes.includes("tree:not_delivered@fact_only"));
+  m = keep(prodMissLayerOf(w({ reason: "fact_conflict", missing_acts: ["pickup_promise"], extra_acts: [] }), dec({ mtt: "120|1" }), presses, { table: table(), tree: thickTree }))!;
+  t("#2289 一手も違う fact_conflict は今まで通り（木×届く）", m.layer === "tree" && m.sub === "not_delivered");
+  m = keep(prodMissLayerOf(w({ reason: "fact_one_side", uncertain: true }), dec({ mtt: "120|1" }), presses, { table: table(), tree: thickTree }))!;
+  t("#2289 事実の外れでも判定が不確かなら外すが先（層の順は変えない）", m.layer === "set_aside" && m.flags.some((f) => f.sub === "fact"));
+  m = keep(prodMissLayerOf(w({ reason: "fact_one_side", factKinds: ["money"], blocks: { empty: ["sentProps", "companyFacts"], chars: { aixHistory: 50, aixCatalog: 900 }, customerStage: "searching" } }), dec({ mtt: "120|1" }), [], { table: table(), tree: thickTree }))!;
+  t("#2289 事実の外れでも事実の塊が空なら部品の届きが先（部品の印は残す）", m.layer === "parts" && m.sub === "fact_cut:money" && m.flags.some((f) => f.sub === "fact"));
+  t("#2289 一致の番は事実の書き手の印を付けない", !prodMissLayerInputOf(w({ verdict: "same", reason: "fact_one_side" }), dec(), presses, { table: table(), tree: thickTree }).flags.some((f) => f.sub === "fact"));
   m = keep(prodMissLayerOf(w({ factKinds: ["money"], blocks: { empty: ["sentProps", "companyFacts"], chars: { aixHistory: 50, aixCatalog: 900 }, customerStage: "searching" } }), dec({ mtk: MAP_TREE_MARK }), [], { table: table(), tree: thickTree }))!;
   t("木が届き、金額の塊が全部空 → 部品の届き（送った物件・会社の事実×持つ）", m.layer === "parts" && m.sub === "fact_cut:money" && m.brk?.stage === "has");
   m = keep(prodMissLayerOf(w({ factKinds: ["money"], blocks: { empty: ["sentProps", "companyFacts"], chars: { aixHistory: 50, aixCatalog: 900 }, customerStage: "searching" } }), dec({ mtk: MAP_TREE_MARK }), presses, { table: table(), tree: thickTree }))!;
@@ -106,7 +143,7 @@ console.log("■ 本番の1番（層の順・見た層・注）");
   t("表の行を読まない → 駅と木を見ていない → 分からない", m.layer === "unknown" && m.unseen.includes("station") && m.unseen.includes("tree") && m.notes.includes("table_not_read"));
   m = keep(prodMissLayerOf(w(), null, presses, { table: table(), tree: thickTree }))!;
   t("判断の記録が無い → 出口と書き手を見ていない（注 no_decision_log）", m.unseen.includes("exit_writer") && m.notes.includes("no_decision_log"));
-  m = keep(prodMissLayerOf(w({ verdict: "same_meaning" }), dec(), presses, { table: table(), tree: thickTree }))!;
+  m = keep(prodMissLayerOf(w({ verdict: "same_meaning" }), dec({ mtt: "120|1" }), presses, { table: table(), tree: thickTree }))!;
   t("一致の番は層なし・印は残す（比べの側）", m.ok && m.layer == null && m.flags.some((f) => f.sub === "not_delivered"));
   m = keep(prodMissLayerOf(w(), dec(), presses, { table: table(row({ direction: "申込以降" })), tree: thickTree }))!;
   t("申込の後の行は駅を見た（地図の外＝注）・木は見ない", m.notes.includes("after_apply") && !m.unseen.includes("station") && m.unseen.includes("tree"));
@@ -124,7 +161,8 @@ console.log("■ 試験の答案（同じ層・同じ印の名前）");
   t("道は正解・依頼の答えなどで外れ → 書き手", keep(examMissLayerOf(R({ path: { ok: true }, essence: { ok: true } }), spec))?.sub === "writer");
   t("ブレインの段が2段以上先 → 駅×使う", (() => { const m = keep(examMissLayerOf(R({ trace: { checkpoint_stage: "applying" } }), spec)); return m?.layer === "station" && m.brk?.stage === "used"; })());
   t("表の行を読まない昼は木を見ていない → 当たりが無ければ分からない", (() => { const m = keep(examMissLayerOf(R(), spec)); return m?.layer === "unknown" && m.unseen.includes("tree"); })());
-  t("夜（表の行と木）は本番と同じ木の印", (() => { const m = keep(examMissLayerOf(R(), spec, { table: table(), tree: thickTree })); return m?.layer === "tree" && m.sub === "not_delivered"; })());
+  t("夜（表の行と木）は本番と同じ木の印（木の1行が on の脚＝flow_marks.mtt）", (() => { const m = keep(examMissLayerOf(R({ brain: { material_marks: { condition_tiers: 1 }, reply_mode: "auto_reply", flow_marks: { mtt: "90|1" } } }), spec, { table: table(), tree: thickTree })); return m?.layer === "tree" && m.sub === "not_delivered"; })());
+  t("#2289 試験の off の脚（mtt も木の印も無い）は木×届くにしない・注 tree_switch_off", (() => { const x = examMissLayerInputOf(R(), spec, { table: table(), tree: thickTree }); return !!x && !x.flags.some((f) => f.sub === "not_delivered") && (x.notes ?? []).includes("tree_switch_off"); })());
   t("合格の答案は一致の番（比べの側）", keep(examMissLayerOf(R({ score: { pass: true }, path: { ok: true } }), spec))?.ok === true);
   t("駅の id → 段（一番細かい段）", stageOfStation("proposing") === "proposing" && stageOfStation("pickup") === "searching" && stageOfStation("estimate") === "estimate_sent" && stageOfStation("x") === null);
   t("勧め → 正解の道: 返信は 返信／2段・AIX は鍵の頭", recInAccept("", ["2段:check"]) === true && recInAccept("aix:*", ["返信"]) === false && recInAccept("property_check_result", ["AIX:property_check_result/available"]) === true && recInAccept("a+b", ["AIX:bx"]) === true && recInAccept("x", []) === null);

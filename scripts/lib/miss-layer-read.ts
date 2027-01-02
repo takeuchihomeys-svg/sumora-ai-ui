@@ -19,7 +19,7 @@ const chunks = <T,>(xs: readonly T[], n: number): T[][] => { const out: T[][] = 
 const kindsOf = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter((x) => /^[a-z_]{2,20}$/.test(x)) : []);
 
 /** 見張りの番の列（判定の欄だけ・本文は読まない） */
-export const MISS_LAYER_WATCH_SELECT = "id, conversation_id, customer_turn_at, customer_last_at, brain_at, brain_analyzed_msg_ts, staff_first_at, staff_aix, decision_id, verdict, reason:verdict_detail->>reason, uncertain:verdict_detail->>uncertain, fact_staff:verdict_detail->facts->staffOnly, fact_conflict:verdict_detail->facts->conflict, blocks:materials->brain->blocks";
+export const MISS_LAYER_WATCH_SELECT = "id, conversation_id, customer_turn_at, customer_last_at, brain_at, brain_analyzed_msg_ts, staff_first_at, staff_aix, decision_id, verdict, reason:verdict_detail->>reason, uncertain:verdict_detail->>uncertain, fact_staff:verdict_detail->facts->staffOnly, fact_conflict:verdict_detail->facts->conflict, missing_acts:verdict_detail->missing_acts, extra_acts:verdict_detail->extra_acts, blocks:materials->brain->blocks";
 type WatchRaw = Omit<ProdWatchRow, "uncertain" | "factKinds"> & { uncertain: string | null; fact_staff: unknown; fact_conflict: unknown };
 /** 表の行の列（木を組む所と同じ列の一部＋番の型） */
 export const MISS_LAYER_TABLE_SELECT = `conversation_id, turn_at, route_node, scene, customer_kind, act_kind, aix_type, direction, writer, ${TURN_ROW_SELECT}`;

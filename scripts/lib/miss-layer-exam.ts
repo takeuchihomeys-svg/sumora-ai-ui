@@ -19,7 +19,7 @@ import { sameStation } from "../../app/lib/route-record";
 import { STAGE_NODES_OF } from "../../app/lib/apply-route-map";
 import type { CustomerStage } from "../../app/lib/customer-state";
 import { examTurnOf, type ExamRow } from "./exam-part-reach";
-import { linkTableRow, netFlagsOf, partFlagsOf, treeFlagsOf, type ProdTableRow, type ProdTree } from "./miss-layer-prod";
+import { linkTableRow, mapTreeStageOf, netFlagsOf, partFlagsOf, treeFlagsOf, type ProdTableRow, type ProdTree } from "./miss-layer-prod";
 import { DIRECTION_AFTER_APPLY } from "./turn-backdata";
 
 /** 答案の1行（読む欄だけ） */
@@ -82,7 +82,9 @@ export function examMissLayerInputOf(r: ExamMissRow, spec: ExamSpecLite | null, 
     if (!row.station) flags.push({ layer: "station", sub: "no_station", part: "駅", stage: "has" });
     else {
       if (cs && sameStation(row.station, cs) === false) flags.push({ layer: "station", sub: "sg_differs", part: "駅", stage: "has" });
-      if (o.tree) { const tf = treeFlagsOf(row, o.tree, mtk); flags.push(...tf.flags); notes.push(...tf.notes); if (tf.seen) seen.push("tree"); }
+      // 2027-01-02 #2289: その番の木の1行の段（答案の flow_marks.mtt か木の印・off の脚は注 tree_switch_off だけ＝型にしない）
+      const fm = r.brain.flow_marks && typeof r.brain.flow_marks === "object" ? (r.brain.flow_marks as Record<string, unknown>) : null;
+      if (o.tree) { const tf = treeFlagsOf(row, o.tree, mtk, mapTreeStageOf(mtk, fm?.mtt)); flags.push(...tf.flags); notes.push(...tf.notes); if (tf.seen) seen.push("tree"); }
       else notes.push("tree_not_read");
     }
   }
