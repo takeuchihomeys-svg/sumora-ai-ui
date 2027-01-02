@@ -701,7 +701,8 @@ export async function missLearnFacts(sb: SupabaseClient, nowMs: number): Promise
   const [ov, tg, rs] = await Promise.all([
     sb.from("rollout_overrides").select("switch_name,stage,bucket_key").range(0, 999),
     sb.from("shadow_targets").select("switch_name,stage,target_mark").range(0, 999),
-    sb.from("shadow_brain_runs").select("switch_name,provider,scored_at,created_at,on_marks,conversation_id").gte("created_at", new Date(nowMs - MISS_LEARN_SCORED_DAYS * 86_400_000).toISOString()).range(0, 2999),
+    // 2027-01-02 統括役（supabase-limit-guard）: .range(0, 2999) は1回 1,000行で黙って切れる（14日で約480回＝いずれ越える）→ 頁で読む
+    fetchAllRowsResult<Record<string, unknown>>((a, b) => sb.from("shadow_brain_runs").select("id,switch_name,provider,scored_at,created_at,on_marks,conversation_id").gte("created_at", new Date(nowMs - MISS_LEARN_SCORED_DAYS * 86_400_000).toISOString()).order("id").range(a, b), { max: 20_000, label: "shadow_brain_runs" }),
   ]);
   if (ov.error || tg.error || rs.error) return { qd, shadow: null };
   const overrides = (ov.data ?? []) as Array<{ switch_name: string; stage: string; bucket_key?: string | null }>;
