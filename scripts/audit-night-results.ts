@@ -10,13 +10,13 @@ import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync, m
 import { join, dirname } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 // 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
-import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
+import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, finalCheckWhenOf, finalCheckPerDayMax, trimFinalCheckPlans, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
 // 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない控え・後の関所・待ちの長さ・作業ツリーを揃える・比べられなかった物の積み直し・最後の確かめの結果を 7日読む
 import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, finalCheckLedgerPath, readFinalCheckLedger, finalCheckLabelSeen, refusalForLabelSince,
   finalCheckRerunOf, finalCheckHoldWhy, finalCheckAlignDecision, finalCheckResultUsable, switchCodeFilesOf, prependLedgerLines, finalCheckLabelOf,
   FINAL_CHECK_ADD_TIMEOUT, FINAL_CHECK_FRAME_SEC_DEFAULT, FINAL_CHECK_LEDGER_ITEM, FINAL_CHECK_KIND_JA, FINAL_CHECK_RESULT_DAYS, FINAL_CHECK_RETRY_KINDS,
   type FinalCheckAddOutcome, type FinalCheckRefusalRow } from "./lib/final-check-auto";
-import { syncExamWorktree, queuePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
+import { syncExamWorktree, queuePairPin, sameVersionPartners, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
@@ -36,7 +36,7 @@ import { MARK_EXEMPT } from "./audit-switch-marks";
 import { readObs, flakeVerdict } from "./lib/exam-flake";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
-import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない／2027-01-01 統括役（#2183）: 本番の影で負けた名も
+import { stageUpHold, loadShadowHitRows, shadowGateOf, runStageUpCandidates } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない／2027-01-01 統括役（#2183）: 本番の影で負けた名も
 import { guardKindIndex, requiredGuardKinds, guardGateMode, GUARD_KINDS, GUARD_KIND_JA, type GuardKindIndex, type GuardProblemLite } from "./lib/exam-guard-kinds";
 import { ownerStandardIndex, ownerStandardOn, ownerStandardLine, type OwnerStdIndex } from "./lib/exam-owner-standard";
 // 2026-12-25 作業員W2（台帳 #1704）: 全部 on の組からスイッチごとの効き（効きあり→段上げの判定の組・効きの外れ＋本番の影の止める候補→台帳）
@@ -45,6 +45,8 @@ import { buildMissingNights, readNightEffects, writeVerdictFile } from "./lib/sw
 import { addFoundGaps } from "./lib/found-gap-ledger";
 import { shadowVerdictOf } from "../app/lib/brain-shadow";
 import { stageOf, stageText, type RolloutOverride } from "../app/lib/rollout";
+import { stageUpAutoMode, planAutoStageUp, stageUpAutoQualityRow, stageUpAutoReason, STAGE_UP_AUTO_SET_BY } from "./lib/stage-up-auto"; // 2027-01-02 作業員W2（竹内さんの決め a172936d・統括役 01/02 の続き③）: 自動の段上げの一覧（今は dry）
+import type { OverrideRow } from "../app/lib/stage-up-candidates";
 
 /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
 const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
@@ -151,7 +153,8 @@ function alignBeforeFinalChecks(cwd: string): string {
   const jobsIn = (re: RegExp) => { try { return readdirSync(Q).filter((f) => re.test(f)).map((f) => readJson<{ label?: string; cwd?: string; hold?: unknown }>(join(Q, f))).filter((j): j is { label: string; cwd?: string; hold?: unknown } => !!j && typeof j.label === "string"); } catch { return []; } };
   const same = (a?: string) => !!a && a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === cwd.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const claimedHere = jobsIn(/\.json\.claimed$/).some((j) => same(j.cwd));
-  const partnersOf = (label: string): PairPartnerRun[] => pairPartnerLabels(label).flatMap((l) => { const r = readJson<{ at?: string; runHead?: string }>(join(RES, `${l}.json`)); return r ? [{ label: l, at: r.at ?? null, runHead: r.runHead ?? null }] : []; });
+  // 01/02 統括役: 同じ版の相手は sameVersionPartners（対に加えて、1本だけ on の組 one-… → その晩の main の組）＝one-… が待つ時も揃えない
+  const partnersOf = (label: string): PairPartnerRun[] => sameVersionPartners(label).flatMap((l) => { const r = readJson<{ at?: string; runHead?: string }>(join(RES, `${l}.json`)); return r ? [{ label: l, at: r.at ?? null, runHead: r.runHead ?? null }] : []; });
   const pin = queuePairPin({ waiting: jobsIn(/\.json$/), cwd, partnersOf, head: headOfCwd(cwd), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
   const d = finalCheckAlignDecision({ env: process.env, claimedHere, pairPin: pin });
   if (!d.go) return `積む前に作業ツリーを揃えない（${d.why}）`;
@@ -391,7 +394,9 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
         const rerun = finalCheckRerunOf(decisions, finGroups);
         const candNames = [...new Set(decisions.filter((d) => (d.code === "no_claude" || rerun.has(d.switch)) && d.effect.length > 0).map((d) => d.switch))];
         const hold = await finalCheckHoldsOf(sb, candNames, gateMode !== "off" ? (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) : null);
+        // 1回に積む本数（統括役 01/02 の足し）: まず昼の上限（FINAL_CHECK_DAY_MAX・既定 4）で案を作り、送り先と時刻が決まった後で晩は 2本に切る（越えた案は後回し＝控えへ）
         const fin0 = planFinalChecks({ decisions, groups: finGroups, jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day,
+          limits: { perMorning: Math.max(FINAL_CHECK_LIMITS.perMorning, finalCheckPerDayMax(process.env, false)) },
           ledger: ledger0, hold: (sw) => hold.get(sw) ?? null, rerun });
         // 本番のブレインの送り先（最後の確かめの入口 llm-test-harness と同じ読み・積む案がある時だけ DB を読む）。OpenAI なら依頼に OpenAI の印＝積む時の関所が
         //   試験の OpenAI の晩の上限（$10・竹内さんの決め d2c52b34）に入れて数える。読めない時は積まない（理由は final-check-auto.finalCheckBrainRouteOf）
@@ -403,21 +408,24 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
             brain = finalCheckBrainRouteOf(bp.prodOpenai); brainLine = bp.line;
           } catch (e) { brainLine = `読めない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）`; }
         }
+        // 流す時刻（統括役 01/02 の続き②・KB 612ac823）: 送り先が OpenAI の朝の回は今日の昼 12時から1本ずつ（その日の晩の上限に数える）・ほかは今晩 22時から
+        const when = brain === "unknown" ? null : finalCheckWhenOf({ nowMs: Date.now(), brain, env: process.env });
+        const perRun = finalCheckPerDayMax(process.env, when ? when.night : true);
         const fin: { plans: FinalCheckPlan[]; skips: FinalCheckSkip[] } = brain === "unknown" && fin0.plans.length
           ? { plans: [], skips: [...fin0.skips, ...fin0.plans.map((p) => ({ switch: p.switch, why: `本番のブレインの送り先が読めない＝試験の OpenAI の晩の上限（d2c52b34）に数えられない（${p.label}・${brainLine.slice(0, 80)}）`, defer: true }))] }
-          : fin0;
+          : trimFinalCheckPlans(fin0, perRun);
         if (fin.plans.length || fin.skips.length) console.log(`\n### 最後の確かめを積む（#2059・no_claude のスイッチ・${finMode === "on" ? "積む" : "案だけ"}）`);
         if (fin0.plans.length) console.log(`  本番のブレインの送り先: ${brain === "openai" ? "OpenAI＝依頼に EXAM_BRAIN_PROVIDER=openai（関所が試験の OpenAI の晩の上限 $10 に入れて数える）" : brain === "claude" ? "Claude＝印なし（Claude と DeepSeek の晩の上限で数える）" : "読めない＝積まない"}｜${brainLine.slice(0, 160)}`);
         if (rerun.size) console.log(`  比べられなかった最後の確かめ（積み直しの候補・2本まで）: ${[...rerun].map(([sw, v]) => `${sw}（${v}）`).join("・")}`);
         for (const s of fin.skips) console.log(`  ・ ${s.switch}: 積まない（${s.why}）`);
-        const nb = tonightJst22Iso(Date.now());
+        if (when && fin.plans.length) console.log(`  流す時刻: ${when.why}・1回に ${perRun}本まで${when.night ? "" : "（昼・FINAL_CHECK_DAY_MAX・越える物は係の晩の上限の関所が断る＝控えに残る）"}`);
         const qa = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
         const frameSec = Number(arg("frame-sec", String(FINAL_CHECK_FRAME_SEC_DEFAULT))) || FINAL_CHECK_FRAME_SEC_DEFAULT;
         // ④ 積む前に作業ツリーを揃える（--add の関所「作業ツリーが origin/main より古い」で断られないように・試験の最中と対の後ろが待つ時はしない）
         if (finMode === "on" && fin.plans.length && brain !== "unknown") { const al = alignBeforeFinalChecks(process.cwd()); if (al) console.log(`  ${al}`); }
         for (const p of fin.plans) {
-          if (brain === "unknown") break; // 上で積む案を外している（型のための守り）
-          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: nb, brain });
+          if (brain === "unknown" || !when) break; // 上で積む案を外している（型のための守り）
+          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: when.notBeforeIso, night: when.night, brain });
           if (finMode === "shadow") { console.log(`  ◇ ${p.switch}: 積む案 ${p.label}（${p.why}）`); continue; }
           const to = finalCheckAddTimeoutMs({ frameSec, startedMs: T0, nowMs: Date.now() });
           if (to == null) { finOut.push({ switch: p.switch, label: p.label, kind: "deferred", why: `この回の時間の枠（${frameSec}秒）の残りが足りない＝次の回へ`, sec: null }); console.log(`  ⚠ ${p.switch}: 後回し ${p.label}（この回の時間の枠 ${frameSec}秒の残りが足りない＝次の回へ）`); continue; }
@@ -431,7 +439,7 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
           const out = finalCheckAddOutcomeOf({ plan: p, status: ra.status, timedOut, stdout: String(ra.stdout ?? ""), stderr: String(ra.stderr ?? ""), sec, queuedFile: seen, refusal });
           finOut.push(out);
           if (out.kind === "queued") finQueued.push(p.label); else finRefused.push(p.label);
-          console.log(`  ${out.kind === "queued" ? "◎" : "⚠"} ${p.switch}: ${FINAL_CHECK_KIND_JA[out.kind]} ${p.label}（${out.why}・--add ${sec}秒${timedOut ? `・待ち ${Math.round(to / 1000)}秒で打ち切り` : ""}${out.kind === "queued" ? `・${p.only.length}問・今晩 22時から・${p.why}` : ""}）`);
+          console.log(`  ${out.kind === "queued" ? "◎" : "⚠"} ${p.switch}: ${FINAL_CHECK_KIND_JA[out.kind]} ${p.label}（${out.why}・--add ${sec}秒${timedOut ? `・待ち ${Math.round(to / 1000)}秒で打ち切り` : ""}${out.kind === "queued" ? `・${p.only.length}問・${when.night ? "今晩 22時から" : "今日の昼 12時から1本ずつ"}・${p.why}` : ""}）`);
         }
         // 控え（名前・日・回数・訳・次に積み直す日）: 積んだ物と列・済みにある物は消す・後回しと止めた物は残す・判定から外れた物は閉じる（積む回だけ書く）
         if (finMode === "on") {
@@ -458,7 +466,7 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
         }
         // 見張りの1行（記録だけ）: 積んだ・断られた・積まない訳の数と、1本ずつの結果（種類・訳・--add の秒）と控えの数（流れの点検と朝の1枚が同じ行を読める）
         const { error: fe } = await sb.from("quality_daily").upsert({ day, metric: "auto_final_check_queue", scope: "all", value: finQueued.length, n: fin.plans.length + fin.skips.length,
-          detail: { mode: finMode, brain, frameSec, queued: finQueued, refused: finRefused, outcomes: finOut.map((x) => ({ switch: x.switch, label: x.label, kind: x.kind, why: x.why.slice(0, 160), sec: x.sec })),
+          detail: { mode: finMode, brain, frameSec, when: when ? { night: when.night, notBefore: when.notBeforeIso } : null, queued: finQueued, refused: finRefused, outcomes: finOut.map((x) => ({ switch: x.switch, label: x.label, kind: x.kind, why: x.why.slice(0, 160), sec: x.sec })),
             ledger: finLedgerLine, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only, ...(p.retry ? { retry: p.retry } : {}), ...(p.rerun ? { rerun: p.rerun } : {}) })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059／作業員W2 01/02）" }, { onConflict: "day,metric,scope" });
         if (fe) console.log(`  最後の確かめの1行を書けない（${fe.message}）`);
       } catch (e) { console.log(`  最後の確かめを積めない（#2059: ${e instanceof Error ? e.message : String(e)}）`); }
@@ -469,6 +477,34 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
       const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip, ...(cmdPairStat ? { cmdPairs: cmdPairStat } : {}) }); // 12/31 #2059 (a): 読んだ対と読まない訳の数
       const { error: re } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
       console.log(re ? `  断った訳の数を書けない（${re.message}）` : `  断った訳の数（quality_daily ${row.metric}）: 判定 ${row.n}・断った ${row.value}（${row.detail.top}）`);
+    }
+    // 2027-01-02 作業員W2（竹内さんの決め a172936d・統括役 01/02 の続き③「今日は dry の一覧まで」）: 一部に出したスイッチを本番の数で1段ずつ自動で上げる（pct:10→pct:50→all）一覧。
+    //   決め方と理解の書面は scripts/lib/stage-up-auto.ts。候補は毎朝の段上げの候補と同じ読み（runStageUpCandidates）・手で上げた行も同じに見る（今の段の書き手 set_by を残す）。
+    //   書くのは朝の回だけ: quality_daily auto_stage_up に毎朝1行（上げる一覧・上げない訳の数・前提）。段の表は 形 on（AUTO_STAGE_UP=on）・見張りが on・朝の回 の3つがそろった時だけ書く（既定 dry＝書かない）
+    {
+      const suMode = stageUpAutoMode(process.env);
+      if (suMode !== "off") {
+        try {
+          const su = await runStageUpCandidates(sb as never, Date.now());
+          const { data: suRows, error: suErr } = await sb.from("rollout_overrides").select("switch_name, stage, set_by");
+          if (suErr) throw new Error(`段の表: ${suErr.message}`);
+          const { data: wr } = await sb.from("quality_daily").select("day, detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1);
+          const w0 = ((wr ?? []) as Array<{ day: string; detail: Record<string, unknown> | null }>)[0];
+          const plan = planAutoStageUp(su, { rows: (suRows ?? []) as OverrideRow[], watch: w0 ? { day: String(w0.day).slice(0, 10), detail: w0.detail && typeof w0.detail === "object" ? w0.detail : null } : null, nowMs: Date.now(), mode: suMode });
+          console.log(`\n### ${plan.line}`);
+          for (const m of plan.moves.slice(0, 20)) console.log(`  - ${m.name}: ${m.from}→${m.to}（${m.hours}時間・今の段の書き手 ${m.by}）`);
+          for (const s of plan.skips.filter((x) => x.kind === "worse" || x.kind === "yuma")) console.log(`  ・ ${s.name}: 上げない（${s.why}）`);
+          const wrote: string[] = [];
+          for (const m of plan.writes) {
+            const { error } = await sb.from("rollout_overrides").upsert({ switch_name: m.name, stage: m.to, reason: stageUpAutoReason(m), set_by: STAGE_UP_AUTO_SET_BY, updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
+            if (error) console.log(`  ${m.name}: 書けない（${error.message}）`); else { wrote.push(m.name); console.log(`  ${m.name}: ${m.from}→${m.to} に上げた`); }
+          }
+          if (plan.morning) {
+            const { error: qe } = await sb.from("quality_daily").upsert(stageUpAutoQualityRow(day, plan, wrote, "scripts/audit-night-results.ts（作業員W2・a172936d）"), { onConflict: "day,metric,scope" });
+            console.log(qe ? `  自動の段上げの1行を書けない（${qe.message}）` : `  自動の段上げ（quality_daily auto_stage_up）: 上げる一覧 ${plan.moves.length}・書いた ${wrote.length}`);
+          }
+        } catch (e) { console.log(`  自動の段上げの一覧を作れない（${e instanceof Error ? e.message : String(e)}）`); }
+      }
     }
     // 2026-12-25 作業員W2（#1704 ②③④）: スイッチごとの効きを quality_daily に（触れた物ごとの switch_effect:<名>・まとめの switch_effect）と、
     //   効きの外れの入口（全部 on の組の効きの外れ・本番の影の比べの止める候補＝遠のいた＞近づいた）を台帳に（題の頭「効きの外れ: 名」で重ねない＝同じ行は次の一手だけ更新）

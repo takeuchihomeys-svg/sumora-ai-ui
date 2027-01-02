@@ -60,7 +60,7 @@ export function finalCheckLabelOf(sw: string, dayJst: string): string {
  */
 export function planFinalChecks(o: {
   decisions: readonly FinalCheckDecisionLite[]; groups: readonly FinalCheckGroupLite[]; jobs: readonly FinalCheckJobLite[];
-  nowMs: number; dayJst: string; limits?: Partial<typeof FINAL_CHECK_LIMITS>;
+  nowMs: number; dayJst: string; limits?: Partial<Record<keyof typeof FINAL_CHECK_LIMITS, number>>;
   /** 2027-01-02 W2: 控え（前の回までに積めなかった物を先に積み直す） */ ledger?: FinalCheckRefusalLedger | null;
   /** 2027-01-02 W2: 後の関所（止まる訳・通るなら null） */ hold?: (sw: string) => string | null;
   /** 2027-01-02 W2 (a): Claude の組が比べられないだけで止まった名と訳（claude_not_ok のうち積み直す物） */ rerun?: ReadonlyMap<string, string>;
@@ -114,10 +114,10 @@ export function finalCheckBrainRouteOf(prodOpenai: boolean | null | undefined): 
 }
 
 /** 積む引数（人と同じ exam-conductor --add・積む前の関所をそのまま通る）。夜だけ・JST 22時から・1回・stage brain・上限 $0.6・本番のブレインが OpenAI なら OpenAI の印 */
-export function finalCheckAddArgv(p: FinalCheckPlan, o: { cwd: string; notBeforeIso: string; capUsd?: number; brain: Exclude<FinalCheckBrainRoute, "unknown"> }): string[] {
+export function finalCheckAddArgv(p: FinalCheckPlan, o: { cwd: string; notBeforeIso: string; capUsd?: number; brain: Exclude<FinalCheckBrainRoute, "unknown">; /** 既定 true（夜だけ）・昼に流す時だけ false（finalCheckWhenOf） */ night?: boolean }): string[] {
   const env = [`${p.switch}=on`, "LLM_TEST_FINAL_CLAUDE=1", ...(p.env ?? []), ...(o.brain === "openai" ? ["EXAM_BRAIN_PROVIDER=openai"] : [])].join(",");
   return ["scripts/exam-conductor.ts", "--add", `--label=${p.label}`, "--owner=統括役（自動・#2059）", `--switch=${p.switch}`, `--cwd=${o.cwd}`,
-    `--only=${p.only.join(",")}`, "--stage=brain", "--repeat=1", "--night", `--cap-usd=${o.capUsd ?? FINAL_CHECK_LIMITS.capUsd}`,
+    `--only=${p.only.join(",")}`, "--stage=brain", "--repeat=1", ...(o.night === false ? [] : ["--night"]), `--cap-usd=${o.capUsd ?? FINAL_CHECK_LIMITS.capUsd}`,
     `--not-before=${o.notBeforeIso}`, `--env=${env}`, "--notify=main"];
 }
 
@@ -126,6 +126,45 @@ export function tonightJst22Iso(nowMs: number): string {
   const jst = new Date(nowMs + 9 * 3_600_000);
   const d = jst.toISOString().slice(0, 10);
   return new Date(`${d}T22:00:00+09:00`).toISOString();
+}
+
+/**
+ * 2027-01-02 作業員W2（統括役 01/02 の続き②・KB 612ac823「OpenAI の試験は昼も1本ずつ可」）: 最後の確かめを流す時刻（純）。
+ *   ① 形: 分かれ道（本番のブレインの送り先が OpenAI の朝の回 → 今日の昼 12時から／ほか → 今晩 22時から）→ 同じ --add・同じ関所に合流
+ *   ② 前提: 係の昼の関所（exam-conductor-core.examDayHoldWhy）は EXAM_BRAIN_PROVIDER=openai の依頼を昼も流す・昼は1本ずつ（maxExamsNow）・混雑の時間は待つ（cheapNow）。
+ *      試験の OpenAI の晩の上限は晩の鍵（exam-night-jobs.nightKeyOf＝JST 12時で切り替わる）ごと＝12時からの依頼はその日の晩と同じ上限に数える（新しい上限は作らない）。
+ *      12時より前に流すと前の晩の鍵（朝にはほぼ使い切り）に数えられる＝12時から。Claude の送り先は昼に流さない（昼は OpenAI の試験だけ）
+ *   ③ 入れ物: この純関数が時刻と --night の有無を決める → audit-night-results が finalCheckAddArgv に渡す（係の関所は今のまま）
+ *   ④ 言い直し: 本番のブレインが OpenAI なら、朝の回に積む最後の確かめは今日の昼 12時から1本ずつ流し、その日の晩の上限に数える。晩の回と Claude の時は今まで通り今晩 22時から。
+ *   止める FINAL_CHECK_DAY=off（全部 今晩 22時から）
+ */
+export type FinalCheckWhen = { notBeforeIso: string; night: boolean; why: string };
+export function finalCheckWhenOf(o: { nowMs: number; brain: Exclude<FinalCheckBrainRoute, "unknown">; env: Record<string, string | undefined> }): FinalCheckWhen {
+  const tonight = { notBeforeIso: tonightJst22Iso(o.nowMs), night: true };
+  if ((o.env.FINAL_CHECK_DAY ?? "").trim().toLowerCase() === "off") return { ...tonight, why: "FINAL_CHECK_DAY=off＝今晩 22時から" };
+  if (o.brain !== "openai") return { ...tonight, why: "送り先が Claude＝今晩 22時から（昼に流すのは OpenAI の試験だけ）" };
+  const jst = new Date(o.nowMs + 9 * 3_600_000);
+  if (jst.getUTCHours() >= 12) return { ...tonight, why: "昼 12時より後の回＝今晩 22時から" };
+  return { notBeforeIso: new Date(`${jst.toISOString().slice(0, 10)}T12:00:00+09:00`).toISOString(), night: false,
+    why: "送り先が OpenAI の朝の回＝今日の昼 12時から1本ずつ（KB 612ac823・その日の晩の OpenAI の上限に数える・止める FINAL_CHECK_DAY=off）" };
+}
+
+/**
+ * 2027-01-02 作業員W2（統括役 01/02「1本だけ on の組が増えたら1朝2本では足りない・昼の最後の確かめで1日の本数を上げられる形に（OpenAI の枠の中で）」）:
+ *   1回に積む本数の上限（純）。昼（送り先 OpenAI の朝の回＝今日の昼 12時から）は FINAL_CHECK_DAY_MAX（既定 4・1〜8）、晩（Claude の送り先・晩の回）は今まで通り perMorning（2本）。
+ *   本当に積める本数は係の関所（試験の OpenAI の晩の上限・取り分を引いた残り）が決める＝越える物は断られて控えに残り、次の回に先に積み直す（新しい上限は作らない）
+ */
+export const FINAL_CHECK_DAY_MAX_DEFAULT = 4;
+export const FINAL_CHECK_DAY_MAX_CEIL = 8;
+export function finalCheckPerDayMax(env: Record<string, string | undefined>, night: boolean): number {
+  if (night) return FINAL_CHECK_LIMITS.perMorning;
+  const n = Math.floor(Number(String(env.FINAL_CHECK_DAY_MAX ?? "").trim() || NaN));
+  return Number.isFinite(n) && n >= 1 ? Math.min(FINAL_CHECK_DAY_MAX_CEIL, n) : FINAL_CHECK_DAY_MAX_DEFAULT;
+}
+/** 積む案を本数の上限で切る（純）: 上限を越えた案は後回しの印（次の回に回す＝控えに残る） */
+export function trimFinalCheckPlans(f: { plans: FinalCheckPlan[]; skips: FinalCheckSkip[] }, max: number): { plans: FinalCheckPlan[]; skips: FinalCheckSkip[] } {
+  if (f.plans.length <= max) return f;
+  return { plans: f.plans.slice(0, max), skips: [...f.skips, ...f.plans.slice(max).map((p): FinalCheckSkip => ({ switch: p.switch, why: `1回に ${max}本まで（次の回に回す）`, defer: true }))] };
 }
 
 /** 済みの依頼のファイル名の頭（2026-12-28T08-11-36-762Z-<label>.json）の日付が sinceMs の日より前なら読まない（済みは 4,600本ある・12/29） */
@@ -339,7 +378,7 @@ export function refusalForLabelSince(text: string, label: string, sinceMs: numbe
 /**
  * ④ 試験の OpenAI の晩の上限の中の「最後の確かめの取り分」（純・realmiss-auto.realmissReserveUsd と同じ形）。
  *   控えの開いた行で積み直す種類（断られた・打ち切り・落ちた・後回し）のうち、その晩に積み直す物（次に積み直す日がその晩の日と同じか前・2日より古くない）で、
- *   その晩の名の依頼がまだ無い物の本数 × 1本の上限（1朝の本数まで）。最後の確かめの依頼そのもの（fin-）は 0。止める FINAL_CHECK_RESERVE=off
+ *   その晩の名の依頼がまだ無い物の本数 × 1本の上限（昼の1日の本数 finalCheckPerDayMax まで）。最後の確かめの依頼そのもの（fin-）は 0。止める FINAL_CHECK_RESERVE=off
  */
 export function finalCheckReserveUsd(x: { label: string; nightKey: string; env: Record<string, string | undefined>; names: readonly string[]; ledger: FinalCheckRefusalLedger | null | undefined }): { usd: number; why: string } {
   if ((x.env.FINAL_CHECK_RESERVE ?? "").trim().toLowerCase() === "off") return { usd: 0, why: "FINAL_CHECK_RESERVE=off" };
@@ -348,7 +387,7 @@ export function finalCheckReserveUsd(x: { label: string; nightKey: string; env: 
   const due = Object.values(x.ledger?.rows ?? {}).filter((r) => r.state === "open" && FINAL_CHECK_RETRY_KINDS.has(r.kind) && r.nextDay <= x.nightKey && r.lastDay >= minDay
     && !finalCheckLabelSeen(x.names, finalCheckLabelOf(r.switch, x.nightKey)));
   if (!due.length) return { usd: 0, why: "その晩に積み直す最後の確かめなし" };
-  const n = Math.min(FINAL_CHECK_LIMITS.perMorning, due.length);
+  const n = Math.min(finalCheckPerDayMax(x.env, false), due.length); // 01/02 統括役の足し: 昼の1日の本数まで（既定 4・晩だけの時も上限の取り分はこの数で見る）
   return { usd: Number((n * FINAL_CHECK_LIMITS.capUsd).toFixed(2)), why: `その晩に積み直す最後の確かめ ${n}本がまだ列に無い（${due.slice(0, n).map((r) => r.switch).join(",")}）` };
 }
 

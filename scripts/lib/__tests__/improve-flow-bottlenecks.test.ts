@@ -2793,7 +2793,8 @@ t("自律の輪（#2236）: 自動のつなぎ目が今夜 on＝緑・本番の�
   const real = st({ ...green, loopAutonomy: { junctions: LOOP_JUNCTIONS, latest } }, "loop_autonomy");
   assert.equal(real.state, "bad");
   assert.match(real.why, /^自律 2\/8・本番で悪化したら1段戻す: 門が閉じている（watch:rollout の mode=dry・要る on・竹内さんの決め ea6e70ef が届いていない）/);
-  assert.match(real.why, /竹内さんの決め待ち: 本番の数で pct:10→50→all に上げる/);
+  assert.match(real.why, /本番の数で pct:10→50→all に上げる: 証拠 auto_stage_up が一度も無い/); // 2027-01-02 W2: 段上げは竹内さんの決め a172936d で自動の形（決め待ちでない）
+  assert.ok(!/竹内さんの決め待ち/.test(real.why), real.why);
   assert.equal(st({ ...green, loopAutonomy: undefined }, "loop_autonomy").state, "unknown");
   assert.equal(st({ ...green, loopAutonomy: null }, "loop_autonomy").state, "unknown");
   const ids = IMPROVE_FLOW_BOTTLENECKS.map((r) => r.id);

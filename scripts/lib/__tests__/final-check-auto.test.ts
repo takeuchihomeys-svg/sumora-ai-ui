@@ -8,8 +8,12 @@ import { planFinalChecks, finalCheckAddArgv, finalCheckLabelOf, finalCheckQueueM
 // 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない・控え・台帳の行・取り分・積み直し・7日の結果・後の関所
 import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, FINAL_CHECK_FRAME_SEC_DEFAULT, FINAL_CHECK_ADD_TIMEOUT, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, FINAL_CHECK_LEDGER_ITEM,
   finalCheckRerunOf, notComparableVerdict, finalCheckReserveUsd, finalCheckLabelSeen, finalCheckReserveFor, finalCheckLedgerPath, readFinalCheckLedger, finalCheckResultUsable, FINAL_CHECK_RESULT_DAYS,
-  switchCodeFilesOf, finalCheckHoldWhy, prependLedgerLines, finalCheckAlignDecision, refusalForLabelSince, type FinalCheckAddOutcome, type FinalCheckRefusalLedger } from "../final-check-auto";
-import { nightResultsMorningArgs, NIGHT_RESULTS_MORNING_FRAME_MIN } from "../exam-night-jobs";
+  switchCodeFilesOf, finalCheckHoldWhy, prependLedgerLines, finalCheckAlignDecision, refusalForLabelSince, type FinalCheckAddOutcome, type FinalCheckRefusalLedger, finalCheckWhenOf } from "../final-check-auto";
+import { examDayHoldWhy } from "../exam-conductor-core";
+import { nightResultsMorningArgs, NIGHT_RESULTS_MORNING_FRAME_MIN, nightKeyOf } from "../exam-night-jobs";
+import { finalCheckPerDayMax, trimFinalCheckPlans, FINAL_CHECK_DAY_MAX_DEFAULT } from "../final-check-auto";
+import { sameVersionPartners } from "../exam-worktree-sync";
+import * as ts from "typescript";
 import { autoOnCandidates, type NightGroup } from "../night-results";
 import { isOpenaiNightJob } from "../exam-cost-gate";
 import { planFinalClaudeBrain } from "../exam-openai-spare";
@@ -267,7 +271,8 @@ t("shadow は案だけ", finalCheckQueueMode({ AUTO_FINAL_CHECK_QUEUE: "Shadow" 
     count: 2, kind: o.kind ?? "timeout", why: "x", nextDay: o.nextDay ?? "2027-01-02", sec: 90, reported: 0, state: o.state ?? "open", history: [] });
   const ledger: FinalCheckRefusalLedger = { v: 1, updatedAt: null, rows: { A_SW: row("A_SW"), B_SW: row("B_SW"), C_SW: row("C_SW") } };
   const r = (label: string, names: string[] = [], l: FinalCheckRefusalLedger = ledger, env: Record<string, string> = {}) => finalCheckReserveUsd({ label, nightKey: "2027-01-02", env, names, ledger: l });
-  t("まだ列に無い物 2本分（1朝の本数まで）＝$1.20", r("se1964oa-off").usd === 1.2, r("se1964oa-off"));
+  t("まだ列に無い物 3本分（昼の1日の本数 4 まで）＝$1.80", r("se1964oa-off").usd === 1.8, r("se1964oa-off"));
+  t("昼の本数を 2 にすれば取り分も 2本分＝$1.20", r("se1964oa-off", [], ledger, { FINAL_CHECK_DAY_MAX: "2" }).usd === 1.2);
   t("その晩の名の依頼が入った物は数えない", r("se1964oa-off", ["2027-01-02T12-00-00-000Z-fin-a-sw-0102.json", "fin-b-sw-0102.json"]).usd === 0.6);
   t("最後の確かめの依頼そのものは 0", r("fin-a-sw-0102").usd === 0);
   t("止める口", r("se1964oa-off", [], ledger, { FINAL_CHECK_RESERVE: "off" }).usd === 0);
@@ -280,7 +285,7 @@ t("shadow は案だけ", finalCheckQueueMode({ AUTO_FINAL_CHECK_QUEUE: "Shadow" 
     mkdirSync(join(dir, "conductor-marks"));
     writeFileSync(join(dir, "conductor-marks", "final-check-refusals.json"), JSON.stringify(ledger));
     const fr = finalCheckReserveFor({ label: "se1964oa-off", nightMs: Date.parse("2027-01-02T22:30:00+09:00"), env: {}, names: [], cacheRoot: dir });
-    t("係の関所の1か所の形: 控えを読み、その晩の鍵で数えて注を返す", fr.usd === 1.2 && /最後の確かめの取り分 \$1\.20/.test(fr.note) && /FINAL_CHECK_RESERVE=off/.test(fr.note), fr);
+    t("係の関所の1か所の形: 控えを読み、その晩の鍵で数えて注を返す", fr.usd === 1.8 && /最後の確かめの取り分 \$1\.80/.test(fr.note) && /FINAL_CHECK_RESERVE=off/.test(fr.note), fr);
     t("控えが無い置き場は 0（今まで通り）", finalCheckReserveFor({ label: "x", nightMs: Date.now(), env: {}, names: [], cacheRoot: join(dir, "none") }).usd === 0);
     t("控えの置き場は exam-queue の外（依頼として読まれない）", !/exam-queue/.test(finalCheckLedgerPath(dir)) && readFinalCheckLedger(join(dir, "none.json")).v === 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -332,6 +337,55 @@ t("shadow は案だけ", finalCheckQueueMode({ AUTO_FINAL_CHECK_QUEUE: "Shadow" 
   const fm = NIGHT_RESULTS_MORNING_FRAME_MIN;
   t("朝の回は枠 600秒を渡す・係の打ち切り（10分）と同じ数", nightResultsMorningArgs("x.json").includes(`--frame-sec=${fm * 60}`) && fm === 10 && /nightResultsMorningArgs\(join\(MARKS[\s\S]{0,400}timeout: 10 \* 60_000/.test(cond));
   t("晩の初めの回は枠 300秒（timeoutMin 5）", /"--frame-sec=300"\], timeoutMin: 5 \}/.test(nj));
+  t("流す時刻は純関数から（今晩 22時の決め打ちに戻っていない）", has("const when = brain === \"unknown\" ? null : finalCheckWhenOf({ nowMs: Date.now(), brain, env: process.env });")
+    && has("notBeforeIso: when.notBeforeIso, night: when.night, brain });") && !has("tonightJst22Iso("));
+}
+{
+  // 23) 昼の最後の確かめ（統括役 01/02 の続き②・KB 612ac823）: 送り先が OpenAI の朝の回は今日の昼 12時から・その日の晩の上限に数える
+  const am = Date.parse("2027-01-03T06:35:00+09:00"), pm = Date.parse("2027-01-02T22:05:00+09:00");
+  const w1 = finalCheckWhenOf({ nowMs: am, brain: "openai", env: {} });
+  t("OpenAI の朝の回 → 今日の昼 12時・夜だけにしない", w1.night === false && w1.notBeforeIso === "2027-01-03T03:00:00.000Z", w1);
+  t("昼 12時からの依頼はその日の晩の鍵（晩の上限が同じ）・朝 6時台のままなら前の晩の鍵", nightKeyOf(Date.parse(w1.notBeforeIso)) === "2027-01-03" && nightKeyOf(Date.parse("2027-01-03T22:00:00+09:00")) === "2027-01-03" && nightKeyOf(am) === "2027-01-02");
+  t("Claude の送り先は今晩 22時（夜だけ）", (() => { const w = finalCheckWhenOf({ nowMs: am, brain: "claude", env: {} }); return w.night && w.notBeforeIso === "2027-01-03T13:00:00.000Z"; })());
+  t("晩の回（22時台）は今晩（夜だけ）", (() => { const w = finalCheckWhenOf({ nowMs: pm, brain: "openai", env: {} }); return w.night && w.notBeforeIso === "2027-01-02T13:00:00.000Z"; })());
+  t("止める口 FINAL_CHECK_DAY=off", finalCheckWhenOf({ nowMs: am, brain: "openai", env: { FINAL_CHECK_DAY: "off" } }).night === true);
+  const p = { switch: "A_SW", label: "fin-a-sw-0103", only: ["q1"], why: "x" };
+  const day = finalCheckAddArgv(p, { cwd: "C:/x", notBeforeIso: w1.notBeforeIso, night: w1.night, brain: "openai" });
+  t("昼の依頼は --night なし・時刻は昼 12時・OpenAI の印あり", !day.includes("--night") && day.includes("--not-before=2027-01-03T03:00:00.000Z") && day.some((a) => /EXAM_BRAIN_PROVIDER=openai/.test(a)), day);
+  t("既定（night を渡さない）は今まで通り --night", finalCheckAddArgv(p, { cwd: "C:/x", notBeforeIso: w1.notBeforeIso, brain: "claude" }).includes("--night"));
+  // 係の昼の関所と合う: OpenAI の印のある最後の確かめは昼も流す（DeepSeek の試験だけ昼は止める）
+  t("係の昼の関所は OpenAI の印の最後の確かめを止めない", examDayHoldWhy({ runner: "brain-exam", env: { A_SW: "on", LLM_TEST_FINAL_CLAUDE: "1", EXAM_BRAIN_PROVIDER: "openai" } }, new Date("2027-01-03T13:30:00+09:00"), {}) === null
+    && examDayHoldWhy({ runner: "brain-exam", env: { A_SW: "on", LLM_TEST_FINAL_CLAUDE: "1" } }, new Date("2027-01-03T13:30:00+09:00"), {}) !== null);
+}
+
+{
+  // 24) 1回に積む本数（統括役 01/02 の足し「1本だけ on の組が増えたら1朝2本では足りない・昼で1日の本数を上げられる形に（OpenAI の枠の中で）」）
+  t("晩（Claude の送り先・晩の回）は今まで通り 2本", finalCheckPerDayMax({}, true) === 2 && finalCheckPerDayMax({ FINAL_CHECK_DAY_MAX: "6" }, true) === 2);
+  t("昼は既定 4・FINAL_CHECK_DAY_MAX で上げ下げ（1〜8）", finalCheckPerDayMax({}, false) === FINAL_CHECK_DAY_MAX_DEFAULT && FINAL_CHECK_DAY_MAX_DEFAULT === 4 && finalCheckPerDayMax({ FINAL_CHECK_DAY_MAX: "6" }, false) === 6
+    && finalCheckPerDayMax({ FINAL_CHECK_DAY_MAX: "20" }, false) === 8 && finalCheckPerDayMax({ FINAL_CHECK_DAY_MAX: "x" }, false) === 4 && finalCheckPerDayMax({ FINAL_CHECK_DAY_MAX: "0" }, false) === 4 && finalCheckPerDayMax({ FINAL_CHECK_DAY_MAX: " 1 " }, false) === 1);
+  const nowA = Date.parse("2027-01-03T06:35:00+09:00");
+  const many = planFinalChecks({ decisions: [1, 2, 3, 4, 5].map((i) => dec(`S${i}_SW`, "no_claude", [`q${i}`])), groups: [], jobs: [], nowMs: nowA, dayJst: "2027-01-03", limits: { perMorning: 4 } });
+  t("昼の上限で案を作る（4本・5本目は後回し）", many.plans.length === 4 && many.skips.filter((s) => s.defer).length === 1, many);
+  const night = trimFinalCheckPlans(many, 2);
+  t("晩は 2本に切る・越えた案は後回しの印（控えに残る）", night.plans.length === 2 && night.skips.filter((s) => s.defer).length === 3 && night.skips.some((s) => /1回に 2本まで/.test(s.why)), night);
+  t("上限の内なら切らない（同じ物を返す）", trimFinalCheckPlans(many, 4) === many);
+  const src = readFileSync(join(__dirname, "..", "..", "audit-night-results.ts"), "utf8");
+  t("配線: 昼の上限で案を作り、時刻が決まってから切る", src.includes("limits: { perMorning: Math.max(FINAL_CHECK_LIMITS.perMorning, finalCheckPerDayMax(process.env, false)) },")
+    && src.includes("const perRun = finalCheckPerDayMax(process.env, when ? when.night : true);") && src.includes(": trimFinalCheckPlans(fin0, perRun);")
+    && src.indexOf("const when = brain === \"unknown\" ? null : finalCheckWhenOf(") < src.indexOf(": trimFinalCheckPlans(fin0, perRun);"));
+  // 積む前の早送り: 1本だけ on の組（one-<名>-<MMDD>）が待つ時も、その晩の main の組と同じ版のまま（統括役 01/02）
+  t("同じ版の相手: 1本だけ on の組 → その晩の main の組・対は今まで通り", sameVersionPartners("one-aims-after-0102").includes("rt-main-0102") && sameVersionPartners("rt-on-0102").includes("rt-main-0102") && sameVersionPartners("nmk1890-off").includes("nmk1890-on"));
+  t("配線: 積む前の早送りは sameVersionPartners で対の後ろを数える（pairPartnerLabels に戻っていない）", src.includes("const partnersOf = (label: string): PairPartnerRun[] => sameVersionPartners(label).flatMap(") && !src.includes("pairPartnerLabels(label).flatMap("));
+}
+
+{
+  // 25) 配線の字を見る試験は、字があっても文が壊れていれば気づかない（01/02 に1度あった: 行の途中に // の注を入れて後ろの文を消し、字の試験は 150 ok のまま通った）
+  //     ＝読む台本が文として読めるか（構文の誤り0）も見る
+  for (const f of ["audit-night-results.ts", "exam-conductor.ts"]) {
+    const text = readFileSync(join(__dirname, "..", "..", f), "utf8");
+    const d = ts.transpileModule(text, { reportDiagnostics: true, fileName: f, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).diagnostics ?? [];
+    t(`文として読める（${f}・構文の誤り0）`, d.length === 0, d.slice(0, 2).map((x) => ts.flattenDiagnosticMessageText(x.messageText, " ")));
+  }
 }
 
 console.log(`final-check-auto: ${passed} ok / ${failed} NG`);
