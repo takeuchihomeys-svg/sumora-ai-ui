@@ -86,7 +86,7 @@ t("つなぎ A: 対の読みの中で確かな悪化のある対を lessonsOut �
 t("壊す試し A: lessonsOut に足さないと落ちる", !wiredA(loop.replace("if (l) { lessonsOut.push(l);", "if (l) {")));
 t("つなぎ B: 係の組の外れの段も to と pathOk を渡す", audit.includes("...(m.to !== undefined ? { to: m.to } : {}), ...(m.pathOk !== undefined ? { pathOk: m.pathOk } : {})"));
 const sh = readFileSync(join(__dirname, "..", "..", "exam-lessons-shadow.ts"), "utf8").replace(/\r\n/g, "\n");
-const wiredB = (src: string) => src.includes(`join("scripts", "brain-exam", "spec.json")`) && src.includes("(id) => acceptById.get(id) ?? null, skipped)") && src.includes("worse, fromPairs, skipped, specRead: acceptById.size, drafts");
+const wiredB = (src: string) => src.includes(`join("scripts", "brain-exam", "spec.json")`) && src.includes("(id) => acceptById.get(id) ?? null, skipped)") && src.includes("worse, fromPairs, skipped, specRead: acceptById.size, realmiss: realmiss ? realmiss.summary : { off: true }, drafts");
 t("つなぎ B: 下書きの台本は正解の表（spec の accept）で書き、訳と数を控えに残す", wiredB(sh));
 t("壊す試し B: 正解の表を渡さないと落ちる", !wiredB(sh.replace("(id) => acceptById.get(id) ?? null, skipped)", "undefined, skipped)")));
 
