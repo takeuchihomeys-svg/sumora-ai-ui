@@ -42,7 +42,7 @@ import { partStopOf } from "./lib/realmiss-night"; // 2027-01-02 W2（#2297）: 
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
 import { FIXED_TAG } from "./lib/realmiss-table"; // 2027-01-01 W2（#2225）: 直した印の外れは回さず先に流す
-import { groupCapOfPlan, lastIncludedOf, missCycleText, onCostRatioOf, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced, type RatioNightIn } from "./lib/realmiss-plan";
+import { groupCapOfPlan, lastIncludedOf, planFitOn, missCycleText, onCostRatioOf, PLAN_UNIT, planHeadLine, planLines, planNight, prevAddedDeferredOf, queueCapArgsOf, ratioNightsOf, resolvePlanFile, stageWhyOf, type NightPlan, type PlanPart, type PlanProblem, type PlanReplaced, type RatioNightIn } from "./lib/realmiss-plan";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { stageText } from "../app/lib/rollout";
 import { SWITCH_PREREQ } from "./lib/exam-env-check"; // 2027-01-02 作業員W1（#2267）: 組の中で効かない子の印（前提の表は1つ）
@@ -267,7 +267,7 @@ function planProblems(): PlanProblem[] {
   for (const r of addedRows()) { const s = specs.get(r.id)!; const m = meta[r.id]; const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, m?.ai || m?.staff ? { ai: m.ai, staff: m.staff } : null); rows.push({ id: r.id, part: "added", scene: r.scene, draft: w.draft, why: w.why }); }
   return rows;
 }
-function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[]; miss?: string[]; added?: string[] }; addedDeferred?: Array<{ id: string }>; carry?: CarryRec }> {
+function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[]; miss?: string[]; added?: string[] }; addedDeferred?: Array<{ id: string }>; carry?: CarryRec; capDeferred?: Array<{ id: string }> }> {
   if (!existsSync(planDir())) return [];
   const me = `${day.replace(/-/g, "")}-plan.json`;
   return readdirSync(planDir()).filter((f) => /^\d{8}-plan\.json$/.test(f) && f < me).map((f) => readJson<PlanFile>(join(planDir(), f))).filter((p): p is PlanFile => !!p?.night);
@@ -293,7 +293,7 @@ function ratioNights(dir = RESULTS_DIR): RatioNightIn[] {
  *   exam-cache/realmiss-uncomparable.json（全部 on の組の名が同じ時だけ・ids だけ＝訳なし・段の違いは数だけ）。どちらも無い＝比べていない＝丸ごと。
  *   晩の控え（realmiss-night/<晩>.json）の lost は訳ごとの数だけ（id が無い）＝問を決めるのには使わない（どちらも uncomparableOf の同じ pairs から）。
  *   組の名は晩の控え（realmiss-night/<晩>.json の labels）・無ければ rt-main|on-MMDD。上限＝その晩の組の控え（<label>.realmiss.json）の回のうち
- *   上限で止まった／流さなかった回の問（組ごと）。残高切れの印＝組の口（係の out.log）の「Insufficient Balance」の行の数（並べて残すだけ）。止める: EXAM_REALMISS_CARRY=off
+ *   上限で止まった／流さなかった回の問（組ごと）。その晩の組み方が上限に入らず回した問（capDeferred・#2298 ③）も持ち越す。残高切れの印＝組の口（係の out.log）の「Insufficient Balance」の行の数（並べて残すだけ）。止める: EXAM_REALMISS_CARRY=off
  */
 function carryFromPrev(before: ReturnType<typeof earlierPlans>, tonight: ReadonlySet<string>): CarryRec | null {
   if (!carryOn()) return null;
@@ -315,7 +315,7 @@ function carryFromPrev(before: ReturnType<typeof earlierPlans>, tonight: Readonl
     pairs: cmp?.pairs?.length ? cmp.pairs : null,
     uncomparable: unc?.on === labels.on && Array.isArray(unc.ids) ? { ids: unc.ids, stage: Number(unc.stage) || 0 } : null,
     wholeWhy: `比べのファイルが無い（関所で止めた・列から外した・流れていない）${mark?.status ? `・係の印 ${mark.status}` : ""}`,
-    prev: prev.carry ?? null, tonight, capIds: { main: capIdsOf(labels.main), on: capIdsOf(labels.on) }, balance: { main: balanceOf(labels.main), on: balanceOf(labels.on) },
+    prev: prev.carry ?? null, capDeferred: (prev.capDeferred ?? []).map((x) => x.id), tonight, capIds: { main: capIdsOf(labels.main), on: capIdsOf(labels.on) }, balance: { main: balanceOf(labels.main), on: balanceOf(labels.on) },
   });
 }
 function buildPlan(): PlanFile {
@@ -326,7 +326,7 @@ function buildPlan(): PlanFile {
   // 2026-12-30 W2（#1918 (b)）: 上限は main 1 : 全部 on 比（前の3晩の外れの回の1問あたりの額の比の中ほど・無ければ 1.3）で分ける
   const onRatio = onCostRatioOf(ratioNights(), nightDay());
   // 2027-01-01 W2（#2225・統括役 01/01 18時台 ア）: 外れも場面ごとに回す（前の晩の外れの部で「入った最後の晩」・直した印と新しい外れは先に流す）
-  const p = planNight({ problems, carry, capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before), onRatio, lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay() });
+  const p = planNight({ problems, carry, fitCap: planFitOn(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before), onRatio, lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay() });
   return { ...p, night: nightDay(), at: new Date().toISOString(), head: head(), args: planArgsText(a) };
 }
 /**

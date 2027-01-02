@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CARRY_AGAIN_NIGHTS, CARRY_MAT_MISS_WHY, CARRY_NET_STOP_WHY, CARRY_STAGE_DIFF_WHY, CARRY_SWITCH, CARRY_UNCOMPARABLE_MOVE, carryLine, carryOf, carryOn, lostWhyOf, type CarryPair, type CarryRec } from "../realmiss-carry";
 import { MAT_MISS_WHY, NET_STOP_WHY, STAGE_DIFF_WHY, uncomparableOf } from "../realmiss-compare";
-import { planLines, planNight, type NightPlan, type PlanProblem } from "../realmiss-plan";
+import { PLAN_FIT_SWITCH, planFitOn, planLines, planNight, type NightPlan, type PlanProblem } from "../realmiss-plan";
 
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 const U = CARRY_UNCOMPARABLE_MOVE;
@@ -86,7 +86,7 @@ t("組み方の控え: 持ち越しの部ごとの id と外れの先に流す�
 t("組み方の1行に持ち越し", planLines(withCarry).some((l) => l.includes("持ち越し（#2297）")));
 // 持ち越しだけで上限を超える時も削らない（注を出す）
 const over = planNight({ ...tight, capUsd: 0.02, carry: carryRec(["g1", "g2", "g3", "g4"]) });
-t("持ち越しだけで上限を超えても削らない・注を出す", ["g1", "g2", "g3", "g4"].every((id) => over.parts.guard.includes(id)) && !!over.over && over.over.includes("持ち越し 4問"));
+t("fitCap なし（今まで通り）: 持ち越しだけで上限を超えても削らない・注を出す", ["g1", "g2", "g3", "g4"].every((id) => over.parts.guard.includes(id)) && !!over.over && over.over.includes("持ち越し 4問"));
 // --defer-added の晩も持ち越しの足した問題は流す
 const da = planNight({ ...tight, capUsd: 10, deferAdded: true, carry: carryRec(["a2"]) });
 t("--defer-added の晩も持ち越しの足した問題は流す（次の晩へ回さない）", da.parts.added.join() === "a2" && !(da.addedDeferred ?? []).some((d) => d.id === "a2") && (da.addedDeferred ?? []).some((d) => d.id === "a1"));
@@ -103,7 +103,7 @@ t("止める: EXAM_REALMISS_CARRY=off", CARRY_SWITCH === "EXAM_REALMISS_CARRY" &
 // ─── つなぎ（realmiss-table-run が組み方を作る所で持ち越しを渡す）と壊す試し ───
 const wired = (src: string) =>
   src.includes("const carry = carryFromPrev(before, new Set(problems.map((x) => x.id)));") &&
-  src.includes("planNight({ problems, carry, capUsd: a.capUsd,") &&
+  src.includes("planNight({ problems, carry, ") &&
   src.includes("prev: prev.carry ?? null") &&
   src.includes("readJson<{ pairs?: CarryPair[] }>(compareFile(labels.on))") &&
   src.includes("pairs: cmp?.pairs?.length ? cmp.pairs : null") &&
@@ -111,12 +111,48 @@ const wired = (src: string) =>
   src.includes("if (!carryOn()) return null;");
 const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8").replace(/\r\n/g, "\n");
 t("つなぎ: 組み方を作る所で前の晩の比べから持ち越しを作り planNight に渡す", wired(run));
-t("壊す試し: 持ち越しを渡さないと落ちる", !wired(run.replace("planNight({ problems, carry, capUsd: a.capUsd,", "planNight({ problems, capUsd: a.capUsd,")));
+t("壊す試し: 持ち越しを渡さないと落ちる", !wired(run.replace("planNight({ problems, carry, ", "planNight({ problems, ")));
 t("壊す試し: 前の晩の持ち越し（続けた晩の数）を読まないと落ちる", !wired(run.replace("prev: prev.carry ?? null", "prev: null")));
 t("壊す試し: 比べが無い晩を丸ごとにしないと落ちる", !wired(run.replace("pairs: cmp?.pairs?.length ? cmp.pairs : null", "pairs: cmp?.pairs ?? []")));
 t("壊す試し: 別の晩の realmiss-uncomparable.json を読むと落ちる（組の名を見ない）", !wired(run.replace("uncomparable: unc?.on === labels.on && Array.isArray(unc.ids)", "uncomparable: Array.isArray(unc?.ids)")));
 t("壊す試し（組み方）: 持ち越しを外すと上限で削られる", !planNight(tight).parts.guard.includes("g6"));
 const earlier = run.slice(run.indexOf("function earlierPlans("), run.indexOf("function earlierPlans(") + 260);
 t("前の組み方の読みに carry と足した問題の部がある", earlier.includes("carry?: CarryRec") && earlier.includes("added?: string[]"));
+
+// ─── 2027-01-02 W2（#2298 ③・統括役 12時台）: 組み方は上限を越えない（持ち越し（古い晩から）→その晩の新しい問の順に詰め、入らない問は次の晩の持ち越しへ） ───
+const placedFit = (p: NightPlan) => [...placed(p), ...(p.capDeferred ?? []).map((x) => x.id)];
+const oneCap = (p: NightPlan) => p.perGroupCapUsd;
+// 持ち越し: g1（2晩続けて消えた）・m3・a2（1晩）。その晩の新しい問: m1・m2（まだ外れの部に入っていない）・a1
+const fitCarry: CarryRec = { ...carryRec(["m3", "a2", "g1"]), streak: { m3: 1, a2: 1, g1: 2 } };
+const fitIn = { problems, capUsd: 0.2, groups: 2, reps, lastMissIncluded: new Map([["m3", "2026-12-31"]]), night: "2027-01-02", carry: fitCarry };
+const fitOff = planNight(fitIn);
+const fit = planNight({ ...fitIn, fitCap: true });
+t("前提（壊す試しの土台）: fitCap なしは上限を越える（over の注）", fitOff.est.usdPerGroup > oneCap(fitOff) + 1e-9 && !!fitOff.over);
+t("越えない: 組み方の見込みは1組の上限の内・over なし", fit.est.usdPerGroup <= oneCap(fit) + 1e-9 && fit.over === null);
+t("順: 持ち越し（続けて消えた晩の多い g1 が先）→その晩の新しい問。入らないのは後ろから", (() => { const inRun = new Set([...fit.parts.miss, ...fit.parts.added, ...fit.parts.guard]); const d = (fit.capDeferred ?? []).map((x) => x.id); return inRun.has("g1") && inRun.has("m3") && d.length > 0 && d.every((id) => !inRun.has(id)) && (fit.capDeferred ?? []).some((x) => !x.carried); })());
+t("入らない問は捨てない（どの問も1回だけ置かれる・上限で次の晩へ）", (() => { const xs = placedFit(fit); return xs.length === problems.length && new Set(xs).size === problems.length; })());
+t("組み方の1行に上限で次の晩へ", planLines(fit).some((l) => l.includes("上限に入らない") && l.includes("次の晩の持ち越しへ")));
+// 次の晩: 入らなかった問は持ち越しに入る（訳「上限で次の晩へ」）・前の晩に持ち越して入らなかった問は2晩続けての印
+const capIds = (fit.capDeferred ?? []).map((x) => x.id);
+const next = carryOf({ night: "2027-01-02", planned: [...fit.parts.miss, ...fit.parts.added, ...fit.parts.guard], pairs: [...fit.parts.miss, ...fit.parts.added, ...fit.parts.guard].map((id) => ({ id, move: "同じ", main: R, on: R })), capDeferred: capIds, prev: fit.carry ?? null, tonight: new Set(problems.map((p) => p.id)) });
+t("入らない問が次の晩の持ち越しに入る（訳は上限で次の晩へ）", capIds.length > 0 && capIds.every((id) => next.ids.includes(id) && next.whyOf[id] === "上限で次の晩へ") && (next.byWhy["上限で次の晩へ"] ?? 0) === capIds.length);
+const carriedDeferred = (fit.capDeferred ?? []).filter((x) => x.carried).map((x) => x.id);
+const freshDeferred = (fit.capDeferred ?? []).filter((x) => !x.carried).map((x) => x.id);
+t("2晩続けての印: 持ち越して入らなかった問は続けた晩の数が増える・新しい問は1晩目", carriedDeferred.every((id) => next.streak[id] >= 2 && next.again.includes(id)) && freshDeferred.every((id) => next.streak[id] === 1));
+// 丸ごとの晩（比べていない）でも、上限で次の晩へ回した問は持ち越す
+const wholeNext = carryOf({ night: "2027-01-02", planned: ["m1"], pairs: null, capDeferred: ["a1"], tonight: new Set(problems.map((p) => p.id)) });
+t("丸ごとの晩も上限で次の晩へ回した問を持ち越す", wholeNext.ids.join() === "m1,a1" && wholeNext.whyOf.a1 === "上限で次の晩へ" && wholeNext.whyOf.m1 === "止めた晩");
+// 持ち越しが無い晩も、その晩の新しい問を上限に入る分だけ（今夜の 115問の形＝丸ごとの持ち越しが上限より多い）
+const big = planNight({ problems, capUsd: 0.2, groups: 2, reps, night: "2027-01-02", carry: carryRec(problems.map((p) => p.id)), fitCap: true });
+t("今夜の形: 丸ごとの持ち越しが上限より多い時も入る分だけ・残りは次の晩へ", big.est.usdPerGroup <= oneCap(big) + 1e-9 && (big.capDeferred ?? []).length > 0 && (big.capDeferred ?? []).every((x) => x.carried) && new Set(placedFit(big)).size === problems.length);
+const none = planNight({ problems, capUsd: 0.2, groups: 2, reps, night: "2027-01-02", lastMissIncluded: new Map(), fitCap: true });
+t("持ち越しの無い晩: 先に流す新しい外れ・足した問題も上限の内に詰める", none.est.usdPerGroup <= oneCap(none) + 1e-9 && none.over === null && new Set(placedFit(none)).size === problems.length);
+t("収まる晩は fitCap でも今まで通り（入らない問 0）", (() => { const a = planNight({ ...tight, capUsd: 10 }), b = planNight({ ...tight, capUsd: 10, fitCap: true }); return (b.capDeferred ?? []).length === 0 && a.parts.miss.join() === b.parts.miss.join() && a.parts.guard.join() === b.parts.guard.join() && a.parts.added.join() === b.parts.added.join(); })());
+t("スイッチ: EXAM_REALMISS_PLAN_FIT=off で今まで通り", PLAN_FIT_SWITCH === "EXAM_REALMISS_PLAN_FIT" && planFitOn({}) && !planFitOn({ EXAM_REALMISS_PLAN_FIT: "off" }));
+const wiredFit = (src: string) => src.includes("planNight({ problems, carry, fitCap: planFitOn(), capUsd: a.capUsd,") && src.includes("capDeferred: (prev.capDeferred ?? []).map((x) => x.id)");
+t("つなぎ: 係の組み方は fitCap を付け、前の晩の上限で次の晩へ回した問を持ち越しに渡す", wiredFit(run));
+t("壊す試し: fitCap を外すと落ちる", !wiredFit(run.replace("planNight({ problems, carry, fitCap: planFitOn(), capUsd: a.capUsd,", "planNight({ problems, carry, capUsd: a.capUsd,")));
+t("壊す試し: 上限で次の晩へ回した問を渡さないと落ちる", !wiredFit(run.replace("capDeferred: (prev.capDeferred ?? []).map((x) => x.id)", "capDeferred: []")));
+t("壊す試し（持ち越し）: 上限で次の晩へ回した問を読まないと持ち越しに入らない", !carryOf({ night: "2027-01-02", planned: [], pairs: [], tonight: new Set(problems.map((p) => p.id)) }).ids.length);
 
 console.log(`realmiss-carry ok ${n}`);
