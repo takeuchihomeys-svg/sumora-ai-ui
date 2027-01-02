@@ -191,6 +191,16 @@ export function autoOnWriteBlock(name: string, o: { first: string; defaultStage:
   return `今の段がもう ${stageText(cur)}（${from}）＝${o.first} を書くと${rank(cur) > rank(f) ? "下がる" : "同じ"}＝書かない`;
 }
 
+/**
+ * 2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 段の表が効かない訳（stageUpHold の文）のうち、コードの既定（app/lib/switch-stage.ts の defaultStage）を on にすれば効く物か（純関数）。
+ *   読み込み時の定数・入れ物の外だけで読む・画面が会話なしに読む＝表の pct では比べられないが、既定を all にすれば効く。
+ *   なぜ: 試験で効いた MINDSET_GAP_NEAR_ONLY が「段が効かない」で最後の確かめも止まり、出口がどこにも無かった。共有の時計（#1830＝呼ぶ所を直してから）と要確認は今まで通り止める
+ */
+export function codeDefaultOnable(stageHold: string | null | undefined): boolean {
+  const s = String(stageHold ?? "");
+  return /読み込み時の定数|入れ物の外だけ|画面が会話なしに読む/.test(s) && !/共有の時計|要確認/.test(s);
+}
+
 /** 毎晩の断った訳の数（#1640 ③・純）: 訳ごとの数とスイッチの名（訳ごとに30本まで）。書くのは audit-night-results の --apply の時（quality_daily auto_stage_refusals） */
 export function refusalCounts(ds: readonly AutoOnDecision[]): { total: number; refused: number; byCode: Record<AutoOnCode, number>; names: Partial<Record<AutoOnCode, string[]>> } {
   const byCode = Object.fromEntries(AUTO_ON_CODES.map((c) => [c, 0])) as Record<AutoOnCode, number>;

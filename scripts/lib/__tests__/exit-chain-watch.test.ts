@@ -56,6 +56,11 @@ ok("7日たって自動で on が0本＝切れた手: on にする（7日たつ�
   assert.equal(v({ ...none, plan: plan({ night: "2027-01-10", atMs: at("01-11T03:30"), queued: 0, counts: { live: 380, gate: 5 } }) }, late).state, "ok");
 });
 
+ok("試験の3つがそろったのにコードの既定で on 待ちの物がある＝切れた手: on にする（名と直す所を言う）", () => {
+  assert.match(v({ judge: { day: "2027-01-05", read: 2, dropped: 0, codeDefault: ["M_SW"] } }).why, /^切れた手: on にする（試験の3つがそろった M_SW がコードの既定で on 待ち＝app\/lib\/switch-stage\.ts/);
+  assert.equal(v({ judge: { day: "2027-01-05", read: 2, dropped: 0, codeDefault: [] } }).state, "ok");
+});
+
 ok("読めない側は ？（緑にしない）・事実が無ければ ？", () => {
   assert.equal(v({ autoOn: null }).state, "unknown");
   assert.equal(v({ judge: null }).state, "unknown");

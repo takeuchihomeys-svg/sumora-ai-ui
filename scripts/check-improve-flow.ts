@@ -717,11 +717,11 @@ export async function exitChainFacts(sb: SupabaseClient, nowMs: number, cacheRoo
     sb.from("quality_daily").select("day,metric").like("metric", "auto_stage_on:%").gte("day", since).range(0, 499),
     sb.from("quality_daily").select("day,detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 0),
   ]);
-  const j = ((rf.data ?? []) as Array<{ day: string; detail: { oneOnly?: { read?: number; dropped?: unknown[] } } | null }>)[0];
+  const j = ((rf.data ?? []) as Array<{ day: string; detail: { oneOnly?: { read?: number; dropped?: unknown[] }; applySkip?: { codeDefault?: string[] } } | null }>)[0];
   return {
     ...readExitChainFiles(cacheRoot, nowMs),
     autoOn: on.error ? null : ((on.data ?? []) as Array<{ day: string; metric: string }>).map((r) => ({ day: String(r.day).slice(0, 10), sw: r.metric.slice("auto_stage_on:".length) })),
-    judge: rf.error || !j ? null : { day: String(j.day).slice(0, 10), read: j.detail?.oneOnly?.read ?? 0, dropped: j.detail?.oneOnly?.dropped?.length ?? 0 },
+    judge: rf.error || !j ? null : { day: String(j.day).slice(0, 10), read: j.detail?.oneOnly?.read ?? 0, dropped: j.detail?.oneOnly?.dropped?.length ?? 0, codeDefault: j.detail?.applySkip?.codeDefault ?? [] },
   };
 }
 

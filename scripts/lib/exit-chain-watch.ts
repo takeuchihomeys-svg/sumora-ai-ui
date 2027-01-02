@@ -32,7 +32,7 @@ export type ExitChainFacts = {
   plan: ExitChainPlan | null; /** 7日より前の晩で一番新しい控えの off（無ければ null） */ offWeekAgo: { night: string; off: number } | null;
   /** 係の印（その晩は積まないと決めた訳） */ hold: string | null;
   /** 1本だけの組の控え（判定に使える物だけ）: 36時間の内・EXIT_CHAIN_READ_H より古い物（窓7日） */ ones: { last36h: number; waiting: number };
-  /** 朝（晩）の判定の一番新しい行が読んだ控えの数（使わなかった数も）・行が無ければ null */ judge: { day: string; read: number; dropped: number } | null;
+  /** 朝（晩）の判定の一番新しい行が読んだ控えの数（使わなかった数も）・行が無ければ null */ judge: { day: string; read: number; dropped: number; /** 3つがそろったが、表でなくコードの既定を直す待ち */ codeDefault?: string[] } | null;
   /** 自動で on になった名（記録の日つき・14日） */ autoOn: Array<{ day: string; sw: string }> | null;
 };
 
@@ -87,6 +87,7 @@ export function exitChainVerdict(f: ExitChainFacts | null | undefined, nowMs: nu
   const over = nowMs >= nightEndMs(p.night, 7), can = (p.counts.stack ?? 0) + p.queued;
   if (over && can > 0 && !p.queued) return bad(!p.mainReady ? `切れた手: 積む（今夜の main の組の答えがそろわなかった${f.hold ? `・${f.hold}` : ""}）` : p.capRefused ? "切れた手: 積む（晩の上限に1本も入らなかった）" : `切れた手: 積む（試せる物があるのに1本も積めていない${p.refused[0] ? `・${p.refused[0].sw}: ${p.refused[0].why.slice(0, 80)}` : ""}）`);
   if (f.ones.waiting > 0 && f.judge && f.judge.read + f.judge.dropped === 0) return bad(`切れた手: 朝の判定（使える控え ${f.ones.waiting}本を ${f.judge.day} の判定が1本も読んでいない）`);
+  if (f.judge?.codeDefault?.length) return bad(`切れた手: on にする（試験の3つがそろった ${f.judge.codeDefault.join(",")} がコードの既定で on 待ち＝app/lib/switch-stage.ts の段を all に直して出す）`);
   if (f.autoOn && nowMs >= nightEndMs(from, 9) + EXIT_CHAIN_ON_DAYS * D && !f.autoOn.some((x) => daysAgo(x.day, nowMs) < EXIT_CHAIN_ON_DAYS) && can + (p.counts.wait_final ?? 0) > 0) return bad(`切れた手: on にする（${EXIT_CHAIN_ON_DAYS}日で自動で on が0本）`);
   return { state: f.autoOn && f.judge ? "ok" : "unknown", why: f.autoOn && f.judge ? line : `判定の行か自動で on の記録を読めない｜${line}` };
 }

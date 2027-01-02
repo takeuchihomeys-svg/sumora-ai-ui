@@ -19,7 +19,7 @@ import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, mergeFinalCheckOutcomes
 import { syncExamWorktree, queuePairPin, sameVersionPartners, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { readGroup, autoOnCandidates, splitPlanLines, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
+import { readGroup, autoOnCandidates, splitPlanLines, refusalRowOf, autoOnWriteBlock, codeDefaultOnable, type NightGroup, type ProbRow } from "./lib/night-results";
 import { readProdEnvCache } from "./lib/exam-prod-env"; // 12/31 #2059 (a) の守り: 今の段（本番の env の控え）
 // 2026-12-31 統括役（台帳 #2059 (a)）: 作業員の対の試験（runner=cmd の X-off と X-on）を1つの組に束ねて読む
 import { cmdPairsOf, pairVerdictOf, cmdPairsOn, cmdPairSkipCounts, pairKeyOf, CMD_PAIRS_SWITCH, type CmdPairJob } from "./lib/night-cmd-pairs";
@@ -348,7 +348,7 @@ const ownChanged = (sw: string, from: string | null) => (sw ? ownCodeChangedSinc
   if (process.argv.includes("--apply")) {
     const day = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
     const autoOn = String(process.env.AUTO_STAGE_ON_FROM_EXAM ?? "").trim().toLowerCase() === "on";
-    const applied: string[] = [], applySkip: { have: string[]; already: string[]; hold: string[]; shadow: string[]; error: string[] } = { have: [], already: [], hold: [], shadow: [], error: [] };
+    const applied: string[] = [], applySkip: { have: string[]; already: string[]; hold: string[]; codeDefault: string[]; shadow: string[]; error: string[] } = { have: [], already: [], hold: [], codeDefault: [], shadow: [], error: [] };
     if (!autoOn) console.log("\n--apply: AUTO_STAGE_ON_FROM_EXAM が on でない＝書かない（既定 off）");
     else {
       const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
@@ -364,8 +364,11 @@ const ownChanged = (sw: string, from: string | null) => (sw ? ownCodeChangedSinc
         if (have.has(d.switch)) { applySkip.have.push(d.switch); console.log(`  ${d.switch}: 表に行がもうある＝書かない（rollout-watch か人の決め）`); continue; }
         { const why = autoOnWriteBlock(d.switch, { first, defaultStage: defOf.get(d.switch), prodEnv }); if (why) { applySkip.already.push(d.switch); console.log(`  ${d.switch}: ${why}`); continue; } }
         // 2026-12-23 作業員W2（統括役の頼み⑤・#1481）: 最初の段（pct・yuma）が効かない名（入れ物の外だけで読む等＝settings_reach の赤・要確認）は書かない＝効き目の比べにならない
-        { const why = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch); if (why) { applySkip.hold.push(d.switch); console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${why}）`); continue; } }
+        const holdWhy = stageUpHold([{ switch_name: d.switch, stage: first }]).get(d.switch) ?? null, viaCode = codeDefaultOnable(holdWhy);
+        if (holdWhy && !viaCode) { applySkip.hold.push(d.switch); console.log(`  ${d.switch}: ${first} は効き目が比べられない＝書かない（${holdWhy}）`); continue; }
         { const why = shadowBlocks.get(d.switch); if (why) { applySkip.shadow.push(d.switch); console.log(`  ${d.switch}: 試験はそろったが ${why}＝書かない（#2183）`); continue; } }
+        // 2027-01-02 統括役（#2253・KB 180ef0ef）: 3つがそろい、表では効かないがコードの既定で on にできる物＝統括役が既定を all に直す待ち（流れの点検の出口の数が赤で出す＝忘れない）
+        if (viaCode) { applySkip.codeDefault.push(d.switch); console.log(`  ${d.switch}: 試験の3つがそろった＝コードの既定で on にする待ち（app/lib/switch-stage.ts の段を all に・${holdWhy}）`); continue; }
         const reason = `試験で自動（悪化0・効いた ${d.effect.join(",")}・Claude の確かめ・組 ${d.groups.join(",")}）`;
         const { error } = await sb.from("rollout_overrides").upsert({ switch_name: d.switch, stage: first, reason, set_by: "auto-stage-on", updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
         if (error) { applySkip.error.push(d.switch); console.log(`  ${d.switch}: 書けない（${error.message}）`); continue; }

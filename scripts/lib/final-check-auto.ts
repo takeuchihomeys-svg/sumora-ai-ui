@@ -18,6 +18,7 @@
 //   止める: AUTO_FINAL_CHECK_QUEUE=off（shadow＝積む案を出すだけ・既定 on）
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { codeDefaultOnable } from "./night-results"; // 2027-01-02 統括役（#2253）: 表は効かないがコードの既定で on にできる物は最後の確かめまで進める
 import { nightKeyOf } from "./exam-night-jobs"; // 2027-01-02 W2（出口の鎖④）: 取り分を数える晩の鍵（係の関所と同じ決め）
 
 export type FinalCheckQueueMode = "off" | "shadow" | "on";
@@ -424,11 +425,12 @@ export function finalCheckRerunOf(decisions: readonly FinalCheckDecisionLite[], 
 /**
  * 積む前に見る後の関所（純・統括役 01/02「お金を使う前に後の関所を見る」）。最後の確かめに通っても段が上がらない物は積まない。
  *   順: 段の表に行がある（段上げの書く所が書かない）→ 今の段が最初の段以上（autoOnWriteBlock）→ 段が効かない（stageUpHold）→ 本番の影で負け（shadowGateOf）→ 受け持ち表に行が無い
+ *   2027-01-02 統括役（#2253）: 段が効かない物のうちコードの既定で on にできる物（codeDefaultOnable）は止めない＝通ったら「コードの既定で on 待ち」（出口の数の行が赤で出す）
  */
 export function finalCheckHoldWhy(o: { hasRow: string | null; writeBlock: string | null; stageHold: string | null; shadow: string | null; duty: { ok: boolean; why: string } | null }): string | null {
   if (o.hasRow != null) return `段の表に行がもうある（${o.hasRow}）＝段上げの書く所は書かない・上げ下げは見張りと自動の段上げ`;
   if (o.writeBlock) return `今の段: ${o.writeBlock}`;
-  if (o.stageHold) return `段が効かない: ${o.stageHold}`;
+  if (o.stageHold && !codeDefaultOnable(o.stageHold)) return `段が効かない: ${o.stageHold}`;
   if (o.shadow) return `本番の影の比べ: ${o.shadow}`;
   if (o.duty && !o.duty.ok) return `受け持ち表に行が無い（${o.duty.why}）`;
   return null;

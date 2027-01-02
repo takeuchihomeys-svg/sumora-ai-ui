@@ -116,6 +116,7 @@ t("後の関所: 止める物と、試してよい物（段が効かない＝コ
   assert.deepEqual(exitGatesOf("AIX_X", f).map((g) => g.code), ["aix_text"]);
   assert.deepEqual(exitGatesOf("B", { ...f, pending: new Map([["B", "問いに答え待ち"]]), tableStage: "off", shadow: "増0・減4", duty: { ok: false, why: "無い" } }).map((g) => g.code), ["owner_wait", "not_staged", "no_duty", "table_off", "shadow_lost"]);
   assert.deepEqual(exitGatesOf("A", { ...f, hold: "読み込み時の定数" }).map((g) => g.code), ["code_default"]);
+  assert.deepEqual(exitGatesOf("A", { ...f, hold: "A は共有の時計 intakeDoneGet をブレインの前で呼ぶ" }).map((g) => g.code), ["stage_hold"], "呼ぶ所を直すまで試験に出さない");
 });
 t("親が本番で on でない子: main で =off に落とした親・on と分からない親は off とみる", () => {
   const pre = { CHILD: { needs: { P1: "on", P2: "on" } } };

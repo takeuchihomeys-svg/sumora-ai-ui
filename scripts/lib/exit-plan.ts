@@ -9,7 +9,7 @@
 //   ③ 入れ物: 係の計画の口（順の一列）は分かれ道を表せない → 1本ごとの行（code・why・next）を控えに残し、積む物だけを係に渡す。
 //   ④ 言い直し:「作った物を全部、次に何をするか決まった形で持ち、試せる物は効く見込みの大きい順に毎晩自動で試す。試せない物は、試せる形にする仕事として残す」。
 import type { GuardKind } from "./exam-guard-kinds";
-import type { NightGroup } from "./night-results";
+import { codeDefaultOnable, type NightGroup } from "./night-results";
 import { ONE_MIN_REACHED, oneTallyOf, type OneProblem, type OneResult } from "./one-only";
 import { MAT_MISS_WHY } from "./realmiss-compare";
 
@@ -35,7 +35,7 @@ export type ExitProblem = { id: string; scene: string; part: "miss" | "added" | 
 export type ExitHist = { better: readonly string[]; worse: readonly string[]; touched: readonly string[]; /** 触れた問題×晩 */ touchedN: number; betterN: number; worseN: number; nights: number };
 /** 1本だけの組の控えを足し上げた物（one-only.oneGroupsOf） */
 export type ExitOne = { kind: "悪化0" | "悪化" | "少ない" | "届かず" | "基準なし" | "その他"; effect: readonly string[]; worse: readonly string[]; compared: readonly string[]; unsure: readonly string[]; reached: number; nights: number; matMiss: number; /** 前と今で比べられた守りの種類（欄が無い＝見ない） */ guardSeen?: readonly GuardKind[] };
-export type ExitGate = { code: "aix_text" | "owner_wait" | "not_staged" | "no_duty" | "table_off" | "shadow_lost" | "code_default"; why: string };
+export type ExitGate = { code: "aix_text" | "owner_wait" | "not_staged" | "no_duty" | "table_off" | "shadow_lost" | "stage_hold" | "code_default"; why: string };
 export type ExitSwitch = {
   sw: string; ledgerId: number | null; /** 段の表の今の段（行が無ければ null） */ tableStage: string | null; /** 今夜の候補（全部 on の名簿）に入っているか・入らない訳 */ inCand: boolean; candWhy: string | null;
   gates: readonly ExitGate[]; /** 本番で on でない親 */ offParents: readonly string[]; /** 目当ての印（仲間の見分け・無ければ空） */ mark: string | null; /** 仲間の親か（ほかのスイッチの前提） */ isParent: boolean;
@@ -193,7 +193,8 @@ export function exitGatesOf(sw: string, f: {
   if (f.duty && !f.duty.ok) out.push({ code: "no_duty", why: `受け持ち表に行が無い（${f.duty.why.slice(0, 60)}）` });
   if (f.tableStage === "off") out.push({ code: "table_off", why: "段の表に off の行がある（見張りが戻したか人の決め）" });
   if (f.shadow) out.push({ code: "shadow_lost", why: `本番の影の比べで負け（${f.shadow.slice(0, 60)}）` });
-  if (f.hold) out.push({ code: "code_default", why: `段が効かない（${f.hold.slice(0, 60)}）＝通ったらコードの既定で on` });
+  if (f.hold && codeDefaultOnable(f.hold)) out.push({ code: "code_default", why: `段が効かない（${f.hold.slice(0, 60)}）＝通ったらコードの既定で on` });
+  else if (f.hold) out.push({ code: "stage_hold", why: `段を上げられない（${f.hold.slice(0, 60)}）＝呼ぶ所を直してから` });
   return out;
 }
 /** 本番で on でない親（純関数）。mainOff＝今夜の main の組で =off に落とした名（候補＋外した名）・prodOn＝本番で on と分かる名 */

@@ -307,6 +307,11 @@ t("shadow は案だけ", finalCheckQueueMode({ AUTO_FINAL_CHECK_QUEUE: "Shadow" 
     && /^今の段/.test(finalCheckHoldWhy({ hasRow: null, writeBlock: "x", stageHold: "y", shadow: null, duty: null }) ?? "") && /^段が効かない/.test(finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold: "y", shadow: "z", duty: null }) ?? "")
     && /^本番の影/.test(finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold: null, shadow: "z", duty: { ok: false, why: "w" } }) ?? "") && /受け持ち表/.test(finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold: null, shadow: null, duty: { ok: false, why: "w" } }) ?? "")
     && finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold: null, shadow: null, duty: { ok: true, why: "ok" } }) === null);
+  // 2027-01-02 統括役（#2253）: 表が効かなくても、コードの既定で on にできる物は最後の確かめまで進める（共有の時計・要確認は止める）
+  t("段が効かない物のうちコードの既定で on にできる物は止めない・共有の時計と要確認は止める",
+    ["X は読み込み時の定数（名簿の loadTimeOnly）＝表の行は効かない", "settings_reach 赤: 入れ物の外だけ", "画面が会話なしに読む（stagedOnGlobal）＝yuma・pct は画面で全員 off"].every((stageHold) => finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold, shadow: null, duty: { ok: true, why: "ok" } }) === null)
+    && ["X は共有の時計 intakeDoneGet（4秒）をブレインの前で呼ぶ所のスイッチ", "settings_reach 要確認: 要確認（API_SWITCH_STAGE_ENTRY の口だけ）"].every((stageHold) => /^段が効かない/.test(finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold, shadow: null, duty: { ok: true, why: "ok" } }) ?? ""))
+    && /^本番の影/.test(finalCheckHoldWhy({ hasRow: null, writeBlock: null, stageHold: "読み込み時の定数", shadow: "z", duty: null }) ?? ""));
   t("表に行があれば（off でも）止める＝(c①)", /段の表に行がもうある（off）/.test(finalCheckHoldWhy({ hasRow: "off", writeBlock: null, stageHold: null, shadow: null, duty: null }) ?? ""));
   t("台帳の行は1行目（今の一手）の後ろに入る", prependLedgerLines("今の一手\n古い行", ["新しい行"]) === "今の一手\n新しい行\n古い行" && prependLedgerLines("一手だけ", ["a", "b"]) === "一手だけ\na\nb" && prependLedgerLines("x\ny", []) === "x\ny");
   t("揃える: 流し中・対の後ろ・off の時はしない", !finalCheckAlignDecision({ env: {}, claimedHere: true, pairPin: { pin: false, line: "" } }).go && !finalCheckAlignDecision({ env: {}, claimedHere: false, pairPin: { pin: true, line: "対" } }).go
