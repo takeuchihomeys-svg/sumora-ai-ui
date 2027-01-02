@@ -6,6 +6,9 @@
 //   ③ 合っていた番から守りの番を場面ごとに偏らないように選ぶ（accept＝スタッフの道・mustNot なし）
 //   ④ もう試験にある番（同じ会話・10分以内）は今の id を使う（spec は書き換えない）
 //      2027-01-02 W1（#2256 の子）: 使う前に切れの一致と資料の読みを見る（合わない他の作りの問題は使わずに新しく作る・scripts/lib/realmiss-reuse-check.ts・REALMISS_REUSE_CHECK=off で戻す）
+//      2027-01-02 W1（#2254 の関所③）: 正解が番の道を通さない他の作りの問題も使わない（決めが元の正解は通す・新しい窓だけ＝窓の印 reuseGold・REALMISS_REUSE_GOLD=off で戻す）
+//   ⑤ の前（2027-01-02 W1・#2254 の C2）: 新しく作る竹内さんの返信の番は、竹内さんの文を試験の読みで読んだ道が正解を通らなければ作らない
+//      （訳は竹内さんの番の行き先に残る・scripts/lib/realmiss-add-text-check.ts・REALMISS_ADD_TEXT_CHECK=off で戻す）
 //   ⑤ --apply の時だけ: 問題を作り（brain-exam-add.buildProblem＝申込の門・申込の書類の手前で切る・伏せる）、伏せた後に個人の値が残れば足さない。
 //      spec.json・problems.json・共有の置き場・表のファイル（scripts/brain-exam/realmiss-table.json）を書く
 //   部品と決まりは scripts/lib/realmiss-table.ts。手順書 memory/test_protocol_brain.md（申込の書類の手前で切る・伏せる・YUMA 以外の会話に書かない）
@@ -27,7 +30,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { copyGoldAtOf, REUSE_SIP_READ, reuseCandidateIdsOf, reuseCheckOn, reuseCutCheckOf, reuseSipCheckOf, reuseTallyLines, reuseVerdictOf, rowGoldAtOf, tallyReuse, type ReuseEvent, type SipProdRowLite } from "./lib/realmiss-reuse-check";
+import { copyGoldAtOf, REUSE_GOLD_WINDOW_FLAG, REUSE_SIP_READ, reuseCandidateIdsOf, reuseCheckOn, reuseCutCheckOf, reuseGoldCheckOf, reuseGoldGateOf, reuseGoldOn, reuseIntendedOf, reuseSipCheckOf, reuseTallyLines, reuseVerdictOf, rowGoldAtOf, tallyReuse, type ReuseEvent, type SipProdRowLite } from "./lib/realmiss-reuse-check";
+import { ADD_TEXT_SKIP, addTextCheckOf, addTextCheckOn, addTextTallyLine } from "./lib/realmiss-add-text-check";
 import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { addressNamesOf } from "../app/lib/text-mask-names";
 import { assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, rollWindowOf, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
@@ -169,6 +173,10 @@ async function main() {
   //   他の作りの問題で合わない物は使い回さずに新しく作る側へ（訳を数えて出す）・自分の問題は数えるだけ（作り直しても同じ写し＝毎回 id が変わるだけ）。
   //   資料の表（sent_image_properties）は候補の会話と切れごとに1回だけ軽く読む（時刻と読みの有無だけ・中身は読まない）。読めない時は資料の読みを見ない（通す・数える）
   const reuseEvents: ReuseEvent[] = [];
+  // 表のファイルの今の窓（関所③を入れるかの窓の印・下の薄い場面と晩の重さでも使う）
+  const prevTable = existsSync(TABLE_FILE) ? (JSON.parse(readFileSync(TABLE_FILE, "utf8")) as { windows?: Record<string, TableWindowLite> }) : {};
+  // 2027-01-02 作業員W1（#2254 の関所③・統括役 01/02「これから作る窓だけ・今ある2つの窓は作り直さない」）: 新しい窓と③を入れて作った窓（印 reuseGold）だけ断る・今ある窓は見るだけ
+  const goldGate = reuseCheckOn() && reuseGoldGateOf({ on: reuseGoldOn(), prevWindow: prevTable.windows?.[windowKey] });
   let refuse: ((it: (typeof asgItems)[number], s: { id: string; conv: string; at: string }, own: boolean) => string | null) | undefined;
   if (reuseCheckOn()) {
     const copyById = new Map(readProblems().map((p) => { const q = p as unknown as { id?: string; at?: unknown; staffDelayMin?: unknown; ledger?: unknown }; return [String(q.id ?? ""), q] as const; }));
@@ -188,8 +196,11 @@ async function main() {
       const r = rowsById.get(it.watchId)!, copy = copyById.get(s.id) ?? null, copyGold = copyGoldAtOf(copy);
       const cut = reuseCutCheckOf({ existingAt: s.at, row: r, copyGoldAt: copyGold });
       const sip = reuseSipCheckOf({ copy, prodRows: sipById.get(s.id) ?? null, at: s.at, goldAt: copyGold ?? rowGoldAtOf(r) });
-      const v = reuseVerdictOf({ own, cut, sip });
-      reuseEvents.push({ index: it.idx, id: s.id, own, whys: v.whys, refused: !!v.refuse, cutKind: cut.kind, sipProdHas: sip.prodHas });
+      // ③ この作りの問題（別の番の物も）は ⑤ で今の決まりに正解を揃え直す＝見ない。番の狙いの道は表の read の決めの正解か、スタッフの道
+      const meta = ordered[it.idx].meta;
+      const gold = reuseGoldCheckOf({ own: own || isMine(specById.get(s.id)), spec: specTyped.get(s.id) ?? null, intended: reuseIntendedOf(meta) });
+      const v = reuseVerdictOf({ own, cut, sip, gold, goldGate });
+      reuseEvents.push({ index: it.idx, id: s.id, own, whys: v.whys, refused: !!v.refuse, cutKind: cut.kind, sipProdHas: sip.prodHas, gold: { kind: gold.kind, decided: gold.decided, gate: goldGate, turnKind: meta.kind } });
       return v.refuse;
     };
   }
@@ -198,7 +209,6 @@ async function main() {
   // 2027-01-01 統括役（#1428 ②）: --roll の守りの数は外れの問題の候補と同じ（--guards が無い時・少なくとも 5）。手で決める窓は今まで通り 100
   //   2027-01-01 作業員W2（#2225 問1 ア）: 竹内さんの窓の守りは --guards が無ければ 60
   const guardsN = guardsArg || (writerMode ? TAKEUCHI_WINDOW_CAP : rw ? Math.max(missOut.length, 5) : 100);
-  const prevTable = existsSync(TABLE_FILE) ? (JSON.parse(readFileSync(TABLE_FILE, "utf8")) as { windows?: Record<string, TableWindowLite> }) : {};
   // 薄い場面を先に（表のほかの窓の行の少ない場面から1つずつ回す・場面の中は今の順のまま）
   const thin = (xs: Item[], cap: number, kind: "miss" | "guard") => { const r = capByThinScene(xs.map((it) => ({ scene: it.meta.scene, it })), cap, tableSceneCountsOf(prevTable.windows, kind, windowKey)); return { kept: r.kept.map((x) => x.it), held: r.held.map((x) => x.it) }; };
   // 守りは場面ごとに回した順に全部並べ、作れた番が guardsN になるまで使う（申込の門などで作れない番の代わりを次から取る）。
@@ -222,6 +232,21 @@ async function main() {
   const reused = [...reusedAll.filter((x) => x.meta.kind === "miss"), ...reusedAll.filter((x) => x.meta.kind === "guard" && guardsPicked.includes(x))];
   if (reuseCheckOn()) for (const l of reuseTallyLines(tallyReuse(reuseEvents, asg))) console.log(l);
   console.log(`  もう試験にある番 ${reused.length}（外れ ${reused.filter((x) => x.meta.kind === "miss").length}・守り ${reused.filter((x) => x.meta.kind === "guard").length}）＝今の id を使う: ${reused.map((x) => x.reuse).join(",") || "なし"}`);
+  // 2027-01-02 作業員W1（#2254 の C2・統括役 01/02「足す時の関所として OK」）: 新しく作る竹内さんの返信の番は、竹内さんの文を試験の読みで読んだ道が正解を通すか。
+  //   通らない番は作らない（⑤ で飛ばす・訳は作れなかった訳と竹内さんの番の行き先に残る）。下見でも同じ番を出す（文は符号に読むだけ・出さない）
+  const textSkip = new Map<number, string>();
+  if (addTextCheckOn()) {
+    const kinds: Record<string, number> = {}, mism: Array<{ watch: number; read: string | null; accept: readonly string[] }> = [];
+    for (const x of items.filter((i) => !i.reuse)) {
+      const r = rowsById.get(x.meta.watchId);
+      if (!r) continue;
+      const c = addTextCheckOf({ writer: x.meta.writer, staffCodes: x.meta.staffCodes, ownerKb: x.meta.ownerKb ?? null, spec: x.spec, row: r });
+      kinds[c.kind] = (kinds[c.kind] ?? 0) + 1;
+      if (c.kind === "mismatch" && c.why) { textSkip.set(x.meta.watchId, c.why); mism.push({ watch: x.meta.watchId, read: c.read, accept: x.spec.accept }); }
+    }
+    console.log(addTextTallyLine(kinds, mism));
+  }
+  const textSkipShort = new Map<number, string>([...textSkip.keys()].map((k): [number, string] => [k, ADD_TEXT_SKIP]));
   const byPair = new Map<string, number>(); for (const x of items.filter((i) => i.meta.kind === "miss")) { const k = x.spec.tags.find((t) => t.startsWith("外れ:")) ?? "?"; byPair.set(k, (byPair.get(k) ?? 0) + 1); }
   console.log(`  外れの道の組: ${[...byPair].map(([k, v]) => `${k} ${v}`).join("・")}`);
   // --trace=<見張りの id,…>: その番が表でどうなったか（外れ・守り・外した理由・符号）
@@ -256,7 +281,7 @@ async function main() {
     const done = (t.get("problem") ?? 0) + (t.get("guard") ?? 0) + (t.get("訳付きの外し") ?? 0);
     return `竹内さんの番 ${rec.turns}: 問題 ${t.get("problem") ?? 0}・守り ${t.get("guard") ?? 0}・訳付きの外し ${t.get("訳付きの外し") ?? 0}（${skips.slice(0, 6).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}）・上限で次の晩へ ${t.get("held") ?? 0}・守りに選ばなかった ${t.get("unpicked") ?? 0}＝分けた ${rec.turns ? Math.round((done / rec.turns) * 1000) / 10 : 0}%`;
   };
-  if (tkHow.size) console.log(`  ${tkLine(tkRecOf(new Set(missKept.map((x) => x.meta.watchId)), new Set(guardsPicked.map((x) => x.meta.watchId)), new Map()))}（下見＝作る予定の形）`);
+  if (tkHow.size) console.log(`  ${tkLine(tkRecOf(new Set(missKept.map((x) => x.meta.watchId)), new Set(guardsPicked.map((x) => x.meta.watchId)), textSkipShort))}（下見＝作る予定の形）`);
   if (writerMode) {
     // 晩の上限の中で、減らさない外れと足した問題（減らさない）の回がどれだけ重くなるか・今夜新しく作る問題の初めの晩の見込み。
     //   2027-01-01 W2（#2225・統括役 01/01 18時台 ア「外れも場面ごとに回す・直した印と新しく足した外れは先に流す」）: 減らさないのは 直した印の外れ＋この窓の外れ（初めの晩は
@@ -315,6 +340,9 @@ async function main() {
       if (it.meta.kind === "guard") guardsKept++;
       continue;
     }
+    // C2: 竹内さんの文が正解を通らない番は作らない（守りなら次の守りを使う＝guardsKept を増やさない）
+    const tw = textSkip.get(it.meta.watchId);
+    if (tw) { buildSkips.push(ADD_TEXT_SKIP); buildSkipById.set(it.meta.watchId, ADD_TEXT_SKIP); console.log(`  飛ばした #${it.meta.watchId}（${it.meta.kind}）: ${tw}`); continue; }
     const r = rowsById.get(it.meta.watchId)!;
     const s = { ...it.spec, id: `q${String(n + 1).padStart(3, "0")}`, addedAt };
     const b = await buildProblem(s as never);
@@ -357,7 +385,7 @@ async function main() {
   if (tkRec.turns) console.log(`  ${tkLine(tkRec)}`);
   const out = {
     note: "本物の外れの表（KB a42e7458）。毎晩 main と『作った直しを全部 on』をこの id に当てる（scripts/realmiss-table-run.ts）。作り方は scripts/realmiss-table-build.ts・決まりは scripts/lib/realmiss-table.ts",
-    windows: { ...(prev.windows ?? {}), [windowKey]: { since, until, builtAt: new Date().toISOString(), counts: { watchTurns: rows.length, scope: scope.length, misses: missRows.length, missProblems: table.filter((x) => x.kind === "miss").length, missFixed: table.filter((x) => x.kind === "miss" && "fixed" in x).length, guards: table.filter((x) => x.kind === "guard").length, reused: table.filter((x) => x.reused).length, missSkips: Object.fromEntries(tallyReasons(missSkips)), buildSkips: Object.fromEntries(tallyReasons(buildSkips)) }, ...(Object.keys(ownerOutcome).length ? { ownerOutcome } : {}), ...(Object.keys(fixedOutcome).length ? { fixedOutcome } : {}), ...(tkRec.turns ? { takeuchi: tkRec } : {}), rows: table } },
+    windows: { ...(prev.windows ?? {}), [windowKey]: { since, until, builtAt: new Date().toISOString(), counts: { watchTurns: rows.length, scope: scope.length, misses: missRows.length, missProblems: table.filter((x) => x.kind === "miss").length, missFixed: table.filter((x) => x.kind === "miss" && "fixed" in x).length, guards: table.filter((x) => x.kind === "guard").length, reused: table.filter((x) => x.reused).length, missSkips: Object.fromEntries(tallyReasons(missSkips)), buildSkips: Object.fromEntries(tallyReasons(buildSkips)) }, ...(Object.keys(ownerOutcome).length ? { ownerOutcome } : {}), ...(Object.keys(fixedOutcome).length ? { fixedOutcome } : {}), ...(tkRec.turns ? { takeuchi: tkRec } : {}), ...(goldGate ? { [REUSE_GOLD_WINDOW_FLAG]: true } : {}), rows: table } },
   };
   writeFileSync(TABLE_FILE, JSON.stringify(out, null, 1) + "\n");
   console.log(`\n足した ${added.length}・使った今の id ${table.filter((x) => x.reused).length}・作れなかった ${buildSkips.length}（${tallyReasons(buildSkips).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}）`);

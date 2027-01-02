@@ -17,9 +17,22 @@
 //   作り直しても同じ切れ（atOf）・同じ写し（資料の読みは EXAM_LEDGER_SIP 既定 off で入らない）になり、id が変わるだけで次の回もまた断る（止まらない作り直し）。
 //   自分の問題の切れのずれは作る所の関所（EXAM_TIME_SHIFT_DROP・W2）、資料の読みは埋める口（scripts/exam-sip-fill.ts・W1）の側で直す。
 // 戻す: REALMISS_REUSE_CHECK=off（今までと同じ＝何も見ずに使い回す）
-import { inBurst, staffPressesOf, staffTextsOf, watchIdOfSpec, type RealmissRow } from "./realmiss-table";
+//
+// 2027-01-02 作業員W1（#2254 の関所③・統括役 01/02 18時台「入れてください。ただし、これから作る窓だけ。今ある2つの窓は作り直さない」）:
+//   ③ 正解が番の道を通すか。今ある問題の正解（accept・mustNot）が、その番の狙いの道（表の read に竹内さんの決めがあればその正解・無ければスタッフの道）を
+//   通さない他の作りの問題は使い回さない（別の所を見る問題か古い正解＝使い回すと「直った」が嘘になる・#2254 の24行・miss-turn-link の fitsTurn と同じ判定）。
+//   理解の書面（CLAUDE.md 8）:
+//     ①形＝分かれ道（①②と同じ口・使い回す／新しく作る側へ）。②前提＝入口は今ある問題の正解と表の番の meta（staffCodes・ownerAccept）。
+//       例外＝正解が竹内さんの決めに基づく問題（札 正解:竹内さんの決め・札 決め:<KB>・欄 decisions の kb）は番の道と違ってよい（通す・数える）／
+//       この作りの問題は ⑤ で今の決まりに正解を揃え直す（見ない）／番の道が無い（見きれない＝通す）。
+//     ③入れ物＝訳の字1つ＋種類の数＋表の窓の印 reuseGold（true＝③を入れて作った窓）。印の無い今ある窓は見るだけ（断らない）＝作り直しても晩ごとの並びが切れない。
+//     ④言い直し「正解が番のスタッフの道を通さない時は新しく作る。決めが元の正解はそのまま。今ある窓は変えない」。
+//   戻す: REALMISS_REUSE_GOLD=off（③だけ止める）。①②ごと止めるのは REALMISS_REUSE_CHECK=off
+import { inBurst, OWNER_ACCEPT_TAG, staffPressesOf, staffTextsOf, watchIdOfSpec, type RealmissRow } from "./realmiss-table";
 import { TIME_SHIFT_JA, timeShiftOf, type ShiftMsg, type TimeShiftKind } from "./exam-time-shift";
 import { pickSipRowsAsOfDesc, SIP_ASOF_EXCLUDE_DEFAULT } from "./exam-ledger-sip";
+import { fitsTurn } from "./miss-turn-link";
+import { DECISION_TAG_RE } from "./realmiss-compare";
 
 export const REUSE_CHECK_VERSION = 1;
 export function reuseCheckOn(env: Record<string, string | undefined> = process.env): boolean {
@@ -111,9 +124,55 @@ export function reuseSipCheckOf(o: { copy: { ledger?: unknown } | null | undefin
   return prodHas && !copyHas ? { ok: false, why: REUSE_SIP_JA, prodHas, copyHas } : { ok: true, why: null, prodHas, copyHas };
 }
 
-/** 使い回すかの決め（自分の問題は断らない＝数えるだけ・他の作りの問題は1つでも合わなければ断る） */
-export function reuseVerdictOf(o: { own: boolean; cut: ReuseCutCheck; sip: ReuseSipCheck }): { refuse: string | null; whys: string[] } {
-  const whys = [o.cut.why, o.sip.why].filter((x): x is string => !!x);
+// ─── ③ 正解が番の道を通すか（2027-01-02 W1・#2254 の関所③） ───
+export function reuseGoldOn(env: Record<string, string | undefined> = process.env): boolean {
+  return String(env.REALMISS_REUSE_GOLD ?? "").trim().toLowerCase() !== "off";
+}
+/** 表の窓の印の名（true＝③を入れて作った窓） */
+export const REUSE_GOLD_WINDOW_FLAG = "reuseGold";
+/**
+ * この窓で③を入れるか。新しい窓（表にまだ無い）と、③を入れて作った窓（印 reuseGold: true）だけ入れる。
+ *   印の無い今ある窓は見るだけ（統括役 01/02「今ある2つの窓は作り直さない・作り直すと晩ごとの当たり外れの並びが切れる」）
+ */
+export function reuseGoldGateOf(o: { on: boolean; prevWindow: unknown }): boolean {
+  if (!o.on) return false;
+  const w = o.prevWindow as Record<string, unknown> | null | undefined;
+  return !w || typeof w !== "object" || w[REUSE_GOLD_WINDOW_FLAG] === true;
+}
+export type ReuseGoldSpec = { accept?: readonly string[] | null; mustNot?: readonly string[] | null; tags?: readonly string[] | null; decisions?: ReadonlyArray<{ kb?: string | null } | null> | null };
+/** 正解の元の竹内さんの決め（札 正解:竹内さんの決め → 札 決め:<KB 頭8字> → 欄 decisions の kb の順に見て最初に当たった物・無ければ null） */
+export type GoldDecided = "owner_tag" | "decision_tag" | "decisions";
+export const GOLD_DECIDED_JA: Record<GoldDecided, string> = { owner_tag: "札 正解:竹内さんの決め", decision_tag: "札 決め:<KB>", decisions: "欄 decisions の kb" };
+export function goldDecidedOf(s: ReuseGoldSpec | null | undefined): GoldDecided | null {
+  const tags = s?.tags ?? [];
+  if (tags.includes(OWNER_ACCEPT_TAG)) return "owner_tag";
+  if (tags.some((x) => DECISION_TAG_RE.test(x))) return "decision_tag";
+  if ((s?.decisions ?? []).some((d) => !!d && typeof d.kb === "string" && d.kb.trim() !== "")) return "decisions";
+  return null;
+}
+/** その番の狙いの道（表の read に竹内さんの決めの正解があればそれ・無ければスタッフの道） */
+export function reuseIntendedOf(meta: { staffCodes: readonly string[]; ownerAccept?: readonly string[] | null }): string[] {
+  return meta.ownerAccept?.length ? [...meta.ownerAccept] : [...meta.staffCodes];
+}
+export type ReuseGoldKind = "fits" | "decided" | "unknown" | "own" | "stale";
+export const REUSE_GOLD_JA = "正解が番の道を通さない（別の所を見る問題か古い正解・決めの裏付けなし）";
+export type ReuseGoldCheck = { ok: boolean; kind: ReuseGoldKind; decided: GoldDecided | null; why: string | null };
+/**
+ * ③の判定（miss-turn-link.fitsTurn＝正解が番の道を1つでも通し、言ってはいけない側に当たらない）。
+ *   own＝この作りの問題（⑤で今の決まりに正解を揃え直す＝見ない）。決めが元の正解は通さなくても通す（kind decided・数える）
+ */
+export function reuseGoldCheckOf(o: { own: boolean; spec: ReuseGoldSpec | null | undefined; intended: readonly string[] }): ReuseGoldCheck {
+  const decided = goldDecidedOf(o.spec);
+  if (o.own) return { ok: true, kind: "own", decided, why: null };
+  if (!o.spec || !o.intended.length) return { ok: true, kind: "unknown", decided, why: null };
+  if (fitsTurn({ id: "", accept: o.spec.accept ?? [], mustNot: o.spec.mustNot ?? [], ownerGold: false }, o.intended)) return { ok: true, kind: "fits", decided, why: null };
+  if (decided) return { ok: true, kind: "decided", decided, why: null };
+  return { ok: false, kind: "stale", decided, why: REUSE_GOLD_JA };
+}
+
+/** 使い回すかの決め（自分の問題は断らない＝数えるだけ・他の作りの問題は1つでも合わなければ断る）。③は goldGate の時だけ訳に入れる（今ある窓は見るだけ） */
+export function reuseVerdictOf(o: { own: boolean; cut: ReuseCutCheck; sip: ReuseSipCheck; gold?: ReuseGoldCheck | null; goldGate?: boolean }): { refuse: string | null; whys: string[] } {
+  const whys = [o.cut.why, o.sip.why, o.goldGate ? o.gold?.why ?? null : null].filter((x): x is string => !!x);
   return { refuse: !o.own && whys.length ? whys.join("・") : null, whys };
 }
 
@@ -136,8 +195,18 @@ export function reuseCandidateIdsOf(
   return out;
 }
 
-/** 1つの候補を見た記録（id と訳の字だけ） */
-export type ReuseEvent = { index: number; id: string; own: boolean; whys: string[]; refused: boolean; cutKind: ReuseCutKind; sipProdHas: boolean | null };
+/** 1つの候補を見た記録（id と訳の字だけ）。gold＝③の判定（無ければ③を見ていない）・turnKind＝表の番の種類（守りの番の決めの正解を分けて出す） */
+export type ReuseEvent = {
+  index: number; id: string; own: boolean; whys: string[]; refused: boolean; cutKind: ReuseCutKind; sipProdHas: boolean | null;
+  gold?: { kind: ReuseGoldKind; decided: GoldDecided | null; gate: boolean; turnKind: "miss" | "guard" } | null;
+};
+/** ③の数（他の作りの候補だけ・自分の問題は数えない） */
+export type ReuseGoldTally = {
+  /** この窓で③を入れたか（null＝③を見ていない） */ gate: boolean | null;
+  seen: number; fits: number; decided: number; decidedBy: Record<string, number>; unknown: number;
+  /** 通さない（決めの裏付けなし）・そのうち断った（③を入れた窓）・見るだけ（今ある窓） */ stale: number; refused: number; watchOnly: number; staleIds: string[];
+  /** 守りの番で、決めの正解が番の道を通さない問題（守りにならない＝表の read に「決めで外れ」を足すかの候補・断らない） */ guardDecidedIds: string[];
+};
 export type ReuseTally = {
   seen: number; seenOwn: number; seenOther: number;
   /** 断った候補（他の作り） */ refused: number;
@@ -146,10 +215,12 @@ export type ReuseTally = {
   /** 新しく作る側へ回った番の、断った問題の id（訳つき） */ toBuildIds: Array<{ id: string; why: string }>;
   /** 自分の問題で合わない（数えるだけ） */ ownMismatch: number; ownByWhy: Record<string, number>;
   /** 送信の時刻が無く切れを見きれない・資料の表を読めなかった */ noGold: number; sipUnread: number;
+  gold: ReuseGoldTally;
 };
 /** 記録と当ての結果から数える（番ごと＝index ごと） */
 export function tallyReuse(events: ReadonlyArray<ReuseEvent>, asg: ReadonlyArray<{ id: string } | null>): ReuseTally {
-  const t: ReuseTally = { seen: events.length, seenOwn: 0, seenOther: 0, refused: 0, byWhy: {}, reassigned: 0, toBuild: 0, toBuildIds: [], ownMismatch: 0, ownByWhy: {}, noGold: 0, sipUnread: 0 };
+  const g: ReuseGoldTally = { gate: null, seen: 0, fits: 0, decided: 0, decidedBy: {}, unknown: 0, stale: 0, refused: 0, watchOnly: 0, staleIds: [], guardDecidedIds: [] };
+  const t: ReuseTally = { seen: events.length, seenOwn: 0, seenOther: 0, refused: 0, byWhy: {}, reassigned: 0, toBuild: 0, toBuildIds: [], ownMismatch: 0, ownByWhy: {}, noGold: 0, sipUnread: 0, gold: g };
   const refusedAt = new Map<number, ReuseEvent[]>();
   for (const e of events) {
     if (e.own) t.seenOwn++; else t.seenOther++;
@@ -157,6 +228,18 @@ export function tallyReuse(events: ReadonlyArray<ReuseEvent>, asg: ReadonlyArray
     if (e.sipProdHas === null) t.sipUnread++;
     if (e.own && e.whys.length) { t.ownMismatch++; for (const w of e.whys) t.ownByWhy[w] = (t.ownByWhy[w] ?? 0) + 1; }
     if (e.refused) { t.refused++; for (const w of e.whys) t.byWhy[w] = (t.byWhy[w] ?? 0) + 1; refusedAt.set(e.index, [...(refusedAt.get(e.index) ?? []), e]); }
+    if (e.gold) {
+      g.gate = (g.gate ?? false) || e.gold.gate;
+      const k = e.gold.kind;
+      if (k === "own") continue; // 自分の問題は ⑤ で正解を揃え直す＝③の数に入れない（最後の文なので次の候補へ）
+      g.seen++;
+      if (k === "fits") g.fits++;
+      else if (k === "unknown") g.unknown++;
+      else if (k === "decided") {
+        g.decided++; const by = e.gold.decided ?? "?"; g.decidedBy[by] = (g.decidedBy[by] ?? 0) + 1;
+        if (e.gold.turnKind === "guard" && !g.guardDecidedIds.includes(e.id)) g.guardDecidedIds.push(e.id);
+      } else { g.stale++; if (e.gold.gate) g.refused++; else g.watchOnly++; if (!g.staleIds.includes(e.id)) g.staleIds.push(e.id); }
+    }
   }
   for (const [i, es] of [...refusedAt].sort((a, b) => a[0] - b[0])) {
     if (asg[i]) t.reassigned++;
@@ -172,5 +255,15 @@ export function reuseTallyLines(t: ReuseTally): string[] {
     ...(t.toBuildIds.length ? [`    新しく作る側へ回した番の断った問題: ${t.toBuildIds.map((x) => `${x.id}（${x.why}）`).join("・")}`] : []),
     `    自分の問題で合わない（断らない・数えるだけ＝作り直しても同じ写し）: ${t.ownMismatch}（${kv(t.ownByWhy)}）→ 切れは作る所の関所 EXAM_TIME_SHIFT_DROP・資料の読みは exam-sip-fill で足す`,
     ...(t.noGold || t.sipUnread ? [`    見きれない: 送信の時刻が無い ${t.noGold}・資料の表を読めなかった ${t.sipUnread}（どちらも通した）`] : []),
+    ...reuseGoldLines(t.gold),
+  ];
+}
+/** ③の行（③を見ていない時は出さない） */
+export function reuseGoldLines(g: ReuseGoldTally): string[] {
+  if (g.gate === null) return [];
+  const by = Object.entries(g.decidedBy).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${GOLD_DECIDED_JA[k as GoldDecided] ?? k} ${v}`).join("・") || "なし";
+  return [
+    `    関所③ 正解が番の道を通すか（REALMISS_REUSE_GOLD・off で戻す・${g.gate ? "この窓は入れる" : "今ある窓＝見るだけ"}）: 他の作りの候補 ${g.seen} → 通す ${g.fits}・決めが元の正解で通す ${g.decided}（${by}）・見きれない ${g.unknown}・通さない ${g.stale}（${g.gate ? `断った ${g.refused}` : `見るだけ＝断らない ${g.watchOnly}`}）${g.staleIds.length ? `: ${g.staleIds.join("・")}` : ""}`,
+    ...(g.guardDecidedIds.length ? [`    守りの番で、決めが元の正解が番の道を通さない（守りにならない＝表の read に「決めで外れ」を足すかの候補・断らない）: ${g.guardDecidedIds.join("・")}`] : []),
   ];
 }
