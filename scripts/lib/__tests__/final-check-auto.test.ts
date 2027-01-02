@@ -8,8 +8,9 @@ import { planFinalChecks, finalCheckAddArgv, finalCheckLabelOf, finalCheckQueueM
 // 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない・控え・台帳の行・取り分・積み直し・7日の結果・後の関所
 import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, FINAL_CHECK_FRAME_SEC_DEFAULT, FINAL_CHECK_ADD_TIMEOUT, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, FINAL_CHECK_LEDGER_ITEM,
   finalCheckRerunOf, notComparableVerdict, finalCheckReserveUsd, finalCheckLabelSeen, finalCheckReserveFor, finalCheckLedgerPath, readFinalCheckLedger, finalCheckResultUsable, FINAL_CHECK_RESULT_DAYS,
-  switchCodeFilesOf, finalCheckHoldWhy, prependLedgerLines, finalCheckAlignDecision, refusalForLabelSince, type FinalCheckAddOutcome, type FinalCheckRefusalLedger } from "../final-check-auto";
-import { nightResultsMorningArgs, NIGHT_RESULTS_MORNING_FRAME_MIN } from "../exam-night-jobs";
+  switchCodeFilesOf, finalCheckHoldWhy, prependLedgerLines, finalCheckAlignDecision, refusalForLabelSince, type FinalCheckAddOutcome, type FinalCheckRefusalLedger, finalCheckWhenOf } from "../final-check-auto";
+import { examDayHoldWhy } from "../exam-conductor-core";
+import { nightResultsMorningArgs, NIGHT_RESULTS_MORNING_FRAME_MIN, nightKeyOf } from "../exam-night-jobs";
 import { autoOnCandidates, type NightGroup } from "../night-results";
 import { isOpenaiNightJob } from "../exam-cost-gate";
 import { planFinalClaudeBrain } from "../exam-openai-spare";
@@ -332,6 +333,25 @@ t("shadow は案だけ", finalCheckQueueMode({ AUTO_FINAL_CHECK_QUEUE: "Shadow" 
   const fm = NIGHT_RESULTS_MORNING_FRAME_MIN;
   t("朝の回は枠 600秒を渡す・係の打ち切り（10分）と同じ数", nightResultsMorningArgs("x.json").includes(`--frame-sec=${fm * 60}`) && fm === 10 && /nightResultsMorningArgs\(join\(MARKS[\s\S]{0,400}timeout: 10 \* 60_000/.test(cond));
   t("晩の初めの回は枠 300秒（timeoutMin 5）", /"--frame-sec=300"\], timeoutMin: 5 \}/.test(nj));
+  t("流す時刻は純関数から（今晩 22時の決め打ちに戻っていない）", has("const when = brain === \"unknown\" ? null : finalCheckWhenOf({ nowMs: Date.now(), brain, env: process.env });")
+    && has("notBeforeIso: when.notBeforeIso, night: when.night, brain });") && !has("tonightJst22Iso("));
+}
+{
+  // 23) 昼の最後の確かめ（統括役 01/02 の続き②・KB 612ac823）: 送り先が OpenAI の朝の回は今日の昼 12時から・その日の晩の上限に数える
+  const am = Date.parse("2027-01-03T06:35:00+09:00"), pm = Date.parse("2027-01-02T22:05:00+09:00");
+  const w1 = finalCheckWhenOf({ nowMs: am, brain: "openai", env: {} });
+  t("OpenAI の朝の回 → 今日の昼 12時・夜だけにしない", w1.night === false && w1.notBeforeIso === "2027-01-03T03:00:00.000Z", w1);
+  t("昼 12時からの依頼はその日の晩の鍵（晩の上限が同じ）・朝 6時台のままなら前の晩の鍵", nightKeyOf(Date.parse(w1.notBeforeIso)) === "2027-01-03" && nightKeyOf(Date.parse("2027-01-03T22:00:00+09:00")) === "2027-01-03" && nightKeyOf(am) === "2027-01-02");
+  t("Claude の送り先は今晩 22時（夜だけ）", (() => { const w = finalCheckWhenOf({ nowMs: am, brain: "claude", env: {} }); return w.night && w.notBeforeIso === "2027-01-03T13:00:00.000Z"; })());
+  t("晩の回（22時台）は今晩（夜だけ）", (() => { const w = finalCheckWhenOf({ nowMs: pm, brain: "openai", env: {} }); return w.night && w.notBeforeIso === "2027-01-02T13:00:00.000Z"; })());
+  t("止める口 FINAL_CHECK_DAY=off", finalCheckWhenOf({ nowMs: am, brain: "openai", env: { FINAL_CHECK_DAY: "off" } }).night === true);
+  const p = { switch: "A_SW", label: "fin-a-sw-0103", only: ["q1"], why: "x" };
+  const day = finalCheckAddArgv(p, { cwd: "C:/x", notBeforeIso: w1.notBeforeIso, night: w1.night, brain: "openai" });
+  t("昼の依頼は --night なし・時刻は昼 12時・OpenAI の印あり", !day.includes("--night") && day.includes("--not-before=2027-01-03T03:00:00.000Z") && day.some((a) => /EXAM_BRAIN_PROVIDER=openai/.test(a)), day);
+  t("既定（night を渡さない）は今まで通り --night", finalCheckAddArgv(p, { cwd: "C:/x", notBeforeIso: w1.notBeforeIso, brain: "claude" }).includes("--night"));
+  // 係の昼の関所と合う: OpenAI の印のある最後の確かめは昼も流す（DeepSeek の試験だけ昼は止める）
+  t("係の昼の関所は OpenAI の印の最後の確かめを止めない", examDayHoldWhy({ runner: "brain-exam", env: { A_SW: "on", LLM_TEST_FINAL_CLAUDE: "1", EXAM_BRAIN_PROVIDER: "openai" } }, new Date("2027-01-03T13:30:00+09:00"), {}) === null
+    && examDayHoldWhy({ runner: "brain-exam", env: { A_SW: "on", LLM_TEST_FINAL_CLAUDE: "1" } }, new Date("2027-01-03T13:30:00+09:00"), {}) !== null);
 }
 
 console.log(`final-check-auto: ${passed} ok / ${failed} NG`);

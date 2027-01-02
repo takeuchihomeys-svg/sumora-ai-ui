@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync, m
 import { join, dirname } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 // 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
-import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
+import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, finalCheckWhenOf, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
 // 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない控え・後の関所・待ちの長さ・作業ツリーを揃える・比べられなかった物の積み直し・最後の確かめの結果を 7日読む
 import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, finalCheckLedgerPath, readFinalCheckLedger, finalCheckLabelSeen, refusalForLabelSince,
   finalCheckRerunOf, finalCheckHoldWhy, finalCheckAlignDecision, finalCheckResultUsable, switchCodeFilesOf, prependLedgerLines, finalCheckLabelOf,
@@ -410,14 +410,16 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
         if (fin0.plans.length) console.log(`  本番のブレインの送り先: ${brain === "openai" ? "OpenAI＝依頼に EXAM_BRAIN_PROVIDER=openai（関所が試験の OpenAI の晩の上限 $10 に入れて数える）" : brain === "claude" ? "Claude＝印なし（Claude と DeepSeek の晩の上限で数える）" : "読めない＝積まない"}｜${brainLine.slice(0, 160)}`);
         if (rerun.size) console.log(`  比べられなかった最後の確かめ（積み直しの候補・2本まで）: ${[...rerun].map(([sw, v]) => `${sw}（${v}）`).join("・")}`);
         for (const s of fin.skips) console.log(`  ・ ${s.switch}: 積まない（${s.why}）`);
-        const nb = tonightJst22Iso(Date.now());
+        // 流す時刻（統括役 01/02 の続き②・KB 612ac823）: 送り先が OpenAI の朝の回は今日の昼 12時から1本ずつ（その日の晩の上限に数える）・ほかは今晩 22時から
+        const when = brain === "unknown" ? null : finalCheckWhenOf({ nowMs: Date.now(), brain, env: process.env });
+        if (when && fin.plans.length) console.log(`  流す時刻: ${when.why}`);
         const qa = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
         const frameSec = Number(arg("frame-sec", String(FINAL_CHECK_FRAME_SEC_DEFAULT))) || FINAL_CHECK_FRAME_SEC_DEFAULT;
         // ④ 積む前に作業ツリーを揃える（--add の関所「作業ツリーが origin/main より古い」で断られないように・試験の最中と対の後ろが待つ時はしない）
         if (finMode === "on" && fin.plans.length && brain !== "unknown") { const al = alignBeforeFinalChecks(process.cwd()); if (al) console.log(`  ${al}`); }
         for (const p of fin.plans) {
-          if (brain === "unknown") break; // 上で積む案を外している（型のための守り）
-          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: nb, brain });
+          if (brain === "unknown" || !when) break; // 上で積む案を外している（型のための守り）
+          const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: when.notBeforeIso, night: when.night, brain });
           if (finMode === "shadow") { console.log(`  ◇ ${p.switch}: 積む案 ${p.label}（${p.why}）`); continue; }
           const to = finalCheckAddTimeoutMs({ frameSec, startedMs: T0, nowMs: Date.now() });
           if (to == null) { finOut.push({ switch: p.switch, label: p.label, kind: "deferred", why: `この回の時間の枠（${frameSec}秒）の残りが足りない＝次の回へ`, sec: null }); console.log(`  ⚠ ${p.switch}: 後回し ${p.label}（この回の時間の枠 ${frameSec}秒の残りが足りない＝次の回へ）`); continue; }
@@ -431,7 +433,7 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
           const out = finalCheckAddOutcomeOf({ plan: p, status: ra.status, timedOut, stdout: String(ra.stdout ?? ""), stderr: String(ra.stderr ?? ""), sec, queuedFile: seen, refusal });
           finOut.push(out);
           if (out.kind === "queued") finQueued.push(p.label); else finRefused.push(p.label);
-          console.log(`  ${out.kind === "queued" ? "◎" : "⚠"} ${p.switch}: ${FINAL_CHECK_KIND_JA[out.kind]} ${p.label}（${out.why}・--add ${sec}秒${timedOut ? `・待ち ${Math.round(to / 1000)}秒で打ち切り` : ""}${out.kind === "queued" ? `・${p.only.length}問・今晩 22時から・${p.why}` : ""}）`);
+          console.log(`  ${out.kind === "queued" ? "◎" : "⚠"} ${p.switch}: ${FINAL_CHECK_KIND_JA[out.kind]} ${p.label}（${out.why}・--add ${sec}秒${timedOut ? `・待ち ${Math.round(to / 1000)}秒で打ち切り` : ""}${out.kind === "queued" ? `・${p.only.length}問・${when.night ? "今晩 22時から" : "今日の昼 12時から1本ずつ"}・${p.why}` : ""}）`);
         }
         // 控え（名前・日・回数・訳・次に積み直す日）: 積んだ物と列・済みにある物は消す・後回しと止めた物は残す・判定から外れた物は閉じる（積む回だけ書く）
         if (finMode === "on") {
@@ -458,7 +460,7 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
         }
         // 見張りの1行（記録だけ）: 積んだ・断られた・積まない訳の数と、1本ずつの結果（種類・訳・--add の秒）と控えの数（流れの点検と朝の1枚が同じ行を読める）
         const { error: fe } = await sb.from("quality_daily").upsert({ day, metric: "auto_final_check_queue", scope: "all", value: finQueued.length, n: fin.plans.length + fin.skips.length,
-          detail: { mode: finMode, brain, frameSec, queued: finQueued, refused: finRefused, outcomes: finOut.map((x) => ({ switch: x.switch, label: x.label, kind: x.kind, why: x.why.slice(0, 160), sec: x.sec })),
+          detail: { mode: finMode, brain, frameSec, when: when ? { night: when.night, notBefore: when.notBeforeIso } : null, queued: finQueued, refused: finRefused, outcomes: finOut.map((x) => ({ switch: x.switch, label: x.label, kind: x.kind, why: x.why.slice(0, 160), sec: x.sec })),
             ledger: finLedgerLine, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only, ...(p.retry ? { retry: p.retry } : {}), ...(p.rerun ? { rerun: p.rerun } : {}) })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059／作業員W2 01/02）" }, { onConflict: "day,metric,scope" });
         if (fe) console.log(`  最後の確かめの1行を書けない（${fe.message}）`);
       } catch (e) { console.log(`  最後の確かめを積めない（#2059: ${e instanceof Error ? e.message : String(e)}）`); }

@@ -114,10 +114,10 @@ export function finalCheckBrainRouteOf(prodOpenai: boolean | null | undefined): 
 }
 
 /** 積む引数（人と同じ exam-conductor --add・積む前の関所をそのまま通る）。夜だけ・JST 22時から・1回・stage brain・上限 $0.6・本番のブレインが OpenAI なら OpenAI の印 */
-export function finalCheckAddArgv(p: FinalCheckPlan, o: { cwd: string; notBeforeIso: string; capUsd?: number; brain: Exclude<FinalCheckBrainRoute, "unknown"> }): string[] {
+export function finalCheckAddArgv(p: FinalCheckPlan, o: { cwd: string; notBeforeIso: string; capUsd?: number; brain: Exclude<FinalCheckBrainRoute, "unknown">; /** 既定 true（夜だけ）・昼に流す時だけ false（finalCheckWhenOf） */ night?: boolean }): string[] {
   const env = [`${p.switch}=on`, "LLM_TEST_FINAL_CLAUDE=1", ...(p.env ?? []), ...(o.brain === "openai" ? ["EXAM_BRAIN_PROVIDER=openai"] : [])].join(",");
   return ["scripts/exam-conductor.ts", "--add", `--label=${p.label}`, "--owner=統括役（自動・#2059）", `--switch=${p.switch}`, `--cwd=${o.cwd}`,
-    `--only=${p.only.join(",")}`, "--stage=brain", "--repeat=1", "--night", `--cap-usd=${o.capUsd ?? FINAL_CHECK_LIMITS.capUsd}`,
+    `--only=${p.only.join(",")}`, "--stage=brain", "--repeat=1", ...(o.night === false ? [] : ["--night"]), `--cap-usd=${o.capUsd ?? FINAL_CHECK_LIMITS.capUsd}`,
     `--not-before=${o.notBeforeIso}`, `--env=${env}`, "--notify=main"];
 }
 
@@ -126,6 +126,27 @@ export function tonightJst22Iso(nowMs: number): string {
   const jst = new Date(nowMs + 9 * 3_600_000);
   const d = jst.toISOString().slice(0, 10);
   return new Date(`${d}T22:00:00+09:00`).toISOString();
+}
+
+/**
+ * 2027-01-02 作業員W2（統括役 01/02 の続き②・KB 612ac823「OpenAI の試験は昼も1本ずつ可」）: 最後の確かめを流す時刻（純）。
+ *   ① 形: 分かれ道（本番のブレインの送り先が OpenAI の朝の回 → 今日の昼 12時から／ほか → 今晩 22時から）→ 同じ --add・同じ関所に合流
+ *   ② 前提: 係の昼の関所（exam-conductor-core.examDayHoldWhy）は EXAM_BRAIN_PROVIDER=openai の依頼を昼も流す・昼は1本ずつ（maxExamsNow）・混雑の時間は待つ（cheapNow）。
+ *      試験の OpenAI の晩の上限は晩の鍵（exam-night-jobs.nightKeyOf＝JST 12時で切り替わる）ごと＝12時からの依頼はその日の晩と同じ上限に数える（新しい上限は作らない）。
+ *      12時より前に流すと前の晩の鍵（朝にはほぼ使い切り）に数えられる＝12時から。Claude の送り先は昼に流さない（昼は OpenAI の試験だけ）
+ *   ③ 入れ物: この純関数が時刻と --night の有無を決める → audit-night-results が finalCheckAddArgv に渡す（係の関所は今のまま）
+ *   ④ 言い直し: 本番のブレインが OpenAI なら、朝の回に積む最後の確かめは今日の昼 12時から1本ずつ流し、その日の晩の上限に数える。晩の回と Claude の時は今まで通り今晩 22時から。
+ *   止める FINAL_CHECK_DAY=off（全部 今晩 22時から）
+ */
+export type FinalCheckWhen = { notBeforeIso: string; night: boolean; why: string };
+export function finalCheckWhenOf(o: { nowMs: number; brain: Exclude<FinalCheckBrainRoute, "unknown">; env: Record<string, string | undefined> }): FinalCheckWhen {
+  const tonight = { notBeforeIso: tonightJst22Iso(o.nowMs), night: true };
+  if ((o.env.FINAL_CHECK_DAY ?? "").trim().toLowerCase() === "off") return { ...tonight, why: "FINAL_CHECK_DAY=off＝今晩 22時から" };
+  if (o.brain !== "openai") return { ...tonight, why: "送り先が Claude＝今晩 22時から（昼に流すのは OpenAI の試験だけ）" };
+  const jst = new Date(o.nowMs + 9 * 3_600_000);
+  if (jst.getUTCHours() >= 12) return { ...tonight, why: "昼 12時より後の回＝今晩 22時から" };
+  return { notBeforeIso: new Date(`${jst.toISOString().slice(0, 10)}T12:00:00+09:00`).toISOString(), night: false,
+    why: "送り先が OpenAI の朝の回＝今日の昼 12時から1本ずつ（KB 612ac823・その日の晩の OpenAI の上限に数える・止める FINAL_CHECK_DAY=off）" };
 }
 
 /** 済みの依頼のファイル名の頭（2026-12-28T08-11-36-762Z-<label>.json）の日付が sinceMs の日より前なら読まない（済みは 4,600本ある・12/29） */
