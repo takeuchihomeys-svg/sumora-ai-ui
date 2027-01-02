@@ -1,7 +1,7 @@
 // 実行: npx tsx scripts/lib/__tests__/exit-plan.test.ts
 // 2027-01-02 統括役（#2253・KB 180ef0ef・出口の鎖 c）: 作ったまま off の1本ごとに次の手が1つ・今夜試す物は外れに効く順・どの分かれ道にも行き先がある
 import assert from "node:assert/strict";
-import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_NEXT, EXIT_PRIORITY, exitAddArgv, exitBaseRateOf, exitGatesOf, exitHistOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitProblemsOf, exitRowOf, exitScoreOf, exitStackedOf, planExit, type ExitHist, type ExitOne, type ExitProblem, type ExitSwitch } from "../exit-plan";
+import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_NEXT, EXIT_PRIORITY, exitAddArgv, exitCapUsdOf, exitBaseRateOf, exitGatesOf, exitHistOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitProblemsOf, exitRowOf, exitScoreOf, exitStackedOf, planExit, type ExitHist, type ExitOne, type ExitProblem, type ExitSwitch } from "../exit-plan";
 import { mergeOneResults, oneGroupsOf, type OneProblem, type OneResult } from "../one-only";
 import { splitCmdArgs } from "../exam-plan";
 
@@ -139,6 +139,11 @@ t("印が一度も立たない物は流さずに「届かない」へ・1晩だ�
   assert.match(String(never), /2晩・2問/); assert.equal(exitNeverFiredOf({ verdict: "届いていない", nights: ["a"], seen: [] }), null); assert.equal(exitNeverFiredOf({ verdict: "印なし", nights: ["a", "b"], seen: [] }), null); assert.equal(exitNeverFiredOf(undefined), null);
   assert.equal(exitRowOf(sw("A", { neverFired: never }), PROBS, O).code, "reach_fix"); assert.equal(exitRowOf(sw("A", { neverFired: never, offParents: ["P"] }), PROBS, O).code, "parent_first");
   assert.equal(exitRowOf(sw("A", { neverFired: never, one: one({ effect: ["q101"] }) }), PROBS, O).code, "wait_final");
+});
+t("1組の上限の額: 触れた問題は1・触れない問題は0.6で見積もる・下と上の線の中（試験のブレインが問題を入れ替えた後も同じ数え方）", () => {
+  const ids = Array.from({ length: 14 }, (_, i) => `q${i}`), all = new Set(ids);
+  assert.ok(exitCapUsdOf(ids, all, () => true) > exitCapUsdOf(ids, new Set(), () => true)); assert.ok(exitCapUsdOf(ids, all, () => true) >= exitCapUsdOf(ids, all, () => false));
+  assert.equal(exitCapUsdOf([], all, () => true), EXIT_LIMITS.minUsd); assert.equal(exitCapUsdOf(Array.from({ length: 90 }, (_, i) => `q${i}`), new Set(), () => true), EXIT_LIMITS.maxUsd);
 });
 t("優先は既定と同じ（夜の基準 8・9 より先）", () => { assert.ok(EXIT_PRIORITY < 8); assert.ok(exitAddArgv({ sw: "A", ids: ["q1"], capUsd: 0.5, nearPrep: false }, { cwd: "x", label: "l", mainLabel: "m" }).includes(`--priority=${EXIT_PRIORITY}`)); });
 console.log(`exit-plan: ${n}本 OK`);

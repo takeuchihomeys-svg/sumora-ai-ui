@@ -63,7 +63,8 @@ export const PICK_RULES = `あなたは「試験のブレイン」です。不�
    - 読み違い … 材料はあったのに別の意味に取った
    - 決まりの上書き … AI の判断の言葉は正しいのに、後ろの決まりが別の一手に替えた（判断の言葉と最後の答えを比べる。ただし1番に2回呼ぶので、違う時は「2回目の読みが替えた」事もある）
    - 枝が無い … その場面の分かれ道が地図に無い
-   - 書く文 … 一手は合っていて文だけが違う
+   - 書く文 … 一手は合っていて文だけが違う（約束を書き足した・書き落とした・事実の違い）
+   - 数え方 … 意味は竹内さんと同じなのに、言葉の違いで外れに数えられている（この時 picks と build は書かない）
 3. 竹内さんならどう考えるかを1行で書く（下の考えと決めを根拠に）。
 4. 候補のスイッチの説明を読み、2 の段をじかに変える物だけを選ぶ（多くて3つ・無ければ選ばない）。「今夜は試せない」物でも、直るなら名を書く（止まっている訳を外す順が決まる）。
 5. 見込み p（0〜1）は「この番が試験で当たりに変わる見込み」。付け方:
@@ -75,7 +76,7 @@ export const PICK_RULES = `あなたは「試験のブレイン」です。不�
 6. 候補で直らない（一番の p が 0.3 より小さい）なら、何を作れば直るかを build に書く。その1番だけの指示を足すのでなく、同じ型の番が全部直る根（材料・読み・枝・決まりを外す・文の型）で書く。
 【守る事】竹内さんの決めに反する直し方は書かない。分からない時は p を下げる（当てずっぽうの高い p は、試験のお金をむだにする）。根拠 refs は、この番の材料に出てくる id だけを書く。お客様の名前・電話・住所は書かない。
 【答え】JSON だけを返す（前後に文を付けない）:
-{"why":"外れた訳（60字まで）","layer":"届いていない|読み違い|決まりの上書き|枝が無い|書く文|正解が揺れる","think":"竹内さんならどう考えるか（80字まで）","picks":[{"sw":"スイッチの名","p":0.35,"how":"どの段がどう変わって直るか（60字まで）"}],"refs":[{"kind":"kb|thought|aix|turn|exam","id":"材料にある id"}],"build":{"what":"何を作れば直るか（100字まで）","where":"どの部品・どの段か（40字まで）"}}
+{"why":"外れた訳（60字まで）","layer":"届いていない|読み違い|決まりの上書き|枝が無い|書く文|数え方|正解が揺れる","think":"竹内さんならどう考えるか（80字まで）","picks":[{"sw":"スイッチの名","p":0.35,"how":"どの段がどう変わって直るか（60字まで）"}],"refs":[{"kind":"kb|thought|aix|turn|exam","id":"材料にある id"}],"build":{"what":"何を作れば直るか（100字まで）","where":"どの部品・どの段か（40字まで）"}}
 build が要らない時は null。picks が無い時は []。`;
 
 export type HeadInput = {
@@ -108,7 +109,8 @@ export function buildHead(h: HeadInput): { text: string; hash: string; sections:
 
 // ─── 後ろ＝外れ1番ごと（RAG） ──────────────────────────
 export type PickProblem = { id: string; scene: string; customer: string; gold: string; accept: readonly string[]; mustNot?: readonly string[]; /** 正解の元の決め */ decisions?: readonly string[] };
-export type AiSide = { first: string; last: string; code: string; read?: string } | null;
+/** first＝ブレインの判断の言葉・last＝決まりを通した後の一手と書いた文・code＝ブレインの道・judged＝毎晩の表の数え方の道（書いた文の約束まで見る） */
+export type AiSide = { first: string; last: string; code: string; judged?: string; read?: string } | null;
 export type TailInput = {
   problem: PickProblem; turn: string | null; state: string; cells: string; /** 外れの層の控えの字（本番の番だけ） */ layer?: string | null;
   ai: AiSide; /** 全部 on の時の答え */ onAi?: AiSide; /** この番で印が立ったスイッチ（候補だけ・ほかの問題で立った数の少ない順） */ fired: ReadonlyArray<{ sw: string; of: number }>;
@@ -116,7 +118,7 @@ export type TailInput = {
   st2?: { thoughts: ReadonlyArray<{ id: string; name: string; statement: string; sim: number }>; likeTurns: ReadonlyArray<{ ref: string; when: string; gist: string; did: string; after: string | null; sim: number }> } | null;
   aixKeys: readonly string[]; like: ReadonlyArray<{ id: string; scene: string; cells: string; accept: readonly string[] }>;
 };
-const aiLine = (a: AiSide): string => (a ? `最後の答え: ${clip(a.last, 280)}（道 ${a.code}）／判断の言葉: ${clip(a.first, 260)}${a.read ? `／AI の読み: ${clip(a.read, 260)}` : ""}` : "記録なし");
+const aiLine = (a: AiSide): string => (a ? `最後の答え: ${clip(a.last, 420)}（ブレインの道 ${a.code}${a.judged && a.judged !== a.code ? `・文まで見た道 ${a.judged}` : ""}）／判断の言葉: ${clip(a.first, 240)}${a.read ? `／AI の読み: ${clip(a.read, 260)}` : ""}` : "記録なし");
 /** 後ろを組む（純関数）。refs に書いてよい id の集まりも返す（ここに無い id は捨てる） */
 export function buildTail(t: TailInput): { text: string; refs: Set<string> } {
   const refs = new Set<string>(), use = (kind: PickRefKind, id: string) => { refs.add(`${kind}:${id}`); return id; };

@@ -42,7 +42,10 @@ function stageOf(p: Prob): "brain" | "draft" {
 (async () => {
   if (flag("index")) {
     const ps = problems();
-    await buildIndex(sb, ps as never, { stageOf: stageOf as never, cassetteDir: DEFAULT_CASSETTE_DIR, relink: flag("relink") });
+    const st = await buildIndex(sb, ps as never, { stageOf: stageOf as never, cassetteDir: DEFAULT_CASSETTE_DIR, relink: flag("relink") });
+    // 2027-01-02 統括役: 表に書けないまま 0 で終わり、12/26〜01/01 の問題が目録に無いのに見張り（exam-thinking-canon の晩の台本）が緑だった → 書けない物があれば 3 で終わる
+    const why = [st.failed.length ? `表に書けない ${st.failed.length}（${st.failed.slice(0, 8).join("・")}）` : "", flag("need-db") && st.store !== "db" ? "表でなく手元に書いた（鍵か表が無い）" : ""].filter(Boolean);
+    if (why.length) { console.error(`目録の抜け: ${why.join("・")}`); process.exitCode = 3; }
     return;
   }
   if (flag("select")) {
