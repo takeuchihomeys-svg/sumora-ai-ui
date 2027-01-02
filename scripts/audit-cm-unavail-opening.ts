@@ -39,10 +39,10 @@ async function main() {
   for (const key of Object.keys(t).sort()) {
     const x = t[key];
     const types = OPENING_TYPES.filter((k) => x.byType[k]).map((k) => `${k} ${x.byType[k]}`).join("・");
-    console.log(`- ${key}: ${x.n}件（${types}）・生成と同じ型 ${x.sameAsGen}/${x.withGen}・名前が押した物件と合う ${x.nameMatchesPress}/${x.nameWithPress}・直した ${x.edited}/${x.editedKnown}・生成の文で代えた ${x.fromGenerated}`);
+    console.log(`- ${key}: ${x.n}件（${types}）・生成と同じ型 ${x.sameAsGen}/${x.withGen}・名前が押した物件と合う ${x.nameMatchesPress}/${x.nameWithPress}・直した ${x.edited}/${x.editedKnown}・生成の文で代えた ${x.fromGenerated}・前置き（お待たせ等）のある通 ${x.preface}`);
   }
   console.log(`判断の材料: ${v.verdict}（${v.why}）`);
-  if (OUT) writeFileSync(OUT, JSON.stringify({ at: new Date().toISOString(), since: SINCE, presses: presses.length, tally: t, verdict: v, cases: cases.map((c) => ({ conv8: c.conv8, at: c.at, writer: c.writer, sentType: c.sentType, sentFrom: c.sentFrom, genType: c.genType, nameMatchesPress: c.nameMatchesPress, wasEdited: c.wasEdited })) }, null, 1));
+  if (OUT) writeFileSync(OUT, JSON.stringify({ at: new Date().toISOString(), since: SINCE, presses: presses.length, tally: t, verdict: v, cases: cases.map((c) => ({ conv8: c.conv8, at: c.at, writer: c.writer, sentType: c.sentType, sentFrom: c.sentFrom, genType: c.genType, nameMatchesPress: c.nameMatchesPress, wasEdited: c.wasEdited, preface: c.preface })) }, null, 1));
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
