@@ -154,7 +154,9 @@ const GOLD: St2Problem[] = [
     t("立っている AIX: その番の時刻で切る（番より前に閉じた・番の20秒の内に作られた物は入れない・番より後に閉じた物は入れる）・新しい順", (a.aix?.items ?? []).map((x) => `${x.type}:${x.sinceMin}`).join(",") === "meeting_place:120,estimate_sheet:180", a.aix);
     t("立っている AIX: 直前のこちらの返信の約束の種類（会話の文から）", JSON.stringify(a.aix?.promise) === JSON.stringify(["2段:check"]));
     t("立っている AIX: 記録のある時期の番で立っていない番は「無し」（null でない）・別の会話の物は入れない", b.aix !== null && b.aix?.items.length === 0 && JSON.stringify(b.aix?.promise) === "[]");
-    t("立っている AIX の読み: 問題の会話だけ（id の束ごとに limit）・記録の始まりは1行", f.reads.filter((r) => r.table === "aix_action_items").length === 2 && f.reads.filter((r) => r.table === "aix_action_items").every((r) => r.desc.includes("limit")) && stat.aixRecordStart === "2026-09-12T06:01:00Z" && stat.aixRows === 4, stat);
+    const aixReads = f.reads.filter((r) => r.table === "aix_action_items");
+    t("立っている AIX の読み: 問題の会話だけ（会話の束ごとに range で頁＝1,000行で切れない）・記録の始まりは1行（limit）", aixReads.length === 2 && aixReads[0].desc.includes("in.conversation_id") && aixReads[0].desc.includes("range") && !aixReads[0].desc.includes("limit")
+      && aixReads[1].desc.includes("limit") && stat.aixRecordStart === "2026-09-12T06:01:00Z" && stat.aixRows === 4, { reads: aixReads, stat });
     const line = brainLoadLine(stat);
     t("1行: 数だけ（結べた・近い番・近い決め・外した数・立っている AIX の行）", line.includes("結べた 1") && line.includes("結べない 1") && line.includes("外した 1") && line.includes("立っている AIX の行 2問（立っている物あり 1・無し 1）・記録の前で出さない 0"), line);
   }

@@ -230,12 +230,18 @@ export async function loadBrainTails(sb: SupabaseClient, problems: ReadonlyArray
   // 立っている AIX（AIX要対応の記録 aix_action_items・問題の会話だけ）と記録の始まり（その前の番は行を出さない）
   const convs = [...new Set(problems.map((p) => lc(p.conv)).filter((c) => UUID_RE.test(c)))];
   const aixByConv = new Map<string, St2AixItemRow[]>();
-  for (const r of await inChunks<St2AixItemRow & { conversation_id: string | null }>(convs, CHUNK, (c) => sb.from("aix_action_items").select("conversation_id, action, check_pattern, status, created_at, done_at, updated_at").in("conversation_id", c as string[]).limit(5000))) {
-    const k = lc(r.conversation_id);
-    if (!k) continue;
-    const a = aixByConv.get(k) ?? [];
-    a.push(r);
-    aixByConv.set(k, a);
+  // 会話の束ごとに range で頁を読む（1,000行切れ＝limit の数を大きくしても 1,000 で切れる・supabase-limit-guard の名簿を増やさない）
+  for (let i = 0; i < convs.length; i += CHUNK) {
+    const c = convs.slice(i, i + CHUNK);
+    const q = await readRowsUpTo<St2AixItemRow & { conversation_id: string | null }>((a, b) => sb.from("aix_action_items").select("conversation_id, action, check_pattern, status, created_at, done_at, updated_at").in("conversation_id", c).order("id").range(a, b), READ_MAX, true);
+    if (q.error) throw new Error(`aix_action_items: ${q.error.message}`);
+    for (const r of q.data) {
+      const k = lc(r.conversation_id);
+      if (!k) continue;
+      const a = aixByConv.get(k) ?? [];
+      a.push(r);
+      aixByConv.set(k, a);
+    }
   }
   const firstQ = await sb.from("aix_action_items").select("created_at").order("created_at", { ascending: true }).limit(1);
   if (firstQ.error) throw new Error(`aix_action_items（記録の始まり）: ${firstQ.error.message}`);
