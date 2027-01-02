@@ -38,7 +38,7 @@ import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
 import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
 import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; // 2026-12-24 W2（#1648）
-import { exitChainFlowRows, type ExitChainFacts } from "./exit-chain-watch"; // 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数（作ったまま off → 試験 → 自動で on）
+import { exitChainFlowRows, EXAM_BRAIN_FROM_NIGHT, type ExitChainFacts } from "./exit-chain-watch"; // 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数（作ったまま off → 試験 → 自動で on）
 import { missLearnFlowRows, type MissLearnFacts } from "./miss-learn-loop"; // 2027-01-02 作業員W1（#2293・KB 599027c6）: 外れから学ぶ輪の手ごとに前の晩に動いたか
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
 import { nightChainVerdict, NIGHT_CHAIN_LINE_MIN, type ChainTimesRow } from "./night-chain-times"; // 2027-01-02 作業員W2: 晩の鎖の試験を待たせる部分の分
@@ -346,8 +346,9 @@ export type FlowFacts = {
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
 export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number; openaiUsd?: number | null }> };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
-export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[]; writeRefused?: string[] };
+export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[]; writeRefused?: string[]; mustPass?: MustPassOut[] };
 // writeRefused（任意・2027-01-02 作業員W1 #2282）: DB の表の決まり（CHECK・NOT NULL・列が無い 等）に書き込みを断られて落ちた台本の名。failed に入り、otherFailed には入れない
+// mustPass（任意・2027-01-02 作業員W2・統括役の決め ア）: 必ず通る段（NIGHT_MUST_PASS）ごとの出力の名と終わりの番号（出力が無ければ name・code が null・mustPassOf）
 /**
  * 表の決まりに断られた書き込みの文（純関数の材料）。2027-01-02 作業員W1（#2282・統括役の頼み ③「晩の費用0の仕事が落ちた時に朝の流れの点検で赤になるか」）:
  *   01/01 の晩、audit-miss-layer と audit-exam-writer-match が quality_daily_scope_chk に断られて落ちたが、落ち 3本（4本以下）で緑のままだった。
@@ -369,6 +370,43 @@ export type NightChainFact = { expected: number; have: number; missing: string[]
 // tail（任意・2026-12-29 統括役）: missing のうち、鎖の順で最後に出力のある台本より後ろの物（鎖が止まった所から先）。途中の抜けは入れない
 /** 晩の鎖が途中で止まったと見る、最後の出力からの間（1本の上限は最長 48分＋DB の区切り待ち 10分＝これより長く黙る鎖は止まっている） */
 export const NIGHT_CHAIN_STALL_MIN = 90;
+/** 2027-01-02 作業員W2（統括役 01/02 18時台の決め ア・台帳 #2233・KB cb9a0410・56470b45「試験用のブレインをちゃんと使うのは絶対」）: 晩の鎖の必ず通る段（出力の名の頭・鎖の順）。
+ *  試験のブレインの入力（問題の目録とつなぎ・外れの層）と読み（控え exam-brain/pick-<晩>.json）。前は落ち 4本までは緑で、落ちた名は緑の行の文の中だけ
+ *  （絶対に見る物は緑の行を「- 緑 N: ids」に畳む＝朝に見えない。exam-rag の「表に書けない」の終わり 3 は otherFailed に入るだけ）。
+ *  1本でも通っていなければ night_zero_cost_jobs が赤: 出力の終わりの番号が 0 でない／鎖の後ろの段は流れたのに出力が無い（途中の抜け）／晩の名簿に無い（スイッチで外したか名を変えた）。
+ *  鎖の後ろがまだ流れていない物（tail）は今までの止まりの判定に任せる（流している途中は緑）。名を変えたら exam-brain-wiring の試験（関所）が止める */
+export const NIGHT_MUST_PASS: ReadonlyArray<{ base: string; ja: string }> = [
+  { base: "exam-rag", ja: "試験の問題の目録とつなぎ" },
+  { base: "audit-miss-layer", ja: "外れの層と連携の切れ目" },
+  { base: "exam-pick", ja: "試験のブレインの読み" },
+];
+/** この晩から見る（前の晩の事実は今まで通り）＝試験のブレインを始めた晩（exit-chain-watch の EXAM_BRAIN_FROM_NIGHT・束がずれたらそこを1行ずらす） */
+export const NIGHT_MUST_PASS_FROM = EXAM_BRAIN_FROM_NIGHT;
+export type MustPassOut = { base: string; ja: string; name: string | null; code: string | null };
+/** 出力の名が必ず通る段の物か（同じ台本の2回目は -2・朝の回の -morning は入れない）。純関数 */
+export const isMustPassName = (base: string, name: string): boolean => name === base || (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)));
+/** 必ず通る段ごとの出力の名と終わりの番号（純関数・codes は出力の名→終わりの番号）。同じ台本が2回あれば落ちた方を出す */
+export function mustPassOf(codes: ReadonlyMap<string, string>): MustPassOut[] {
+  return NIGHT_MUST_PASS.map((p) => {
+    const hits = [...codes.entries()].filter(([name]) => isMustPassName(p.base, name));
+    const one = hits.find(([, c]) => c !== "0") ?? hits[0];
+    return { base: p.base, ja: p.ja, name: one ? one[0] : null, code: one ? one[1] : null };
+  });
+}
+/** 必ず通る段のうち通っていない物の短い文（純関数）。名簿（chain）の無い事実は、出力の無い物を数えない（流している途中と見分けられない）。
+ *  鎖の後ろがまだ流れていない物（tail・前の形で tail が無ければ無い物の全部）は止まりの判定に任せる */
+export function mustPassBreaks(n: { mustPass?: MustPassOut[]; chain?: NightChainFact | null }): string[] {
+  const out: string[] = [];
+  for (const p of n.mustPass ?? []) {
+    if (p.name != null) { if (p.code !== "0") out.push(`${p.ja}〔${p.name}・終わりの番号 ${p.code}〕`); continue; }
+    const c = n.chain;
+    if (!c || c.expected <= 0) continue;
+    const missing = c.missing.filter((x) => isMustPassName(p.base, x)), tail = c.tail ?? c.missing;
+    if (!missing.length) out.push(`${p.ja}〔${p.base}・晩の名簿に無い（スイッチで外したか名を変えた）〕`);
+    else if (missing.some((x) => !tail.includes(x))) out.push(`${p.ja}〔${missing[0]}・後ろの段は流れたのに出力が無い〕`);
+  }
+  return out;
+}
 /** 係の朝の1枚の印（conductor-marks/self-improve-last.json）。ok・tries が null＝12/23 までの古い形（流す前に付けた印・成否は分からない） */
 export type SelfImproveMarkFact = { day: string | null; ok: boolean | null; tries: number | null; status: number | null };
 export type SelfImproveFacts = { lastOkAt: string | null; failsSinceOk: number | null; mark: SelfImproveMarkFact | null };
@@ -435,10 +473,12 @@ export { recordOnlyOffFromSource } from "./record-only-switches";
  *  前の段の書き物が無い（ENOENT・「の JSON が要る」・「--from=… が要る」）は前が落ちた連鎖として別に数える（12/22 の晩: 116本中73本＝鍵 56・連鎖と公開の鍵の拒否が残り） */
 export function nightOutTally(files: ReadonlyArray<{ name: string; body: string }>): NightOutTally {
   const out: NightOutTally = { total: 0, failed: 0, keyFailed: 0, chainFailed: 0, otherFailed: [], writeRefused: [] };
+  const codes = new Map<string, string>();
   for (const f of files) {
     const m = f.body.match(/^# 終わりの番号: ([^・\r\n]*)・/m);
     if (!m) continue;
     out.total++;
+    codes.set(f.name, m[1].trim());
     if (m[1].trim() === "0") continue;
     out.failed++;
     if (/supabaseKey is required|SUPABASE_SERVICE_ROLE_KEY が(?:無い|未設定)|permission denied for (?:table|schema|relation)/.test(f.body)) out.keyFailed++;
@@ -446,6 +486,7 @@ export function nightOutTally(files: ReadonlyArray<{ name: string; body: string 
     else if (/ENOENT: no such file or directory|の JSON が要る|--from=.*が要る/.test(f.body)) out.chainFailed++;
     else out.otherFailed.push(f.name);
   }
+  out.mustPass = mustPassOf(codes);
   return out;
 }
 
@@ -1406,9 +1447,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   落ちても試験は止めない作りなので、係の記録（conductor.log）の「落ちた」を誰も数えていなかった。原因の型は出力の先頭の誤りで分ける（nightOutTally）
     id: "night_zero_cost_jobs",
     label: "晩の費用0の仕事（係が晩の初めに流す台本）が毎晩流れて、落ちていない",
-    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0・表の決まり（CHECK・列）に書き込みを断られた台本が0。鎖の名簿の台本が全部流れた（途中で止まっていない）",
+    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0・表の決まり（CHECK・列）に書き込みを断られた台本が0・必ず通る段（NIGHT_MUST_PASS＝試験の問題の目録とつなぎ exam-rag・外れの層 audit-miss-layer・試験のブレインの読み exam-pick・01/02 の晩から）は1本も落ちず抜けていない。鎖の名簿の台本が全部流れた（途中で止まっていない）",
     owner: "統括役",
-    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。表の決まりの断りの型（violates check constraint 等）は書く行の形（scope は app/lib/quality-daily-scope の QD_SCOPES だけ・列）を決まりに合わせ、本番の行と試験の行は別の組で書く（scripts/lib/quality-daily-write・01/02 #2282）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）。鎖が途中で止まった晩（係の起動し直し・係の落ち＝同じ晩は流し直さない作り）は、残りの台本だけを同じ引数・同じ出力の置き場で流し直す（9時まで・DB の読みの区切り待ちあり・12/28 朝の実物）。係の起動し直しは晩の鎖の途中でしない（conductor.log の「晩の費用0の仕事・」の最後の行と、名簿の残りを先に見る）",
+    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。表の決まりの断りの型（violates check constraint 等）は書く行の形（scope は app/lib/quality-daily-scope の QD_SCOPES だけ・列）を決まりに合わせ、本番の行と試験の行は別の組で書く（scripts/lib/quality-daily-write・01/02 #2282）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）。鎖が途中で止まった晩（係の起動し直し・係の落ち＝同じ晩は流し直さない作り）は、残りの台本だけを同じ引数・同じ出力の置き場で流し直す（9時まで・DB の読みの区切り待ちあり・12/28 朝の実物）。係の起動し直しは晩の鎖の途中でしない（conductor.log の「晩の費用0の仕事・」の最後の行と、名簿の残りを先に見る）。必ず通る段が通っていない: その段の出力（night-out/<晩>/<名>.txt）を型で読んで直す（目録とつなぎ・外れの層は費用0・試験のブレインの読みは費用ありで晩だけ＝出口の計画はその晩の控えで並べる）。名簿に無い: スイッチ（EXAM_NIGHT_RAG_INDEX=off 等）か名の変更を見る（名の変更は exam-brain-wiring の試験が止める）",
     judge: (f) => {
       const n = f.nightJobs;
       if (!n) return { state: "unknown", why: "晩の出力の置き場を読めなかった（このPCでない？）" };
@@ -1417,9 +1458,14 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       const expected = jh >= 23 ? jstDayOf(f.nowMs) : jstDayOf(f.nowMs - 24 * H);
       if (!n.night || n.night < expected) return { state: "bad", why: `${expected.slice(5)} の晩に流れていない（最後に流れたのは ${n.night ? n.night.slice(5) : "無し"} の晩）` };
       const wr = n.writeRefused ?? [];
-      if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・表の決まりの断り ${wr.length}${wr.length ? `: ${head(wr, 3)}` : ""}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）` };
+      // 2027-01-02 作業員W2（統括役 01/02 18時台の決め ア・NIGHT_MUST_PASS）: 必ず通る段（試験のブレインの入力と読み）は1本でも通っていなければ赤。
+      //   落ちの本数の線（4本）と鎖の止まりの赤の文にも添える。鎖の後ろがまだ流れていない物は止まりの判定に任せる（mustPassBreaks）
+      const mp = n.night >= NIGHT_MUST_PASS_FROM ? mustPassBreaks(n) : [];
+      const mpNote = mp.length ? `・必ず通る段が通っていない ${mp.length}本: ${head(mp, 3)}` : "";
+      const mpWhy = `${n.night.slice(5)} の晩 必ず通る段が通っていない ${mp.length}本（${head(mp, 3)}）＝その晩は試験のブレインの入力か読みが新しくならない（${n.total}本中 落ち ${n.failed}本）`;
+      if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・表の決まりの断り ${wr.length}${wr.length ? `: ${head(wr, 3)}` : ""}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）${mpNote}` };
       // 2027-01-02 作業員W1（#2282）: 表の決まりの断りは1本でも赤（次の晩も同じ所で落ち、その台本の物差しの行は増えない＝NIGHT_WRITE_REFUSED_RE の注）
-      if (wr.length) return { state: "bad", why: `${n.night.slice(5)} の晩 表の決まりに書き込みを断られた台本 ${wr.length}本（${head(wr, 4)}）＝直すまで毎晩同じ所で落ち、物差しの行は1行も増えない（${n.total}本中 落ち ${n.failed}本）` };
+      if (wr.length) return { state: "bad", why: `${n.night.slice(5)} の晩 表の決まりに書き込みを断られた台本 ${wr.length}本（${head(wr, 4)}）＝直すまで毎晩同じ所で落ち、物差しの行は1行も増えない（${n.total}本中 落ち ${n.failed}本）${mpNote}` };
       // 2026-12-28 統括役（12/27 の晩の実物）: 出力のある台本だけ数えると、鎖が途中で止まった晩も「落ち 1本＝緑」になる。名簿と並べ、最後の出力から 90分を過ぎて足りなければ赤
       const c = n.chain;
       if (c && c.expected > 0 && c.have < c.expected) {
@@ -1433,11 +1479,14 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
         const quietMin = c.lastAtMs == null ? null : Math.round((f.nowMs - c.lastAtMs) / 60_000);
         const lastAt = c.lastAtMs == null ? "無し" : new Date(c.lastAtMs + 9 * H).toISOString().slice(11, 16);
         if (tail.length > 0) {
-          if (quietMin == null || quietMin >= NIGHT_CHAIN_STALL_MIN) return { state: "bad", why: `${n.night.slice(5)} の晩の鎖が途中で止まった（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・流れていない ${tail.length}本: ${head(tail, 4)}${gapNote}）＝同じ晩は流し直さない作り（係の起動し直し・係の落ちで切れる）` };
+          if (quietMin == null || quietMin >= NIGHT_CHAIN_STALL_MIN) return { state: "bad", why: `${n.night.slice(5)} の晩の鎖が途中で止まった（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・流れていない ${tail.length}本: ${head(tail, 4)}${gapNote}）＝同じ晩は流し直さない作り（係の起動し直し・係の落ちで切れる）${mpNote}` };
+          if (mp.length) return { state: "bad", why: mpWhy };
           return { state: "ok", why: `${n.night.slice(5)} の晩の鎖を流している途中（名簿 ${c.expected}本中 ${c.have}本・最後の出力 ${lastAt}・${quietMin}分前）・落ち ${n.failed}本${gapNote}` };
         }
+        if (mp.length) return { state: "bad", why: mpWhy };
         return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本・鎖は最後まで流れた（名簿 ${c.expected}本中 ${c.have}本${gapNote}）${n.otherFailed.length ? `（落ち: ${head(n.otherFailed, 3)}）` : ""}` };
       }
+      if (mp.length) return { state: "bad", why: mpWhy };
       return { state: "ok", why: `${n.night.slice(5)} の晩 ${n.total}本中 落ち ${n.failed}本${n.otherFailed.length ? `（${head(n.otherFailed, 3)}）` : ""}` };
     },
   },
@@ -2150,8 +2199,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   その間に材料の印の無い既定 off のスイッチが10本入り、試験で届きを測れないまま off に溜まった。main への push ごとに GitHub Actions
     //   （.github/workflows/gate-tests.yml）が3本を流して gate-result/main の枝に結果を置き、この行がそれを読む
     id: "gate_tests_green",
-    label: "関所の試験（段階の名簿・段階で読む・材料の印・中心の材料の印の書き込み・正規表現の \\ 抜けの5本）が今の main で緑（main への push ごとに GitHub Actions で流す）",
-    must: "今の main の版で5本とも ok（gate-tests.yml の for の名簿・12/24 に core-material-marks を4本目に・同日 regex-lost-backslash を5本目に）。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）",
+    label: `関所の試験（段階の名簿・段階で読む・材料の印・中心の材料の印の書き込み・正規表現の \\ 抜け・試験のブレインのつなぎの${GATE_TESTS.length}本）が今の main で緑（main への push ごとに GitHub Actions で流す）`,
+    must: `今の main の版で${GATE_TESTS.length}本とも ok（gate-tests.yml の for の名簿・12/24 に core-material-marks を4本目に・同日 regex-lost-backslash を5本目に・01/02 に exam-brain-wiring を6本目に）。結果の版が今の main より古いまま1時間を超えない（超えたら gate-tests が動いていない）`,
     owner: "統括役",
     next: "ng: 落ちた試験を手元で流して（npx tsx <試験>）直し、tsc-remote 0 の後に合流する。新しいスイッチなら名簿（STAGED_SWITCHES）・段階で読む口（stagedOn／stagedOnGlobal）・材料の印（SWITCH_TARGET_MARK か理由つきの MARK_EXEMPT）を足す／古い・無い: GitHub の Actions で gate-tests が動いたか見る",
     judge: (f) => {
@@ -2438,7 +2487,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   changed-tests は木の全部を見る関所を選ばない。12/29 の W2 の試験ファイルの (s?key) が作業員と統括役の合流の前の changed-tests（80本 OK）をすり抜け、
     //   今朝の束 e8f1521f8 で main に入ってから regex-lost-backslash で落ちた（直しは 3280e950b）。changed-tests が GATE_TESTS を毎回先に回し、記録に関所の欄を書く＝ここで見る
     id: "gate_tests_before_merge",
-    label: "合流の前に関所の5本を回している（changed-tests が毎回関所を先に回し、main の頭の記録で関所 NG 0）",
+    label: `合流の前に関所の${GATE_TESTS.length}本を回している（changed-tests が毎回関所を先に回し、main の頭の記録で関所 NG 0）`,
     must: `main の頭の changed-tests の記録に関所の欄があり、関所 ${GATE_TESTS.length}本（scripts/lib/changed-tests.ts の GATE_TESTS＝gate-tests.yml の for）を回して NG・時間切れ 0。GitHub の関所は push の後にしか回らない＝合流の前に見る所はここ`,
     owner: "統括役",
     next: "関所 NG: 合流の前に直す（落ちた試験を手元で流す・直してから changed-tests を回し直す）。本数が足りない: --no-gate を外して回し直す・関所の試験の置き場を見る。欄が無い: 12/30 より前の版の記録＝次の合流で今の版の changed-tests を回す。名簿が yml とずれた: GATE_TESTS と gate-tests.yml の for を揃える（changed-tests.test が止める）",

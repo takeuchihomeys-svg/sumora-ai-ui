@@ -13,7 +13,9 @@ import { join } from "node:path";
 import ts from "typescript";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 import { splitNightSteps } from "../night-side-lane";
-import { IMPROVE_FLOW_BOTTLENECKS, judgeFlow, type FlowFacts } from "../improve-flow-bottlenecks";
+import { IMPROVE_FLOW_BOTTLENECKS, isMustPassName, judgeFlow, NIGHT_MUST_PASS, type FlowFacts } from "../improve-flow-bottlenecks";
+import { nightOutNameOf } from "../night-out";
+import { GATE_TESTS } from "../changed-tests";
 import { MUST_SEE, mustSeeLines, mustSeeRows } from "../must-see";
 import { EXAM_BRAIN_ID, EXIT_CHAIN_ID, readExitChainFiles, type ExitChainFacts } from "../exit-chain-watch";
 import { EXIT_PLAN_DIR } from "../exit-plan";
@@ -181,6 +183,21 @@ t("晩の段の係: 係（exam-conductor.ts）が晩の段の一覧（nightZeroC
   const c = srcOf("exam-conductor.ts");
   assert.ok(c, "scripts/exam-conductor.ts が無い");
   assert.ok(callsOf(c!, /^\.\/lib\/exam-night-jobs(\.js|\.ts)?$/, "nightZeroCostSteps").length > 0, "係が晩の段の一覧を呼んでいない");
+});
+t("必ず通る段（NIGHT_MUST_PASS）: 3本とも晩の鎖に出力の名であり、並べる道に無い・流れの点検の晩の数え（nightJobFacts）が nightOutTally（必ず通る段の数えを含む）を呼ぶ", () => {
+  const xs = nightZeroCostSteps("x.json", { env: {} }), used = new Set<string>(), names = xs.map((x) => nightOutNameOf(x.args, used));
+  const side = new Set(splitNightSteps(xs, {}).side.map((x) => x.args[0]));
+  for (const p of NIGHT_MUST_PASS) {
+    const i = names.findIndex((nm) => isMustPassName(p.base, nm));
+    assert.ok(i >= 0, `晩の鎖に無い（台本の名を変えた？）: ${p.base}`);
+    assert.ok(!side.has(xs[i].args[0]), `並べる道に出た（出力の名と止まりの判定が変わる）: ${p.base}`);
+  }
+  const c = srcOf("check-improve-flow.ts"), body = c ? fnBody(c, "nightJobFacts") : null;
+  assert.ok(body, "check-improve-flow.ts の nightJobFacts が無い");
+  assert.ok(callsOf(c!, /^\.\/lib\/improve-flow-bottlenecks(\.js|\.ts)?$/, "nightOutTally").some((x) => within(body!, x) && valueUsed(x)), "nightJobFacts が nightOutTally を呼んで返りを使っていない（必ず通る段が流れの点検に届かない）");
+});
+t("関所: この試験（exam-brain-wiring）が関所の名簿（GATE_TESTS＝gate-tests.yml の for）にある＝main への push ごとに GitHub でも回る", () => {
+  assert.ok(GATE_TESTS.includes("scripts/lib/__tests__/exam-brain-wiring.test.ts"), "関所の名簿から外れた");
 });
 t("試験のブレインの台本（scripts/exam-pick.ts）: ある・文として読める・控えの置き場（pickFileOf／PICK_DIR）に書く・前の晩の答え合わせを必ず読む物に入れる（calibLinesOf／pickScorePathOf）", () => {
   assert.ok(pickCli, "scripts/exam-pick.ts が無い（晩の段が空を回す）");
