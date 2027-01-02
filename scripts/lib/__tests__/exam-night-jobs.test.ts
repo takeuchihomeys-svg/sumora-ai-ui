@@ -575,7 +575,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   const lastRmc = xs.map((x) => RMC(x)).lastIndexOf(true);
   const ML = "scripts/audit-miss-layer.ts"; const atMl = xs.findIndex((x) => x.args[0] === ML);
   t("#2221: 毎晩1本・30日・--json と --write・上限 10分以下・返信の外れの連鎖→外れの層のすぐ後", at > 0 && xs.filter((x) => x.args[0] === S).length === 1 && xs[at].args.slice(1).join(" ") === "--days=30 --json --write" && xs[at].timeoutMin > 0 && xs[at].timeoutMin <= 10 && atMl === lastRmc + 1 && at === atMl + 1, { at, atMl, lastRmc, args: xs[at]?.args });
-  t("#2217（統括役 答え 4＝ア）: 外れの層は毎晩1本・--json と --write・上限 10分以下・#2217 と LLM 0 の字", atMl > 0 && xs.filter((x) => x.args[0] === ML).length === 1 && xs[atMl].args.slice(1).join(" ") === "--json --write" && xs[atMl].timeoutMin > 0 && xs[atMl].timeoutMin <= 10 && /#2217/.test(xs[atMl].name) && /LLM 0/.test(xs[atMl].name) && !/費用あり/.test(xs[atMl].name), xs[atMl]);
+  t("#2217（統括役 答え 4＝ア）: 外れの層は毎晩1本・--json と --write と --exam-table（01/02 #2282）・上限 10分以下・#2217 と LLM 0 の字", atMl > 0 && xs.filter((x) => x.args[0] === ML).length === 1 && xs[atMl].args.slice(1).join(" ") === "--json --write --exam-table" && xs[atMl].timeoutMin > 0 && xs[atMl].timeoutMin <= 10 && /#2217/.test(xs[atMl].name) && /LLM 0/.test(xs[atMl].name) && !/費用あり/.test(xs[atMl].name), xs[atMl]);
   t("#2217: 質の仕組みの止め（REPLY_MISS_CHAIN_NIGHT=off）でも外れの層の段は残る", nightZeroCostSteps("x.json", { env: { REPLY_MISS_CHAIN_NIGHT: "off" } }).filter((x) => x.args[0] === ML).length === 1);
   t("#2221: 費用0の段の名（費用ありの字を持たない・#2221 と LLM 0 の字を持つ）", !/費用あり/.test(xs[at]?.name ?? "") && /#2221/.test(xs[at]?.name ?? "") && /LLM 0/.test(xs[at]?.name ?? ""));
   const w = xs.find((x) => x.args[0] === "scripts/audit-exam-writer-match.ts");

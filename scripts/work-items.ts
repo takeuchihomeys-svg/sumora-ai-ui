@@ -19,7 +19,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { readFileSync, existsSync } from "node:fs";
 import { fetchAllRows, type PageResult } from "./lib/fetch-all-rows";
-import { LINE_MARK, LINE_RULE_SINCE, fetchLineLatest, lineRequired, lineTarget, lineVerdictOf, lineVerdictText, parseLine } from "./lib/close-line"; // 2026-12-30 統括役（#2093）: 線の門
+import { LINE_MARK, LINE_RULE_SINCE, fetchLineLatest, lineRequired, lineScopeOutsideOf, lineScopeOutsideText, lineTarget, lineVerdictOf, lineVerdictText, parseLine } from "./lib/close-line"; // 2026-12-30 統括役（#2093）: 線の門
 import { LEDGER_AREAS, ledgerAreaForWrite, ledgerAreaOf } from "../app/lib/ledger-area-dict"; // 2026-12-30 統括役（#1886 ② の取りこぼし）: --add の分野も辞書を通す
 import { rootKeysMerge, rootKeyNorm, ROOT_KEYS_MAX } from "./lib/root-keys"; // 2027-01-01 作業員W1（#2235・竹内さん 01/01「おすすめですすめていって」＝問1 ア・列 work_items.root_keys）: 根の鍵は書く側と数える側で1つの形
 
@@ -185,6 +185,7 @@ async function cmdAdd() {
     if (lineRequired(row) && !(flag("no-line") && arg("note"))) throw new Error(`線が無い: 竹内さんの頼みと人が持つ弱い所の行は ${how} が要る（#2093・KB e1b48e32）。書けない時は --no-line --note=理由`);
     console.log(`⚠ 線が無い（${lineRequired(row) ? `--no-line で足す: ${arg("note")}` : "まだ始めていない弱い所の行＝始める時に --stage=<id> building --line=<線> で書く"}）`);
   } else if (pl.has) console.log(pl.terms.length ? `線: 数で読める項 ${pl.terms.map((x) => x.raw).join("／")}` : "線: 文の線（数で読める項なし＝閉じる時は本番の数の根拠で見る）");
+  { const w = lineScopeOutsideText(lineScopeOutsideOf(pl)); if (w) console.log(w); } // 2027-01-02 作業員W1（#2282）: @exam 等は数が来ない
   // 2027-01-01 作業員W1（#2235 問3・統括役の選択 ア）: 済んだ行と同じ題の出し直しは作らない（済んだ行に1行）。済んだ行のスイッチが本番で on でない時は
   //   作らずに、済んだ行を開いた扱い（ledger-flow-balance が開いた行に数える）。竹内さんの頼みの行は止めない。同じ題でも別の仕事と分かっている時だけ --redetect-ok --note=理由
   if (!(flag("redetect-ok") && arg("note"))) {
@@ -446,6 +447,7 @@ async function cmdStage() {
   const baseNext = nextIn || cur.next_step || "";
   const nextAfter0 = lineArg ? `${LINE_MARK}${lineArg}${baseNext ? `\n${baseNext.split("\n").filter((l: string) => !l.trimStart().startsWith(LINE_MARK)).join("\n")}` : ""}` : (nextIn || null);
   const nextAfter = addLine ? insertNextLine(nextAfter0 ?? cur.next_step, addLine) : nextAfter0;
+  if (lineArg || nextIn) { const w = lineScopeOutsideText(lineScopeOutsideOf(parseLine(nextAfter ?? cur.next_step))); if (w) console.log(w); } // 2027-01-02 作業員W1（#2282）
   if (lineTarget({ ...cur, stage: to }) && !parseLine(nextAfter ?? cur.next_step).has && lineRequired({ ...cur, stage: to }) && cur.stage === "todo")
     console.log("⚠ 線が無いまま始める: --line=<線>（数で読める形「<quality_daily の metric>[@scope] ≧ <数>」か文の線）で【線】を1行（流れの点検 close_line_gate の赤になる・#2093）");
   // on／done にする時は線を朝の数と照らす。数で読める線が届いていない・数が出ていない時は閉じない（--force と --note=理由 がそろった時だけ通す）

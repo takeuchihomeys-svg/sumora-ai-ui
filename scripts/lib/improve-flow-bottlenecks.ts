@@ -73,6 +73,7 @@ import { loopAutonomyVerdict, type JunctionRow, type LoopJunction } from "./loop
 import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapshot } from "./backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
+import { QD_SCOPE_REFUSED_MARK } from "./quality-daily-write"; // 2027-01-02 作業員W1（#2282）: 表の決まりの断りの目印（晩の費用0の仕事の落ちの型）
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -331,7 +332,23 @@ export type FlowFacts = {
 export type CoreRowFacts = { days: Array<{ day: string; rows: number }>; latestNames: string[] | null; prevNames: string[] | null };
 export type ExamNightCostFacts = { cap: number | null; nights: Array<{ night: string; main: number; own: number; other: number; total: number; openaiEyeUsd: number; openaiUsd?: number | null }> };
 export type ExamNullGroup = { label: string; problems: number; nullProblems: number; pair: string | null };
-export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[] };
+export type NightOutTally = { total: number; failed: number; keyFailed: number; chainFailed: number; otherFailed: string[]; writeRefused?: string[] };
+// writeRefused（任意・2027-01-02 作業員W1 #2282）: DB の表の決まり（CHECK・NOT NULL・列が無い 等）に書き込みを断られて落ちた台本の名。failed に入り、otherFailed には入れない
+/**
+ * 表の決まりに断られた書き込みの文（純関数の材料）。2027-01-02 作業員W1（#2282・統括役の頼み ③「晩の費用0の仕事が落ちた時に朝の流れの点検で赤になるか」）:
+ *   01/01 の晩、audit-miss-layer と audit-exam-writer-match が quality_daily_scope_chk に断られて落ちたが、落ち 3本（4本以下）で緑のままだった。
+ *   12/15〜12/28 の audit-material-priority-hit（scope all_staff）も同じ型で2週間黙っていた。DB の形の断りは次の晩も同じ所で落ち、
+ *   その台本の物差しの行は1行も増えない（物差しの族の見張りも、1行も無い族は見えない）＝本数が少なくても赤にする。
+ *   拾う文: Postgres の制約の断り・PostgREST の列が無い・型の合わない値・1回の upsert に同じ鍵が2つ・組ごとに書く所の断り（QD_SCOPE_REFUSED_MARK）
+ */
+export const NIGHT_WRITE_REFUSED_RE = new RegExp([
+  "violates (?:check|not-null|foreign key|unique) constraint",
+  "Could not find the '[^']+' column",
+  "column \"[^\"]+\" (?:of relation \"[^\"]+\" )?does not exist",
+  "invalid input syntax for type",
+  "ON CONFLICT DO UPDATE command cannot affect row a second time",
+  QD_SCOPE_REFUSED_MARK,
+].join("|"));
 /** 2026-12-28 統括役（見回り・12/27 の晩 141本中 68本で止まった）: 晩の鎖の名簿（nightZeroCostSteps の出力の名）と並べた数。
  *  expected＝名簿の本数・have＝出力のある名簿の台本・missing＝出力の無い名簿の台本（鎖の順）・lastAtMs＝名簿の台本の出力の一番新しい時刻（頭の行の ISO） */
 export type NightChainFact = { expected: number; have: number; missing: string[]; lastAtMs: number | null; tail?: string[] };
@@ -402,7 +419,7 @@ export { recordOnlyOffFromSource } from "./record-only-switches";
  *  鍵で落ちた＝鍵が無い（supabaseKey is required・鍵の未設定の知らせ）か、公開の鍵に落ちて permission denied。
  *  前の段の書き物が無い（ENOENT・「の JSON が要る」・「--from=… が要る」）は前が落ちた連鎖として別に数える（12/22 の晩: 116本中73本＝鍵 56・連鎖と公開の鍵の拒否が残り） */
 export function nightOutTally(files: ReadonlyArray<{ name: string; body: string }>): NightOutTally {
-  const out: NightOutTally = { total: 0, failed: 0, keyFailed: 0, chainFailed: 0, otherFailed: [] };
+  const out: NightOutTally = { total: 0, failed: 0, keyFailed: 0, chainFailed: 0, otherFailed: [], writeRefused: [] };
   for (const f of files) {
     const m = f.body.match(/^# 終わりの番号: ([^・\r\n]*)・/m);
     if (!m) continue;
@@ -410,6 +427,7 @@ export function nightOutTally(files: ReadonlyArray<{ name: string; body: string 
     if (m[1].trim() === "0") continue;
     out.failed++;
     if (/supabaseKey is required|SUPABASE_SERVICE_ROLE_KEY が(?:無い|未設定)|permission denied for (?:table|schema|relation)/.test(f.body)) out.keyFailed++;
+    else if (NIGHT_WRITE_REFUSED_RE.test(f.body)) out.writeRefused!.push(f.name);
     else if (/ENOENT: no such file or directory|の JSON が要る|--from=.*が要る/.test(f.body)) out.chainFailed++;
     else out.otherFailed.push(f.name);
   }
@@ -1373,9 +1391,9 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     //   落ちても試験は止めない作りなので、係の記録（conductor.log）の「落ちた」を誰も数えていなかった。原因の型は出力の先頭の誤りで分ける（nightOutTally）
     id: "night_zero_cost_jobs",
     label: "晩の費用0の仕事（係が晩の初めに流す台本）が毎晩流れて、落ちていない",
-    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0。鎖の名簿の台本が全部流れた（途中で止まっていない）",
+    must: "最後の晩の出力（exam-cache/night-out/<晩>）があり、落ちた台本が4本以下で、DB の鍵で落ちた台本が0・表の決まり（CHECK・列）に書き込みを断られた台本が0。鎖の名簿の台本が全部流れた（途中で止まっていない）",
     owner: "統括役",
-    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）。鎖が途中で止まった晩（係の起動し直し・係の落ち＝同じ晩は流し直さない作り）は、残りの台本だけを同じ引数・同じ出力の置き場で流し直す（9時まで・DB の読みの区切り待ちあり・12/28 朝の実物）。係の起動し直しは晩の鎖の途中でしない（conductor.log の「晩の費用0の仕事・」の最後の行と、名簿の残りを先に見る）",
+    next: "落ちた台本の出力（night-out/<晩>/<台本>.txt）を型で読む。鍵の型なら下の行（.env.local の鍵）を直して係を起動し直す（12/23 から鍵が無い晩は流さずに待ち、鍵が戻れば同じ晩に流す）。表の決まりの断りの型（violates check constraint 等）は書く行の形（scope は app/lib/quality-daily-scope の QD_SCOPES だけ・列）を決まりに合わせ、本番の行と試験の行は別の組で書く（scripts/lib/quality-daily-write・01/02 #2282）。流れていない晩は係の鼓動と conductor-marks/night-zero-cost-last.json を見る。その他の型は台本ごとに直す（重い読みを含む台本は22〜6時だけ）。鎖が途中で止まった晩（係の起動し直し・係の落ち＝同じ晩は流し直さない作り）は、残りの台本だけを同じ引数・同じ出力の置き場で流し直す（9時まで・DB の読みの区切り待ちあり・12/28 朝の実物）。係の起動し直しは晩の鎖の途中でしない（conductor.log の「晩の費用0の仕事・」の最後の行と、名簿の残りを先に見る）",
     judge: (f) => {
       const n = f.nightJobs;
       if (!n) return { state: "unknown", why: "晩の出力の置き場を読めなかった（このPCでない？）" };
@@ -1383,7 +1401,10 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       // 晩の鍵＝晩の始まりの日。23時を過ぎたら今晩の分、それより前は前の晩の分があるはず
       const expected = jh >= 23 ? jstDayOf(f.nowMs) : jstDayOf(f.nowMs - 24 * H);
       if (!n.night || n.night < expected) return { state: "bad", why: `${expected.slice(5)} の晩に流れていない（最後に流れたのは ${n.night ? n.night.slice(5) : "無し"} の晩）` };
-      if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）` };
+      const wr = n.writeRefused ?? [];
+      if (n.keyFailed > 0 || n.failed > 4) return { state: "bad", why: `${n.night.slice(5)} の晩 ${n.total}本中 ${n.failed}本落ちた（DB の鍵 ${n.keyFailed}・表の決まりの断り ${wr.length}${wr.length ? `: ${head(wr, 3)}` : ""}・前の段の連鎖 ${n.chainFailed}・その他 ${n.otherFailed.length}${n.otherFailed.length ? `: ${head(n.otherFailed, 4)}` : ""}）` };
+      // 2027-01-02 作業員W1（#2282）: 表の決まりの断りは1本でも赤（次の晩も同じ所で落ち、その台本の物差しの行は増えない＝NIGHT_WRITE_REFUSED_RE の注）
+      if (wr.length) return { state: "bad", why: `${n.night.slice(5)} の晩 表の決まりに書き込みを断られた台本 ${wr.length}本（${head(wr, 4)}）＝直すまで毎晩同じ所で落ち、物差しの行は1行も増えない（${n.total}本中 落ち ${n.failed}本）` };
       // 2026-12-28 統括役（12/27 の晩の実物）: 出力のある台本だけ数えると、鎖が途中で止まった晩も「落ち 1本＝緑」になる。名簿と並べ、最後の出力から 90分を過ぎて足りなければ赤
       const c = n.chain;
       if (c && c.expected > 0 && c.have < c.expected) {
