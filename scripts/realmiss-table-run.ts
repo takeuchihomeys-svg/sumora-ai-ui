@@ -38,6 +38,7 @@ import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
 import { nightLabelsOf, REALMISS_GATE_HOLD_CODE, tablePriorityArg, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { carryOf, carryOn, type CarryPair, type CarryRec } from "./lib/realmiss-carry"; // 2027-01-02 W2（#2297）: 前の晩に消えた問の持ち越し
+import { partStopOf } from "./lib/realmiss-night"; // 2027-01-02 W2（#2297）: 持ち越しの上限の訳（統括役の 52fe61558 と同じ import の行を触らない）
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
 import { FIXED_TAG } from "./lib/realmiss-table"; // 2027-01-01 W2（#2225）: 直した印の外れは回さず先に流す
@@ -47,7 +48,7 @@ import { stageText } from "../app/lib/rollout";
 import { SWITCH_PREREQ } from "./lib/exam-env-check"; // 2027-01-02 作業員W1（#2267）: 組の中で効かない子の印（前提の表は1つ）
 import { onSwitchesInDir, stagedAllNames } from "./lib/switch-mark-coverage"; // 既定 on の読みの正本
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
-import { hasCompareLine, nightKeyOfLabel, nightMissRotOf, partMarksOfLog, partStopOf, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
+import { hasCompareLine, nightKeyOfLabel, nightMissRotOf, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
