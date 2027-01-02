@@ -536,6 +536,14 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2027-01-02 作業員W1（#2282・#2217 の子）: --exam-table を足す。01/01 の晩は試験の答案の表の行と木を読まず（table_not_read が 77番全部）、
     //   試験の外れ 39番のうち「分からない」20番（見ていない層 木 20・駅 17）になっていた。表の行（conductor_turn_vectors）は問題の会話だけ・夜だけ（台本の中の門）
     { name: "外れの層と連携の切れ目（quality_daily miss_layer:*・#2217・LLM 0）", args: ["scripts/audit-miss-layer.ts", "--json", "--write", "--exam-table"], timeoutMin: 10 },
+    // 2027-01-02 作業員W2（台帳 #2233・#2253・統括役 01/02 17時の頼み・竹内さん 01/02 17時台の決め KB 56470b45・cb9a0410「試験用のブレインをちゃんと使うっていうのがもう絶対」）:
+    //   試験のブレインの読み（scripts/exam-pick.ts・統括役）＝竹内さんとの一致の外れを1番ずつ読み、作ったまま off のどれを on にすれば直るかを予想して控え
+    //   exam-cache/exam-brain/pick-<晩の鍵>.json に置く → 今夜の main の組の後の出口の計画（scripts/exit-plan.ts --queue の applyPicks）がその並びで1本だけの組を積む →
+    //   朝の答え合わせ（scripts/lib/exam-pick-score.ts・exit-plan --write）が次の晩の先頭に戻る。費用あり（DeepSeek・1晩 $0.6 と 8分まで・段の上限 12分）。
+    //   置き場: 外れの層のすぐ後（同じ晩の外れの層の控えを読む）。並べる道（night-side-lane）には置かない＝並べる道は試験の入力を作らない段だけ・これは出口の計画の入力で、
+    //   係は 22時から晩の鎖を試験より先に流す（01/01 は鎖 22:12〜01:24・試験の1本目 01:45）・出口の計画は同じ係だけが main の組の後に呼ぶ＝鎖の中なら必ず先に済む。
+    //   外れの層→事実の根の隣り合わせ（#2221 の試験）は、この1段だけを間に許す。止まったら流れの点検 exam_brain_used と出口の数の行（must-see）が次の朝に赤
+    { name: "試験のブレインの読み（外れ1番ずつ→どの off を on にすれば直るかの予想・控え exam-brain/pick-<晩>.json・出口の計画が並べに使う・#2233・費用あり 1晩 $0.6 まで）", args: ["scripts/exam-pick.ts", "--llm", "--write", "--max-usd=0.6", "--budget-min=8"], timeoutMin: 12 },
     // 2027-01-01 作業員W1（台帳 #2221・竹内さん 01/01 13時台「事実が違うところは、なんで事実が違うんか」）: 本番 30日の文の外れのうち事実が違う1つごとの根
     //   （scripts/audit-fact-root.ts・quality_daily fact_root:*（scope takeuchi／all）・一番多い根の台帳の行 fact_root:top_owned_days・原因の分けの off/on の並べ）。
     //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ（--write は台本の中の門で 22〜9時だけ）・json は exam-cache/fact-root/<日>.json。返信の外れの連鎖のすぐ後
