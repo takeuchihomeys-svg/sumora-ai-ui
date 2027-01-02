@@ -46,7 +46,7 @@ async function ackSetGoldCheck(ps: readonly Prob[]): Promise<void> {
   try {
     const bad = ackSetMismatches(ps as never);
     console.log(`お礼だけの番の正解と竹内さんの決めの食い違い: ${bad.length}問${bad.length ? `（${bad.slice(0, 12).map((x) => x.id).join("・")}）` : ""}`);
-    if (bad.length && !arg("only")) await addFoundGaps(sb, [{ title: "試験の正解が竹内さんの決めと食い違う（約束の返信は済み・お客様はお礼だけの番）", owner: "統括役", area: "試験", next: `${bad.length}問: ${bad.slice(0, 20).map((x) => `${x.id} ${x.from.join("|")}→${x.accept.join("|")}`).join("・")}。直し方: npx tsx scripts/exam-ack-set-gold.ts --apply（spec.json を直して会話の写しを置き直す）`.slice(0, 400) }], "exam-rag");
+    if (bad.length && !arg("only")) await addFoundGaps(sb, [{ title: "試験の正解が竹内さんの決めと食い違う（約束の返信は済み・お客様はお礼だけの番）", owner: "統括役", area: "試験", next: `${bad.length}問: ${bad.slice(0, 20).map((x) => `${x.id} ${x.from.join("|")}→${x.swap ? "別の番に替える" : x.accept.join("|")}`).join("・")}。直し方: npx tsx scripts/exam-ack-set-gold.ts --apply（spec.json を直して会話の写しを置き直す）`.slice(0, 400) }], "exam-rag");
   } catch (e) { console.warn(`お礼だけの番の正解の点検ができなかった: ${e instanceof Error ? e.message : String(e)}`); }
 }
 

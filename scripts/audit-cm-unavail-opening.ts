@@ -8,6 +8,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { writeFileSync } from "node:fs";
 import { isTestConversation } from "../app/lib/test-conversations";
+import { fetchAllRows } from "./lib/fetch-all-rows";
 import { caseOf, tallyCases, verdictOfTally, OPENING_TYPES, CM_UNAVAIL_PCT_START, type AuditCase, type SentMsg, type UsageRow } from "./lib/cm-unavail-opening-audit";
 
 const arg = (k: string, d = "") => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -18,18 +19,18 @@ async function main() {
   const hourJst = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date())) % 24;
   if (hourJst >= 9 && hourJst < 22) { console.log(`営業時間（JST ${hourJst}時）は読まない（22時から）`); return; }
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "");
-  const { data: us, error: e1 } = await sb.from("aix_usage_logs")
+  // 1回の読みは 1,000行で黙って切れる（PostgREST）→ 頁で最後まで読む（並びは時刻＋id＝頁の境目で抜け・重なりが出ない）
+  const us = await fetchAllRows<UsageRow>((a, b) => sb.from("aix_usage_logs")
     .select("conversation_id, created_at, line_message_id, generated_text, was_edited, property_names")
     .eq("aix_type", "property_check_result").eq("check_pattern", "unavailable").eq("conversation_match", true)
-    .gte("created_at", new Date(Date.parse(SINCE)).toISOString()).order("created_at", { ascending: true }).limit(2000);
-  if (e1) throw new Error(`aix_usage_logs: ${e1.message}`);
-  const presses = ((us ?? []) as UsageRow[]).filter((u) => !isTestConversation(u.conversation_id));
+    .gte("created_at", new Date(Date.parse(SINCE)).toISOString()).order("created_at", { ascending: true }).order("id", { ascending: true }).range(a, b), { max: 20_000, label: "aix_usage_logs" });
+  const presses = us.filter((u) => !isTestConversation(u.conversation_id));
   const ids = [...new Set(presses.map((u) => u.line_message_id).filter((x): x is string => !!x))];
   const byMsg = new Map<string, NonNullable<SentMsg>>();
   for (let i = 0; i < ids.length; i += 100) {
-    const { data, error } = await sb.from("messages").select("line_message_id, text, staff_writer, staff_writer_confidence").in("line_message_id", ids.slice(i, i + 100));
-    if (error) throw new Error(`messages: ${error.message}`);
-    for (const m of (data ?? []) as Array<{ line_message_id: string; text: string | null; staff_writer: string | null; staff_writer_confidence: string | null }>) byMsg.set(m.line_message_id, m);
+    const msgs = await fetchAllRows<{ line_message_id: string; text: string | null; staff_writer: string | null; staff_writer_confidence: string | null }>((a, b) => sb.from("messages")
+      .select("line_message_id, text, staff_writer, staff_writer_confidence").in("line_message_id", ids.slice(i, i + 100)).order("id", { ascending: true }).range(a, b), { max: 5_000, label: "messages" });
+    for (const m of msgs) byMsg.set(m.line_message_id, m);
   }
   const cases: AuditCase[] = presses.map((u) => caseOf(u, u.line_message_id ? byMsg.get(u.line_message_id) ?? null : null));
   const t = tallyCases(cases);

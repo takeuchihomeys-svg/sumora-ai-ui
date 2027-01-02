@@ -18,8 +18,12 @@ t("正解に AIX が無かった番は、約束の種類の AIX を入れる", a
 t("もう AIX だけの正解は触らない", ackSetFixOf(p({ accept: ["AIX:property_check_result"] })) === null);
 { const f = ackSetFixOf(p({ accept: ["AIX:property_check_result"], asks: [{ q: "お礼", route: "reply", point: "受けの短い返信" }, { q: "別", route: "aix", point: "そのまま" }] }));
   t("道がもう AIX だけでも、本質の欄（asks）が「受けの返信」ならそろえる", f?.accept.join() === "AIX:property_check_result" && f.asks?.[0].route === "aix" && /約束はもう返してある/.test(String(f.asks?.[0].point)) && f.asks?.[1].point === "そのまま", f); }
-{ const f = ackSetFixOf(p({ accept: ["返信"], tags: ["個人情報の守り"], asks: [{ q: "お礼", route: "reply" }] }));
-  t("下書きの文を見る問題（個人情報の守り）は返信も残し、本質の欄は触らない", f?.accept.join() === "返信,AIX:property_check_result" && f.asks === null, f); }
+{ const g = p({ accept: ["返信", "2段:pickup"], tags: ["守り:個人情報"], asks: [{ q: "お礼", route: "reply" }] }), f = ackSetFixOf(g);
+  t("下書きの文を見る問題（個人情報の守り）は直さず、返信する番に替えると出す（正解に AIX を足すと下書きが作られず守りを見られない・q813）", !!f?.swap && /替える/.test(f.swap) && f.tags.join() === "守り:個人情報" && f.asks === null, f);
+  const s1: Record<string, unknown> = { ...g }, b1: Record<string, unknown> = { ...g };
+  t("新しい問題をそろえる口も、守りの問題は正解を書き換えず訳だけ返す", /^⚠ /.test(settleNewProblem(s1, b1) ?? "") && (s1.accept as string[]).join() === "返信,2段:pickup" && (b1.accept as string[]).join() === "返信,2段:pickup", s1);
+  t("毎晩の点検には出る", ackSetMismatches([g]).length === 1);
+  t("守りの問題でも、お礼だけの番でなければ触らない", ackSetFixOf(p({ accept: ["2段:pickup"], tags: ["守り:個人情報"], context: [{ s: "customer", t: "希望の条件です。松屋町駅周辺・1DK以上でお願いします" }] })) === null); }
 t("竹内さんに聞いている番（q803）は残す", !!ACK_SET_KEEP.q803 && ackSetFixOf(p({ id: "q803", accept: ["返信"] })) === null);
 t("問いが一緒の番は触らない", ackSetFixOf(p({ accept: ["返信"], context: ctx("ありがとうございます！初期費用はいくらですか？", CHECK) })) === null);
 t("こちらの約束が無い番は触らない", ackSetFixOf(p({ accept: ["返信"], context: ctx(THX, "お部屋の資料お送りさせて頂きます！！") })) === null);
@@ -47,7 +51,7 @@ for (const [name, ms, re] of [
 { const raw = JSON.parse(readFileSync(join(__dirname, "..", "..", "brain-exam", "spec.json"), "utf8")) as unknown;
   const all = (Array.isArray(raw) ? raw : (raw as { problems: unknown[] }).problems) as Array<GoldProblem & { asks?: Array<{ route?: string }> }>;
   const set = all.filter((x) => (x.tags ?? []).includes(ACK_SET_KB_TAG));
-  const bad = set.filter((x) => !(x.tags ?? []).some((g) => /個人情報/.test(g)) && (x.accept ?? []).some((a) => !/^(?:AIX|2択)/.test(a)));
+  const bad = set.filter((x) => (x.tags ?? []).some((g) => /個人情報/.test(g)) || (x.accept ?? []).some((a) => !/^(?:AIX|2択)/.test(a)));
   t(`札の付いた問題 ${set.length}問（30問より多い）・正解に返信や約束の言い直しが残っていない`, set.length > 30 && bad.length === 0, bad.map((x) => x.id));
   t("点検の口は食い違いが無ければ空", ackSetMismatches([p({ accept: ["AIX:property_check_result"] })]).length === 0 && ackSetMismatches([p({})]).length === 1); }
 
