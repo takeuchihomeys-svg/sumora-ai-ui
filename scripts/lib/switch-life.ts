@@ -4,6 +4,8 @@
 //   「試験が STALE_DAYS 日無い off」は「試す（届く組を積む）か退役か」の候補として並べる。戻し口・cron の物・凍結・退役・試験で測らない物は外す。
 //   材料は呼ぶ側（scripts/switch-life.ts）が集める: コードの既定（rule-code-drift.scanCodeDefaults）・本番の env（brain_switch_versions の最新）・
 //   段階の名簿（STAGED_SWITCHES）・台帳（work_items の switch_name）・印（SWITCH_TARGET_MARK・SWITCH_REACH）・試験の辞書・RAG の候補・前の回の meta（on のスイッチと日）
+import { ledgerNowLinesOf } from "./realmiss-candidates"; // 2027-01-02 作業員W2: 台帳の次の一手の「今の行」の読みは #2264（竹内さん待ち）と同じ1つ
+
 export type LifeState = "off" | "記録だけ" | "段階" | "on" | "凍結" | "退役" | "戻し口";
 export type LifeLedger = { id: number; title: string; stage: string; owner: string | null; switch_default: string | null; exam_result: string | null; exam_labels: string[] | null; kb_ids: string[] | null; next_step?: string | null; blocker?: string | null; requested_at?: string | null };
 export type LifeIn = {
@@ -49,11 +51,28 @@ export function pickLifeLedger(named: LifeLedger | null, openParts: ReadonlyArra
   return named ? { ledger: named, from: "named" } : { ledger: null, from: "none" };
 }
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+/**
+ * 2027-01-02 作業員W2（出口の鎖 #2253 の計画の読みで見つけた・統括役へ報告）: 凍結と読むのは「今の決め」に凍結と書いてある時だけ（純関数）。
+ *   題と止まりの欄は今まで通り（今の状態を書く欄）。次の一手は今の行（realmiss-candidates.ledgerNowLinesOf＝頭の1行と時刻の一番新しい1行・#2264 と同じ読み）だけを、
+ *   凍結と言い切る形（凍結（…）・凍結する／した／中／のまま・を凍結・【凍結】・行の頭か時刻の印の直後の「凍結」）で読む。解いた・戻した形（凍結を解く 等）は数えない。
+ *   なぜ: 01/02 のスイッチの一生の「凍結」3本（#134・#1890・#2175）は3本とも取り違えだった。#134 は頭の行が「凍結の『効く番が絞れるまで off』は、毎晩の全部 on の組で
+ *   効く番が出る形に替わった」（凍結を解いた文）、#1890・#2175 は何千字も前の古い行の「11/12 の凍結で」（別の部品の凍結に触れただけ）。凍結は本物の外れの表の候補から外れる
+ *   ＝毎晩の全部 on の組にも出口の計画（not_cand）にも入らず、黙って止まっていた。本当の凍結（#6・#8・#60・#129・#267）は題か止まりの欄に書いてあり、どれも dropped（退役が先）。
+ */
+export const FREEZE_NOW_RE = /凍結(?:（|\(|する|した|中|のまま)|を凍結|【凍結】|(?:^|[\]】]\s*)凍結(?:[:：\s]|$)/;
+export const UNFREEZE_RE = /凍結(?:を解|を外|から戻|から外|解除|をやめ|を取り|は解)/;
+/** 凍結と読んだ所（題／止まり／次の一手の今の行）・凍結でなければ null（純関数） */
+export function frozenWhereOf(l: Pick<LifeLedger, "title" | "next_step" | "blocker"> | null | undefined, nowMs: number = Date.now()): "題" | "止まり" | "次の一手の今の行" | null {
+  if (!l) return null;
+  if (/凍結/.test(l.title ?? "")) return "題";
+  if (/凍結/.test(l.blocker ?? "")) return "止まり";
+  return ledgerNowLinesOf(l.next_step, nowMs).some((t) => FREEZE_NOW_RE.test(t) && !UNFREEZE_RE.test(t)) ? "次の一手の今の行" : null;
+}
 /** 状態（純関数）: 台帳の退役・凍結 → 戻し口 → 本番で on（env か段階の all かコードの既定）→ 段階 → 記録だけ → off */
-export function lifeStateOf(i: Pick<LifeIn, "code" | "prod" | "staged" | "revert" | "ledger">): LifeState {
-  const st = i.ledger?.stage ?? ""; const txt = `${i.ledger?.title ?? ""} ${i.ledger?.next_step ?? ""} ${i.ledger?.blocker ?? ""}`;
+export function lifeStateOf(i: Pick<LifeIn, "code" | "prod" | "staged" | "revert" | "ledger">, nowMs: number = Date.now()): LifeState {
+  const st = i.ledger?.stage ?? "";
   if (st === "dropped") return "退役";
-  if (/凍結/.test(txt) && st !== "on" && st !== "done") return "凍結";
+  if (st !== "on" && st !== "done" && frozenWhereOf(i.ledger, nowMs)) return "凍結";
   if (i.revert) return "戻し口";
   const prod = (i.prod ?? "").trim().toLowerCase();
   if (prod === "on" || i.staged === "all" || i.code === "on") return "on";
@@ -64,7 +83,8 @@ export function lifeStateOf(i: Pick<LifeIn, "code" | "prod" | "staged" | "revert
 export function daysBetween(fromIso: string, nowIso: string): number { return Math.floor((Date.parse(nowIso) - Date.parse(fromIso)) / 86_400_000); }
 /** 1行（純関数）。候補: off で試験が STALE_DAYS 日無い（一度も無いも含む）物。印があって効く問題が3問以上なら「試す」・それ以外は「退役」の候補（決めるのは持ち主と統括役） */
 export function lifeRowOf(i: LifeIn, nowIso: string): LifeRow {
-  const state = lifeStateOf(i);
+  const nowMs = Date.parse(nowIso);
+  const state = lifeStateOf(i, Number.isFinite(nowMs) ? nowMs : Date.now());
   const owner = i.ledger?.owner?.trim() || i.codeOwner || null;
   const purpose = clip((i.ledger?.title ?? i.codePurpose ?? "").replace(/\s+/g, " ").trim(), 80);
   const daysSinceExam = i.lastExam ? daysBetween(i.lastExam.at, nowIso) : null;

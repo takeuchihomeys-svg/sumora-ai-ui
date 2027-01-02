@@ -1,7 +1,7 @@
 // npx tsx scripts/lib/__tests__/switch-life.test.ts
 // 2026-11-27 作業員L（台帳 #816 スイッチの一生の台帳）
 import assert from "node:assert/strict";
-import { codeUnreadWhyOf, pickLifeLedger, lifeStateOf, lifeRowOf, lifeMorningLine, lifeLedgerTitle, ownerPurposeFromCode, lifeLine, STALE_DAYS, type LifeIn } from "../switch-life";
+import { codeUnreadWhyOf, pickLifeLedger, lifeStateOf, lifeRowOf, lifeMorningLine, lifeLedgerTitle, ownerPurposeFromCode, lifeLine, STALE_DAYS, frozenWhereOf, type LifeIn } from "../switch-life";
 import { nightZeroCostSteps } from "../exam-night-jobs";
 
 const now = "2026-11-27T12:00:00.000Z";
@@ -66,5 +66,30 @@ assert.equal(lifeRowOf({ ...base, code: null, codeWhy: "名前だけ出る" }, n
   assert.deepEqual(pickLifeLedger(null, []), { ledger: null, from: "none" });
   assert.equal(lifeStateOf({ ...base, ledger: pickLifeLedger(named, [L({ id: 511, stage: "todo" })]).ledger }), "off", "選び直すと退役でなく off（全部 on の組の候補になる）");
   assert.equal(lifeStateOf({ ...base, ledger: pickLifeLedger(named, []).ledger }), "退役", "選び直す行が無ければ退役のまま");
+}
+// 2027-01-02 作業員W2: 凍結は今の決め（題・止まり・次の一手の今の行）で言い切った時だけ。取り違えた3本の形（文は作り物）と、本当の凍結の形
+{
+  const N = Date.parse("2027-01-02T07:00:00Z");
+  const S = (o: Partial<NonNullable<LifeIn["ledger"]>>) => lifeStateOf({ ...base, ledger: L(o) }, N);
+  assert.equal(S({ next_step: "【線】X ≧ 1\nX（既定 off）。凍結の「効く番が絞れるまで off」は、毎晩の全部 on の組で効く番が出る形に替わった。作った・off のまま" }), "off", "頭の行が凍結を解いた文（#134 の形）");
+  assert.equal(S({ next_step: "【線】X ≧ 1\n[01/01 09:00 統括役] 次は試験\n[12/27 10:00 作業員W2] 表の細かい状態は 11/12 の凍結で表の札だけ" }), "off", "古い行が別の部品の凍結に触れただけ（#1890 の形）");
+  assert.equal(S({ next_step: "[12/30 09:00 作業員W2] 置き場は表の札だけ（11/12 の凍結）\n[01/02 08:00 作業員W2] 数え直し" }), "off", "古い行の（…の凍結）（#2175 の形）");
+  assert.equal(S({ next_step: "[12/30 09:00 作業員W2] 試験\n[01/02 06:00 作業員W2] 置き場は表の札だけ（11/12 の凍結）" }), "off", "今の行でも別の物の凍結に触れただけは数えない");
+  assert.equal(S({ title: "X（既定 off）: ⛔ 凍結（統括役の決め・既定 off のまま）" }), "凍結", "題の凍結は今まで通り");
+  assert.equal(S({ blocker: "D の案: 凍結（統括役の決め）" }), "凍結", "止まりの欄の凍結は今まで通り");
+  assert.equal(S({ next_step: "凍結（悪化1）" }), "凍結", "時刻の印の無い頭の行で言い切る");
+  assert.equal(S({ next_step: "[12/30 09:00 作業員W2] 試験\n[01/02 09:00 統括役] 凍結（悪化2・戻した）" }), "凍結", "時刻の一番新しい行で言い切る");
+  assert.equal(S({ next_step: "[12/30 09:00 作業員W2] 試験\n[01/02 09:00 統括役] 凍結: 悪化2" }), "凍結", "時刻の印の直後の「凍結:」");
+  assert.equal(S({ next_step: "[01/02 09:00 統括役] 凍結を解いて全部 on の組へ\n[12/20 09:00 統括役] 凍結（悪化1）" }), "off", "新しい行で解いた（並びが新しい順でなくても時刻で選ぶ）");
+  assert.equal(S({ next_step: "[01/02 09:00 統括役] 凍結（悪化1）の訳は直った・凍結を解く" }), "off", "言い切りと解くが同じ行＝解く");
+  assert.equal(S({ stage: "done", blocker: "凍結（統括役の決め）" }), "off", "done は凍結にしない（今まで通り）");
+  assert.equal(S({ stage: "dropped", title: "⛔ 凍結" }), "退役", "dropped は退役が先（今まで通り）");
+  assert.equal(frozenWhereOf(L({ blocker: "凍結" }), N), "止まり");
+  assert.equal(frozenWhereOf(L({ next_step: "[01/02 09:00 統括役] 凍結中" }), N), "次の一手の今の行");
+  assert.equal(frozenWhereOf(null, N), null);
+  // lifeRowOf は nowIso の時刻で今の行を選ぶ（一番新しい行が解いた文なら off・凍結の行だけなら凍結）
+  const two = L({ next_step: "[12/30 09:00 統括役] 凍結（悪化1）\n[01/02 09:00 統括役] 凍結を解いて全部 on の組へ" });
+  assert.equal(lifeRowOf({ ...base, ledger: two }, "2027-01-02T07:00:00.000Z").state, "off");
+  assert.equal(lifeRowOf({ ...base, ledger: L({ next_step: "[12/30 09:00 統括役] 凍結（悪化1）" }) }, "2027-01-02T07:00:00.000Z").state, "凍結");
 }
 console.log("switch-life: ok");
