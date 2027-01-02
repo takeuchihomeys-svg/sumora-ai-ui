@@ -15,6 +15,7 @@ import { parseCronFixNotes } from "../stall-types"; // 2026-12-26 統括役（#1
 import { stallTypeOf } from "../stall-types"; // 2026-12-27 W2（#1698 頼み5）: 片方の脚だけ欠けた赤の型
 import { strategyBuiltOffVerdict } from "../improve-flow-bottlenecks"; // 12/25 統括役（#1681 段1）
 import { nightChainFactOf, NIGHT_CHAIN_STALL_MIN } from "../improve-flow-bottlenecks"; // 12/28 統括役: 晩の鎖が途中で止まった晩
+import { NIGHT_MUST_PASS, NIGHT_MUST_PASS_FROM, isMustPassName, mustPassOf, mustPassBreaks } from "../improve-flow-bottlenecks"; // 01/02 作業員W2（統括役の決め ア）: 晩の鎖の必ず通る段
 import { strategyReadoutVerdict, strategyReadoutFactOf, STRATEGY_READOUT_STALE_HOURS } from "../improve-flow-bottlenecks"; // 12/25 W1（#1681）: 作戦の表の読み出し
 import { strategyReadoutFacts } from "../../check-improve-flow"; // 12/25 W1（#1681）
 import { reflectionQuestionVerdict, reflectionRunFactOf, REFLECTION_QUESTION_DAYS, type ReflectionRunFact } from "../improve-flow-bottlenecks"; // 12/25 W1（#1700）: 週の振り返りの問いの届き
@@ -196,7 +197,7 @@ const green: FlowFacts = {
   strategyBuiltOff: { hit: 30, assigned: 22, excluded: 8, unassigned: [], stale: [] }, // 12/25 統括役（#1681 段1）: W1 の見張りの 12/25 の実物（30行＝葉 22・地図でない 8）
   strategyReadout: { generatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), sourceMtime: new Date(NOW - 3.5 * 3_600_000).toISOString(), turnsIn: 2179, morningLine: "作戦の表: 竹内さんの一手が葉に入る 98.2%" }, // 12/25 W1（#1681）
   allTests: { at: new Date(NOW - 3 * 3_600_000).toISOString(), failing: [], guarded: [], notRun7d: 0, neverRun: 0, ranNow: 812, considered: 2390 }, // 12/25 W1（#1709 ②）
-  changedTests: { mainHead: "a".repeat(40), records: 3, exact: true, sinceFiles: [], rec: { head: "a".repeat(40), at: new Date(NOW - 3_600_000).toISOString(), ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0, gate: 5, gateNg: 0 } }, // 12/25 W1（#1709 の記録）・12/30 統括役（#2113）: 関所の欄
+  changedTests: { mainHead: "a".repeat(40), records: 3, exact: true, sinceFiles: [], rec: { head: "a".repeat(40), at: new Date(NOW - 3_600_000).toISOString(), ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0, gate: GATE_TESTS.length, gateNg: 0 } }, // 12/25 W1（#1709 の記録）・12/30 統括役（#2113）: 関所の欄（01/02 W2: 本数は名簿の長さ）
   qualityChain: { nights: Array.from({ length: 7 }, (_, i) => ({ night: new Date(Date.parse("2026-12-22T00:00:00Z") - i * 86_400_000).toISOString().slice(0, 10), items: [] })), maxNights: 7 }, // 12/25 W1（#1719）
   reflection: { lastQuestionAt: new Date(NOW - 2 * 86_400_000).toISOString(), runs: [{ at: new Date(NOW - 2 * 86_400_000).toISOString(), ok: true, skipped: false, write: true, weak: 2, asked: 2, qError: null }] }, // 12/25 W1（#1700）
   examSpare: { runs: [{ at: new Date(NOW - 3_600_000).toISOString(), route: "script:brain-exam-rt-on-1225", blockedScreening: 0, openaiCalls: 2, openaiUsd: 0.1, spareOn: true, spareTaken: 0, spareMax: 40 }], gates: [] },
@@ -457,7 +458,7 @@ t("実物⑩の数え: 鍵が無い・公開の鍵の拒否・鍵の未設定は
     out("audit-new-thing", "1", "TypeError: x is not a function"),
     { name: "README", body: "メモ" },
   ]);
-  assert.deepEqual(n, { total: 8, failed: 7, keyFailed: 3, chainFailed: 3, otherFailed: ["audit-new-thing"], writeRefused: [] });
+  assert.deepEqual(n, { total: 8, failed: 7, keyFailed: 3, chainFailed: 3, otherFailed: ["audit-new-thing"], writeRefused: [], mustPass: NIGHT_MUST_PASS.map((p) => ({ ...p, name: null, code: null })) });
 });
 // 2027-01-02 作業員W1（#2282・統括役の頼み ③）: 01/01 の晩の実物の形（178本中 落ち 3本＝4本以下で緑だった・2本は quality_daily_scope_chk の断り）
 t("実物（01/01 の晩）: 表の決まりの断りは writeRefused に分ける（鍵より後・連鎖より前・その他に入れない）", () => {
@@ -556,6 +557,63 @@ t("実物⑬: 途中の抜けだけ（後ろの台本は流れた＝晩の後に
   // tail の無い前の形の事実は、無い物を全部止まりとみなす（今まで通り赤）
   const old = { expected: chain.expected, have: chain.have, missing: chain.missing, lastAtMs: chain.lastAtMs };
   assert.equal(st({ ...f, nightJobs: { ...f.nightJobs, chain: old } }, "night_zero_cost_jobs").state, "bad");
+});
+// 2027-01-02 作業員W2（統括役 01/02 18時台の決め ア・NIGHT_MUST_PASS）: 必ず通る段（試験の問題の目録とつなぎ・外れの層・試験のブレインの読み）は1本でも通っていなければ赤。
+//   前は exam-rag の終わり 3（表に書けない）が落ち 1本＝緑の行の文の中だけだった（絶対に見る物は緑の行を畳む＝朝に見えない）
+t("必ず通る段の数え: 出力の名と終わりの番号（同じ台本の2回目は -2・朝の回の -morning は入れない・出力が無ければ null・2回流れたら落ちた方）・今までの数えは変えない", () => {
+  assert.deepEqual(NIGHT_MUST_PASS.map((p) => p.base), ["exam-rag", "audit-miss-layer", "exam-pick"]);
+  assert.equal(NIGHT_MUST_PASS_FROM, "2027-01-02", "試験のブレインを始めた晩（exit-chain-watch の EXAM_BRAIN_FROM_NIGHT）が読めていない＝必ず通る段を1晩も見ない");
+  assert.deepEqual(
+    [isMustPassName("exam-rag", "exam-rag"), isMustPassName("exam-rag", "exam-rag-2"), isMustPassName("exam-rag", "exam-rag-morning"), isMustPassName("exam-pick", "exam-pick-score"), isMustPassName("audit-miss-layer", "audit-miss")],
+    [true, true, false, false, false],
+  );
+  const n = nightOutTally([out("exam-rag", "3", "目録の抜け: 表に書けない 2"), out("audit-miss-layer", "0", "quality_daily: 60行"), out("exam-pick-morning", "1", "x"), out("audit-ok", "0", "ok")]);
+  assert.deepEqual(n.mustPass, [
+    { base: "exam-rag", ja: "試験の問題の目録とつなぎ", name: "exam-rag", code: "3" },
+    { base: "audit-miss-layer", ja: "外れの層と連携の切れ目", name: "audit-miss-layer", code: "0" },
+    { base: "exam-pick", ja: "試験のブレインの読み", name: null, code: null },
+  ]);
+  assert.deepEqual([n.failed, n.otherFailed], [2, ["exam-rag", "exam-pick-morning"]], "今までの数え（落ち・その他）は変えない");
+  assert.deepEqual(mustPassOf(new Map([["exam-rag", "0"], ["exam-rag-2", "1"]]))[0], { base: "exam-rag", ja: "試験の問題の目録とつなぎ", name: "exam-rag-2", code: "1" }, "2回流れたら落ちた方");
+  assert.deepEqual(mustPassBreaks({}), [], "前の形の事実（mustPass 無し）は数えない");
+});
+t("必ず通る段の赤: 1本でも落ちたら赤（落ち 1本でも）・後ろは流れたのに出力が無い・名簿に無いも赤・まだ流れていない所は止まりの判定に任せる・止まりと落ちの赤の文に添える・01/02 より前の晩は今まで通り", () => {
+  const NOW2 = Date.parse("2027-01-03T00:30:00Z"); // JST 01/03 09:30＝01/02 の晩の後
+  const pass = [out("exam-rag", "0", "ok"), out("audit-miss-layer", "0", "ok"), out("exam-pick", "0", "ok"), out("audit-x", "0", "ok")];
+  const names = pass.map((x) => x.name);
+  const facts = (files: Array<{ name: string; body: string }>, chain?: NonNullable<FlowFacts["nightJobs"]>["chain"]): FlowFacts => ({ ...green, nowMs: NOW2, nightJobs: { night: "2027-01-02", chain, ...nightOutTally(files) } });
+  assert.equal(st(facts(pass), "night_zero_cost_jobs").state, "ok");
+  assert.equal(st(facts(pass, nightChainFactOf(names, pass)), "night_zero_cost_jobs").state, "ok");
+  // exam-rag の終わり 3（表に書けない）＝落ち 1本でも赤・名と番号を出す
+  const ragFail = [out("exam-rag", "3", "目録の抜け"), ...pass.slice(1)];
+  const rag = st(facts(ragFail), "night_zero_cost_jobs");
+  assert.equal(rag.state, "bad");
+  assert.ok(rag.why.includes("必ず通る段が通っていない 1本") && rag.why.includes("試験の問題の目録とつなぎ〔exam-rag・終わりの番号 3〕") && rag.why.includes("4本中 落ち 1本"), rag.why);
+  // 01/01 の晩の事実（始める前）は今まで通り緑
+  assert.equal(st({ ...green, nowMs: Date.parse("2027-01-02T00:30:00Z"), nightJobs: { night: "2027-01-01", ...nightOutTally(ragFail) } }, "night_zero_cost_jobs").state, "ok");
+  // 後ろの段は流れたのに出力が無い（途中の抜け）＝赤・名簿に無い（スイッチで外した）＝赤・名簿の無い事実は出力の無い物を数えない
+  const noPick = pass.filter((f) => f.name !== "exam-pick");
+  const gap = st(facts(noPick, nightChainFactOf(names, noPick)), "night_zero_cost_jobs");
+  assert.equal(gap.state, "bad");
+  assert.ok(gap.why.includes("試験のブレインの読み〔exam-pick・後ろの段は流れたのに出力が無い〕"), gap.why);
+  const absent = st(facts(noPick, nightChainFactOf(names.filter((x) => x !== "exam-pick"), noPick)), "night_zero_cost_jobs");
+  assert.equal(absent.state, "bad");
+  assert.ok(absent.why.includes("試験のブレインの読み〔exam-pick・晩の名簿に無い"), absent.why);
+  assert.equal(st(facts(noPick), "night_zero_cost_jobs").state, "ok");
+  // まだ流れていない（tail）・最後の出力から 20分＝流している途中（緑）・もう落ちた必ず通る段は流している途中でも赤
+  const mid = { expected: 4, have: 2, missing: ["exam-pick", "audit-x"], lastAtMs: NOW2 - 20 * 60_000, tail: ["exam-pick", "audit-x"] };
+  assert.equal(st(facts(pass.slice(0, 2), mid), "night_zero_cost_jobs").state, "ok", "まだ流れていない試験のブレインの読みは止まりの判定に任せる");
+  const midBad = st(facts([ragFail[0], pass[1]], mid), "night_zero_cost_jobs");
+  assert.equal(midBad.state, "bad");
+  assert.ok(midBad.why.includes("必ず通る段が通っていない 1本"), midBad.why);
+  // 鎖が止まった晩は止まりの赤の文に添える（止まりの訳を消さない）
+  const stop = st(facts([ragFail[0], pass[1]], { ...mid, lastAtMs: NOW2 - NIGHT_CHAIN_STALL_MIN * 60_000 }), "night_zero_cost_jobs");
+  assert.equal(stop.state, "bad");
+  assert.ok(stop.why.includes("鎖が途中で止まった") && stop.why.includes("必ず通る段が通っていない 1本: 試験の問題の目録とつなぎ〔exam-rag・終わりの番号 3〕"), stop.why);
+  // 落ちが5本の晩も落ちの赤の文に添える
+  const many = st(facts([...ragFail, ...["a", "b", "c", "d"].map((x) => out(x, "1", "TypeError: x"))]), "night_zero_cost_jobs");
+  assert.equal(many.state, "bad");
+  assert.ok(many.why.includes("5本落ちた") && many.why.includes("必ず通る段が通っていない 1本"), many.why);
 });
 // 12/23 昼の実物 ⑪: 12/16 17:13 に .env.local が Vercel CLI で作り直され、鍵の行が消えた（12/23 08:54 まで7日）
 t("実物⑪: exam-night の .env.local に鍵の行が無い＝赤（どこに無いかを出す）・.env.local が無いのも赤", () => {
@@ -1581,15 +1639,15 @@ t("changed-tests の回の記録: 無い＝赤・main の頭か祖先の記録�
 // 2026-12-30 統括役（流れの点検 9:38・台帳 #2113）: 関所は GitHub で push の後にしか回らない＝合流の前の changed-tests の記録の関所の欄で見る
 t("#2113 合流の前の関所: 関所 5/5 緑＝緑・関所の赤＝赤（main_failing）・本数不足＝赤（owner_stalled）・欄なし・試験 0 本・祖先の後に変わった・記録なし＝未・行は changed_tests_main_head の後", () => {
   const H = "a".repeat(40), Q = "q".repeat(40);
-  const base: ChangedTestsFact = { mainHead: H, records: 3, exact: true, sinceFiles: [], rec: { head: H, at: "2026-12-30T00:00:00Z", ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0, gate: 5, gateNg: 0 } };
+  const base: ChangedTestsFact = { mainHead: H, records: 3, exact: true, sinceFiles: [], rec: { head: H, at: "2026-12-30T00:00:00Z", ran: 80, ok: 80, ng: 0, to: 0, knownRed: 0, skipped: 0, gate: 6, gateNg: 0 } };
   const v = (f: ChangedTestsFact | null | undefined) => gateBeforeMergeVerdict(f);
-  assert.equal(GATE_TESTS.length, 5, "関所の本数（名簿が変わったらこの試験の数も直す）");
-  assert.deepEqual(v(base), { state: "ok", why: "main の頭の記録 aaaaaaaaa で関所 5/5 本とも緑（合流の前に回した）" });
+  assert.equal(GATE_TESTS.length, 6, "関所の本数（名簿が変わったらこの試験の数も直す・01/02 に exam-brain-wiring で6本）");
+  assert.deepEqual(v(base), { state: "ok", why: "main の頭の記録 aaaaaaaaa で関所 6/6 本とも緑（合流の前に回した）" });
   // 12/30 の実物の形: W2 の (s?key) が regex-lost-backslash で落ちたまま main に入った
   const ng = v({ ...base, rec: { ...base.rec!, gateNg: 1, ng: 1, ok: 79 } });
-  assert.equal(ng.state, "bad"); assert.equal(ng.stall, "main_failing"); assert.match(ng.why, /関所の赤 1\/5（NG・時間切れ・既知の赤/);
+  assert.equal(ng.state, "bad"); assert.equal(ng.stall, "main_failing"); assert.match(ng.why, /関所の赤 1\/6（NG・時間切れ・既知の赤/);
   const few = v({ ...base, rec: { ...base.rec!, gate: 3 } });
-  assert.equal(few.state, "bad"); assert.equal(few.stall, "owner_stalled"); assert.match(few.why, /関所を 3\/5 本しか回していない/);
+  assert.equal(few.state, "bad"); assert.equal(few.stall, "owner_stalled"); assert.match(few.why, /関所を 3\/6 本しか回していない/);
   assert.equal(gateBeforeMergeVerdict({ ...base, rec: { ...base.rec!, gate: 3 } }, 3).state, "ok", "本数の線は名簿の長さ（引数で渡せる）");
   // 未（赤にしない）の4つ
   assert.equal(v(undefined).state, "unknown"); assert.equal(v(null).state, "unknown"); assert.equal(v({ ...base, rec: null }).state, "unknown");
