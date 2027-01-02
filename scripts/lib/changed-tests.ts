@@ -30,8 +30,11 @@ export const GATE_TESTS: readonly string[] = [
   "scripts/lib/__tests__/switch-mark-coverage.test.ts",
   "app/lib/__tests__/core-material-marks.test.ts",
   "app/lib/__tests__/regex-lost-backslash.test.ts",
+  // 2027-01-02 作業員W2（統括役 01/02 18時台の決め 5・台帳 #2233・KB cb9a0410「試験用のブレインをちゃんと使うのは絶対・無くならないように」）: 試験のブレインのつなぎ
+  //   （出口の計画が控えを読む・朝の答え合わせ・晩の段・見張り・必ず通る段）を文の形で見る。DB 0・LLM 0・一時フォルダだけ（数秒）
+  "scripts/lib/__tests__/exam-brain-wiring.test.ts",
 ];
-/** 倉庫の全部を舐めて名簿や決まりと照らす試験（名前も import も無いので、変えたファイルからは選ばれない）。手元の差の試験だけで毎回回す（GitHub の関所は5本のまま）。
+/** 倉庫の全部を舐めて名簿や決まりと照らす試験（名前も import も無いので、変えたファイルからは選ばれない）。手元の差の試験だけで毎回回す（GitHub の関所は GATE_TESTS の6本のまま）。
  *  2027-01-02 統括役: supabase-limit-guard（1,000行で黙って切れる読みの関所）が差の試験 1,360本に入っておらず、この束の4か所（答え待ちの名簿・段の表・台帳・影の比べ）と、
  *    その日に書いた試験のブレインの2か所が緑のまま main に入る所だった。足す基準: readdirSync／git ls-files で scripts か app の全部を読み、新しい違反を「増えた」で落とす試験（1本 15秒まで） */
 export const TREE_TESTS: readonly string[] = [

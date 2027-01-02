@@ -13,6 +13,11 @@
 //     --decision=<見張りの id>=<決めの頭8字>|<一手>|allow|forbid|<決めの言葉> で手で書く（欄が無い・正解と食い違う番は足さない・止める EXAM_ADD_DECISIONS=off）
 //   下見（書かない）: scripts/realmiss-add-watch.ts --watch=23143,22444 --why="<足す訳>" [--tag=23143=決め:7b18f795 …]
 //   足す:            … --apply   （spec.json・problems.json・番号の控え・共有の置き場・scripts/brain-exam/realmiss-added.json を書く）
+//   2027-01-02 統括役（竹内さん「試験で外したことはさ…問題集のようにしてさ、ちゃんと改善できるまで」・KB b3532808）:
+//     結ぶ:          scripts/realmiss-add-watch.ts --watch=<id,…> --link --why="<訳>" [--apply]
+//       もう試験にある番を「もう試験にある」で飛ばさず、その問題を毎晩の組の名簿に入れる（番の符号も meta に）。正解がその番のスタッフの道を通す問題だけ（決まりは scripts/lib/miss-turn-link.ts）。
+//       番ごとの行き先（もう居る／結ぶ／文の試験へ／正解を見直す／作る）を全部出す。書くのは realmiss-added.json だけ
+//     竹内さん本人の番で決めの欄が無い時は、2c377b1d（問題集は竹内さんが送った全部の記録から作る）を欄にする＝竹内さんの実際の一手を正解にする番を、決めの欄が無いだけで落とさない
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { classifyTurn, type WatchTurn } from "./lib/reply-match-daily";
@@ -24,6 +29,9 @@ import { deriveDecisions, parseDecisionArg, type ProblemDecision } from "./lib/e
 import { decisionGateRefusal, kbSetsForIds } from "./lib/exam-problem-decisions-server";
 import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE } from "./lib/exam-strategy-fields"; // 2026-12-25 W2（#1708 ②）: 作戦の欄の門
 import { examCacheRoot as examCacheRootOf } from "./lib/llm-cassette";
+import { PICK_DEFAULT_DECISION } from "./lib/exam-pick-turns";
+import { LINK_JA } from "./lib/miss-turn-link";
+import { linkBaseOf, linkPlansOf, linkTurnOf } from "./lib/miss-cover-run";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -57,6 +65,7 @@ async function main() {
     .in("id", ids);
   if (error) throw new Error(error.message);
   const rows = (data ?? []) as RealmissRow[];
+  if (flag("link")) { linkAdded(rows, ids, why); return; }
   // 表と同じ本番の一致の物差し（物差しの直し2つを on）
   process.env.REPLY_MATCH_AIX_BY_TEXT = "on"; process.env.REPLY_MATCH_LATER_AIX = "on"; process.env.REPLY_MATCH_AIX_BY_TEXT_KINDS ??= "off"; process.env.REPLY_MATCH_AIX_SAME_TEXT ??= "off"; /* 2026-12-24 W1 午後: 2本を既定 all にした（毎日の物差し）。この台本の数え方は前のまま（env で on にした時だけ数える）＝揃えるかは持ち主の決め */
   const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
@@ -100,6 +109,8 @@ async function main() {
       const k = tagKb(t), d = k ? kbs?.byId8.get(k) : undefined;
       if (d) for (const e of deriveDecisions(it.spec, d).entries) if (!ds.some((x) => x.kb === e.kb && x.move === e.move && x.polarity === e.polarity)) ds.push(e);
     }
+    // 竹内さん本人の番: 正解は竹内さんが実際にした一手（手で作らない・2c377b1d）
+    if (!ds.length && classifyTurn(it.r as unknown as WatchTurn, isTest).writerTakeuchi && it.spec.accept.length) ds.push({ kb: PICK_DEFAULT_DECISION.kb, move: it.spec.accept[0], polarity: "allow", quote: PICK_DEFAULT_DECISION.quote });
     if (ds.length) it.spec.decisions = ds;
     const refusal = await decisionGateRefusal(sb, it.spec);
     if (refusal) { skips.push(`#${it.r.id}: ${refusal}`); items.splice(items.indexOf(it), 1); continue; }
@@ -142,5 +153,24 @@ async function main() {
   for (const a of added) { f.ids[a.id] = `${why}（見張り #${a.it.r.id}）`; f.meta[a.id] = { watch: a.it.r.id, scene: String(a.it.r.scene_key || "場面なし"), ai: a.it.ai, staff: a.it.staff }; }
   writeFileSync(ADDED_FILE, JSON.stringify(f, null, 1) + "\n");
   console.log(`\n足した ${added.length}（${added.map((a) => a.id).join(",")}）→ ${SPEC_FILE}・${ADDED_FILE}`);
+}
+/** もう試験にある番の問題を、毎晩の組の名簿（realmiss-added.json）に結ぶ。下見は行き先だけ出す */
+function linkAdded(rows: readonly RealmissRow[], ids: readonly number[], why: string): void {
+  const base = linkBaseOf(process.cwd()), isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
+  const turns = ids.flatMap((id) => { const r = rows.find((x) => x.id === id), t = r ? linkTurnOf(r, isTest) : null; if (!t) console.log(`  #${id}: ${r ? "数えない番（試しの会話）" : "見張りの行が無い"}`); return t ? [t] : []; });
+  const plans = linkPlansOf(turns, base), f = JSON.parse(readFileSync(ADDED_FILE, "utf8")) as AddedFile, put: string[] = [];
+  f.ids = { ...(f.ids ?? {}) }; f.meta = { ...(f.meta ?? {}) };
+  for (const p of plans) {
+    const t = turns.find((x) => x.id === p.turn)!, r = rows.find((x) => x.id === p.turn)!;
+    console.log(`  #${p.turn} ${r.scene_key ?? "場面なし"}・本番の AI ${t.ai.join("・") || "—"}・スタッフ ${t.staff.join("・") || "—"} → ${LINK_JA[p.kind]}｜${p.why}${p.others.length ? `（ほかに ${p.others.join("・")}）` : ""}`);
+    // 名簿に入れる: 結ぶ番と、もう居るが番の印（meta）が無い問題（表の行は表が番を持つ）
+    if (!p.id || !(p.kind === "link" || (p.kind === "linked" && !base.inTable.has(p.id) && !f.meta[p.id]))) continue;
+    if (!f.ids[p.id]) f.ids[p.id] = `${why}（見張り #${p.turn}・もうある問題を毎晩の組に）`;
+    f.meta[p.id] = { watch: p.turn, scene: String(r.scene_key || "場面なし"), ai: [...t.ai], staff: [...t.staff] }; put.push(p.id);
+  }
+  if (!put.length) { console.log("名簿に足す問題なし（書かない）"); return; }
+  if (!flag("apply")) { console.log(`\n（--apply で ${put.join("・")} を ${ADDED_FILE} に書く。今は書かない）`); return; }
+  writeFileSync(ADDED_FILE, JSON.stringify(f, null, 1) + "\n");
+  console.log(`\n名簿に結んだ ${put.length}（${put.join("・")}）→ ${ADDED_FILE}`);
 }
 if (require.main === module) main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

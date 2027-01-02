@@ -13,8 +13,10 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { embedTexts } from "../app/lib/design-knowledge-rag-server";
 import { altUsageUsd } from "../app/lib/llm-price";
+import { recordAltUsageAuto } from "../app/lib/llm-usage-recorder";
 import { callDeepSeek } from "../app/lib/vision-alt-provider";
-import { askOrderOf, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_JA, parsePick, PICK_DIR, PICK_LIMITS, pickFileOf, pickKeyOf, pickMode, rankPicks, sha12, vecOf, type AiSide, type MissPick, type PickFile, type SwitchCard, type TailInput } from "./lib/exam-pick";
+import { askOrderOf, askPick, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_JA, parsePick, PICK_DIR, PICK_LIMITS, pickFileOf, pickKeyOf, pickMode, rankPicks, sha12, vecOf, type AiSide, type PickUse, type MissPick, type PickFile, type SwitchCard, type TailInput } from "./lib/exam-pick";
+import { calibLinesOf } from "./lib/exam-pick-score"; // 2027-01-02 作業員W2（#2233）: 前の晩の答え合わせ（score-<晩>.json の lines・8本・1本120字まで）
 import { EXIT_JA, EXIT_PLAN_DIR, type ExitCode } from "./lib/exit-plan";
 import { EXIT_DAY_FROM, EXIT_DAY_TO } from "./lib/exit-plan-auto";
 import { ownerStandardIndex } from "./lib/exam-owner-standard";
@@ -25,6 +27,12 @@ import { matchKb } from "./lib/exam-rag-store";
 import { loadPickSt2Detailed, pickSt2StatLine } from "./lib/pick-st2";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { COVER_JA, COVER_NIGHTS, examStateOf, type CoverState, type NightCell } from "./lib/miss-cover";
+import { linkBaseOf, linkTurnOf, readWatchRows, runMissCover, type CoverMissIn } from "./lib/miss-cover-run"; // 2027-01-02 統括役（外れの問題集・KB b3532808）
+import { fitsTurn, problemsOfTurn } from "./lib/miss-turn-link";
+import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts"; // 働き方の考え（場面 work）はお客様の番の試験に混ぜない
+import { fillProblemsFromShared } from "./lib/exam-problems-store";
+import { missBreakJaOf, type MissBreak } from "../app/lib/miss-layer";
+import { isNoLineTestConversation, isTestConversation } from "../app/lib/test-conversations";
 import { finalRouteOf, tallyRows, type ExamRowLite, type SpecLite } from "./lib/realmiss-compare";
 import { st2TextBlockReason } from "./lib/st2-send-gate";
 import { groupRowsOf, nightKeyOfMs } from "./lib/switch-effect-files";
@@ -73,10 +81,14 @@ function aiSideOf(r: Row | undefined): AiSide {
   return { first: [S1(raw.action, 80), S1(raw.reply_direction, 110), raw.reason ? `訳: ${S1(raw.reason, 70)}` : ""].filter(Boolean).join("・") || "記録なし", last: `${one(b)}${r.draft?.text ? `／書いた文: ${S1(r.draft.text, 260)}` : ""}`, code: String(r.path?.code ?? "?"), judged: finalRouteOf(r)?.code.label, read: S1(tc.situation, 200) };
 }
 
+/** 外れの問題集の回に渡す物。読みや LLM が途中で落ちても、ここまで出来ていれば最後に必ず回す */
+let coverJob: ((builds: ReadonlyMap<number, string>) => Promise<unknown>) | null = null;
+let coverBuilds = new Map<number, string>();
+const isTest = (c: string) => isTestConversation(c) || isNoLineTestConversation(c);
+
 async function main(): Promise<void> {
   const t0 = Date.now(), cache = examCacheRoot(), root = arg("root", process.cwd()), RESULTS = join(root, "scripts", "brain-exam", "results"), night = nightKeyOfMs(t0), mode = pickMode(process.env), llm = flag("llm");
   const say = (s: string) => console.log(s), lap = (s: string) => { if (flag("time")) say(`  [${Math.round((Date.now() - t0) / 100) / 10}秒] ${s}`); };
-  if (mode === "off") { say("試験のブレイン: EXAM_PICK=off＝選ばない（計画は数の順）"); return; }
   const hour = new Date(t0 + 9 * 3_600_000).getUTCHours();
   if (llm && hour >= EXIT_DAY_FROM && hour < EXIT_DAY_TO) { say(`試験のブレイン: 今は ${hour}時＝DeepSeek は夜（22〜8時）だけ。--llm を外せば中身だけ見られる`); process.exitCode = 1; return; }
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } });
@@ -86,23 +98,28 @@ async function main(): Promise<void> {
   const nights = ls(RESULTS).flatMap((f) => { const m = /^rt-main-(\d{4})\.realmiss\.json$/.exec(f); const n = m ? readJson<Note>(join(RESULTS, f)) : null; return m && n?.endedAt && n.at ? [{ mmdd: m[1], at: n.at, note: n, onEnded: !!readJson<Note>(join(RESULTS, `rt-on-${m[1]}.realmiss.json`))?.endedAt }] : []; }).sort((a, b) => a.at.localeCompare(b.at)).slice(-COVER_NIGHTS - 2);
   if (!nights.length) throw new Error(`本物の外れの main の組が1つも無い（${RESULTS}）`);
   const specs = new Map((readJson<Spec[]>(join(root, "scripts", "brain-exam", "spec.json")) ?? []).map((s) => [(s as { id: string }).id, s]));
-  const cells = new Map<string, NightCell[]>(), lastMain = new Map<string, Row>(), lastOn = new Map<string, Row>(), put = (id: string, night: string, k: "main" | "on", v: boolean) => { const xs = cells.get(id) ?? [], c = xs.find((x) => x.night === night); if (c) c[k] = v; else xs.push({ night, main: k === "main" ? v : null, on: k === "on" ? v : null }); cells.set(id, xs); };
+  const cells = new Map<string, NightCell[]>(), lastMain = new Map<string, Row>(), lastOn = new Map<string, Row>(), put = (id: string, at: string, k: "main" | "on", v: boolean) => { const night = at.slice(0, 10), xs = cells.get(id) ?? [], c = xs.find((x) => x.night === night); if (c) c[k] = v; else xs.push({ night, at, main: k === "main" ? v : null, on: k === "on" ? v : null }); cells.set(id, xs); };
   for (const n of nights) for (const k of ["main", "on"] as const) {
     if (k === "on" && !n.onEnded) continue;
     const rows = groupRowsOf(RESULTS, `rt-${k}-${n.mmdd}`) as unknown as Row[];
-    for (const [id, t] of tallyRows(rows, specs)) if (t.n) put(id, n.at.slice(0, 10), k, t.pass * 2 > t.n);
+    for (const [id, t] of tallyRows(rows, specs)) if (t.n) put(id, n.at, k, t.pass * 2 > t.n);
     for (const r of rows) if (r.brain) (k === "main" ? lastMain : lastOn).set(r.id, r);
   }
   const basedOn = `rt-main-${nights[nights.length - 1].mmdd}`, ids = [...new Set(nights.flatMap((n) => (n.note.parts ?? []).filter((p) => p.key !== "g").flatMap((p) => p.ids)))].filter((id) => cells.has(id));
   lap(`晩 ${nights.map((n) => n.mmdd).join("・")}・問題 ${ids.length}`);
 
   // ─── 番と重さ（竹内さんとの一致の外れ3・竹内さん本人の問題2・従業員1・参考は聞かない） ───
-  const turnOf = new Map<string, number>(), table = readJson<{ windows: Record<string, { rows: Array<{ id: string; watch?: number }> }> }>(join(root, "scripts", "brain-exam", "realmiss-table.json")), added = readJson<{ meta: Record<string, { watch?: number }> }>(join(root, "scripts", "brain-exam", "realmiss-added.json"));
-  for (const w of Object.values(table?.windows ?? {})) for (const r of w.rows) if (r.watch) turnOf.set(r.id, r.watch);
-  for (const [id, m] of Object.entries(added?.meta ?? {})) if (m.watch) turnOf.set(id, m.watch);
-  for (const [id, s] of specs) { const w = (s as { watch?: number }).watch ?? Number(/見張り\s*#?(\d{4,6})/.exec(String((s as { source?: string }).source ?? ""))?.[1] ?? 0); if (w && !turnOf.has(id)) turnOf.set(id, w); }
-  const layerFile = ls(join(cache, "miss-layer")).filter((f) => /^\d{4}-\d\d-\d\d\.json$/.test(f)).sort().pop(), layers = new Map((readJson<{ prod?: { rows?: Array<{ id: number; ok: boolean; layer: string | null; flags?: string[] }> } }>(join(cache, "miss-layer", layerFile ?? "none"))?.prod?.rows ?? []).filter((r) => !r.ok).map((r) => [r.id, r]));
-  const problems = readJson<Array<{ id: string } & Record<string, unknown>>>(join(root, "scripts", "brain-exam", "problems.json")) ?? [], owner = ownerStandardIndex(readJson(join(root, "scripts", "brain-exam", "writer-labels.json")), problems);
+  const base = linkBaseOf(root, cache), turnOf = new Map(base.spec.flatMap((s) => (s.watch ? [[s.id, s.watch] as const] : [])));
+  type LayerRow = { id: number | string; ok: boolean; layer: string | null; flags?: string[]; brk?: MissBreak | null; notes?: string[] };
+  const layerFile = ls(join(cache, "miss-layer")).filter((f) => /^\d{4}-\d\d-\d\d\.json$/.test(f)).sort().pop(), layerJson = readJson<{ prod?: { rows?: LayerRow[] }; exam?: { rows?: LayerRow[] } }>(join(cache, "miss-layer", layerFile ?? "none")), layers = new Map((layerJson?.prod?.rows ?? []).filter((r) => !r.ok).map((r) => [Number(r.id), r] as const));
+  // 番の字の無い手作りの問題も、会話と時刻で外れの番に結ぶ（読めなければ印のある物だけで続ける）
+  const missTurns = await readWatchRows(sb, [...layers.keys()]).then((rs) => rs.flatMap((r) => { const t = linkTurnOf(r, isTest); return t ? [t] : []; })).catch((e) => { say(`  ⚠ 外れの番の行が読めない（${e instanceof Error ? e.message.slice(0, 100) : e}）`); return []; });
+  for (const t of missTurns) for (const p of problemsOfTurn(t, base.spec)) if (fitsTurn(p, t.staff) && (!turnOf.has(p.id) || p.watch === t.id)) turnOf.set(p.id, t.id);
+  const examLink = new Map((layerJson?.exam?.rows ?? []).flatMap((r) => (!r.ok && r.brk ? [[String(r.id), missBreakJaOf(r.brk)] as const] : [])));
+  coverJob = (builds) => runMissCover(sb, { root, cacheRoot: cache, night, misses: [...layers.values()].map((r): CoverMissIn => ({ id: Number(r.id), layer: r.layer, flags: r.flags, brk: r.brk ?? null, notes: r.notes })), cellsOf: (p) => cells.get(p) ?? [], examLink, builds, nowMs: t0, write: flag("write"), say, isTest });
+  if (mode === "off") { say("試験のブレイン: EXAM_PICK=off＝選ばない（計画は数の順）。外れの問題集だけ回す"); return; }
+  // 手元に無い問題は共有の置き場から足して読む（ほかの作業の場所で足した問題・書かない）
+  const problems = fillProblemsFromShared([...specs.values()] as unknown as Array<Record<string, unknown>>, (readJson<Array<{ id: string } & Record<string, unknown>>>(join(root, "scripts", "brain-exam", "problems.json")) ?? []), { addMissing: () => true }).problems as Array<{ id: string } & Record<string, unknown>>, owner = ownerStandardIndex(readJson(join(root, "scripts", "brain-exam", "writer-labels.json")), problems);
   const who = (id: string) => (owner.readable ? owner.of(id) : "none");
   const all = ids.map((id) => { const turn = turnOf.get(id) ?? null, lay = turn ? layers.get(turn) : undefined, s = examStateOf(cells.get(id) ?? []); return { id, turn, lay, weight: lay ? 3 : who(id) === "owner" ? 2 : who(id) === "ref" ? 0 : 1, state: (lay?.layer === "set_aside" ? "ask" : s.state) as CoverState, cells: s.why, main: s.main, on: s.on }; });
   const only = arg("only").split(",").filter(Boolean), pool = all.filter((x) => x.weight > 0 && (!only.length || only.includes(x.id))), ask = askOrderOf(pool, only.length || PICK_LIMITS.maxAsk), allOf = new Map(all.map((x) => [x.id, x]));
@@ -131,7 +148,7 @@ async function main(): Promise<void> {
   // ─── 必ず読む物 ───
   const [p0, th, ax, idx, links] = await Promise.all([
     sb.from("system_design_thinking").select("id, title, insight").eq("is_current", true).eq("priority", 0).limit(200),
-    sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, hit_n, miss_n").is("retired_by", null).limit(500),
+    sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, hit_n, miss_n").not("scenes", "cs", ST2_NOT_WORK_CS).is("retired_by", null).limit(500),
     sb.from("aix_registry").select("key, button, picker_label, meaning, when_use, boundary").eq("is_current", true).limit(500),
     fetchAllRowsResult<IdxRow>((a, b) => sb.from("exam_problem_index").select("id, type, sub, words, answer, accept, embedding").in("id", ids).order("id").range(a, b), { label: "exam_problem_index" }),
     fetchAllRowsResult<{ problem_id: string; kb_id: string; score: number }>((a, b) => sb.from("exam_problem_kb_links").select("problem_id, kb_id, score").in("problem_id", ask.map((x) => x.id)).order("problem_id").order("kb_id").range(a, b), { label: "exam_problem_kb_links" })]);
@@ -140,7 +157,8 @@ async function main(): Promise<void> {
   const dropped: string[] = [], pass = <T,>(kind: string, xs: readonly T[], idOf: (x: T) => string, text: (x: T) => string): T[] => xs.filter((x) => { const w = st2TextBlockReason(text(x), "deepseek"); if (w) dropped.push(`${kind} ${idOf(x)}（${w}）`); return !w; });
   const P0 = pass("P0", (p0.data ?? []) as Array<{ id: string; title: string; insight: string }>, (x) => x.id.slice(0, 8), (x) => `${x.title} ${x.insight}`), TH = pass("考え", (th.data ?? []) as Array<{ id: string; name: string; statement: string; when_yes: string | null; when_no: string | null; hit_n: number | null; miss_n: number | null }>, (x) => x.id, (x) => `${x.name} ${x.statement} ${x.when_yes ?? ""} ${x.when_no ?? ""}`);
   const AX = pass("AIX", (ax.data ?? []) as Array<{ key: string; button: string | null; picker_label: string | null; meaning: string | null; when_use: string | null; boundary: string | null }>, (x) => x.key, (x) => `${x.meaning ?? ""} ${x.when_use ?? ""} ${x.boundary ?? ""}`), CARDS = pass("スイッチ", cards, (x) => x.sw, (x) => `${x.desc} ${x.detail ?? ""} ${x.result}`);
-  const calib = ls(join(cache, PICK_DIR)).filter((f) => /^score-\d{4}-\d\d-\d\d\.json$/.test(f)).sort().slice(-3).reverse().flatMap((f) => (readJson<{ lines?: string[] }>(join(cache, PICK_DIR, f))?.lines ?? []).map((x) => `${f.slice(11, 16)} の晩: ${S1(x, 160)}`)).slice(0, 12);
+  // 当たり外れ（必ず読む物の calib）: 今夜より前で一番新しい朝の答え合わせ（exit-plan.ts --write の morningPickCheck が書く score-<晩>.json・壊れた控えは飛ばしてその前の晩）
+  const calib = calibLinesOf(cache, night).lines;
   const head = buildHead({ p0: P0, thoughts: TH, aix: AX, cards: CARDS, calib, ...(flag("long") ? { digest: ["brain", "aix", "reply"].map((a) => { const f = join(root, "memory", `rules_digest_${a}.md`); return existsSync(f) ? readFileSync(f, "utf8") : ""; }).join("\n\n") } : {}) });
   say(`  必ず読む物 ${head.text.length.toLocaleString()}字（${head.sections.filter((s) => s.chars).map((s) => `${HEAD_JA[s.key].split("（")[0].split(":")[0].slice(0, 16)} ${s.n}・${s.chars.toLocaleString()}字`).join("／")}）・印 ${head.hash}${dropped.length ? `・関所で外した ${dropped.length}: ${dropped.slice(0, 8).join("・")}` : ""}`);
   if (head.missing.length) throw new Error(`必ず読む物が欠けている（${head.missing.map((k) => HEAD_JA[k]).join("・")}）＝選ばせない`);
@@ -198,17 +216,15 @@ async function main(): Promise<void> {
   if (!llm) { say(`  見るだけ（LLM 0・書かない・${Math.round((Date.now() - t0) / 1000)}秒）。先頭を見るには --head`); if (flag("head")) say(head.text); return; }
 
   // ─── 聞く（1番目で先頭を温めてから並べて・上限の額と時間で止める） ───
-  const maxUsd = Math.min(Number(arg("max-usd", "0.6")) || 0.6, Number(process.env.EXAM_MAX_USD) > 0 ? Number(process.env.EXAM_MAX_USD) : Infinity), endAt = t0 + (Number(arg("budget-min", "9")) || 9) * 60_000, use = { calls: 0, usd: 0, hit: 0, miss: 0 };
+  const maxUsd = Math.min(Number(arg("max-usd", "0.6")) || 0.6, Number(process.env.EXAM_MAX_USD) > 0 ? Number(process.env.EXAM_MAX_USD) : Infinity), endAt = t0 + (Number(arg("budget-min", "9")) || 9) * 60_000, use: PickUse = { calls: 0, usd: 0, hit: 0, miss: 0, empty: 0 };
   const one = async (j: (typeof todo)[number]): Promise<void> => {
-    for (const effort of ["high", "low"]) {
-      if (use.usd >= maxUsd || Date.now() > endAt) { failed.push({ id: j.x.id, why: use.usd >= maxUsd ? "額の上限" : "時間の上限" }); return; }
-      const r = await callDeepSeek(head.text, j.tail.text, { model: MODEL, effort, maxTokens: 9000, timeoutMs: Math.max(20_000, Math.min(240_000, endAt - Date.now() + 30_000)), action: ACTION });
-      if (!r) continue;
-      use.calls++; use.hit += r.usage.cacheHit; use.miss += r.usage.cacheMiss; use.usd += altUsageUsd({ model: r.model || MODEL, input_uncached: r.usage.cacheMiss, cache_read: r.usage.cacheHit, output_tokens: r.usage.output });
-      const p = parsePick(r.text, { allowed, refs: j.tail.refs, stuck: j.x.state === "no_fix" });
-      if (p) { misses.push({ id: j.x.id, turn: j.x.turn ? String(j.x.turn) : null, weight: j.x.weight, state: j.x.state, ...p, key: j.key }); return; }
-    }
-    failed.push({ id: j.x.id, why: "答えが読めない（2回）" });
+    // 使った数は中の記録の口（onAutoUsage）から＝本文が空の回も額に入る。口を渡すと callDeepSeek は自分では残さないので、ここで1回ずつ残す
+    const r = await askPick(async (effort, onUsage) => (await callDeepSeek(head.text, j.tail.text, { model: MODEL, effort, maxTokens: 9000, timeoutMs: Math.max(20_000, Math.min(240_000, endAt - Date.now() + 30_000)), action: ACTION,
+      onAutoUsage: (x) => { onUsage(x.usage); try { recordAltUsageAuto(x); } catch { /* 記録の失敗で止めない */ } } }))?.text ?? null,
+    (text) => parsePick(text, { allowed, refs: j.tail.refs, stuck: j.x.state === "no_fix" }),
+    { use, maxUsd, endAt, usdOf: (u) => altUsageUsd({ model: MODEL, input_uncached: u.input_tokens, cache_read: u.cache_read_input_tokens, output_tokens: u.output_tokens }) });
+    if ("value" in r) misses.push({ id: j.x.id, turn: j.x.turn ? String(j.x.turn) : null, weight: j.x.weight, state: j.x.state, ...r.value, key: j.key });
+    else failed.push({ id: j.x.id, why: r.why });
   };
   if (todo.length) { await one(todo[0]); const rest = todo.slice(1); await Promise.all(Array.from({ length: 5 }, async () => { for (let j = rest.shift(); j; j = rest.shift()) await one(j); })); }
 
@@ -216,13 +232,19 @@ async function main(): Promise<void> {
   const file: PickFile = { v: 1, night, at: new Date().toISOString(), basedOn, mode: mode === "shadow" ? "shadow" : "on", head: { chars: head.text.length, hash: head.hash, sections: head.sections }, misses: misses.sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : 1)), failed, rank: rankPicks(misses), usage: { calls: use.calls, usd: Math.round(use.usd * 1e4) / 1e4, hit: use.hit + use.miss ? Math.round((use.hit / (use.hit + use.miss)) * 1000) / 1000 : 0 } };
   const out = pickFileOf(cache, night), stopOf = (sw: string) => cardOf.get(sw)?.stop ?? null;
   if (flag("write")) { mkdirSync(join(cache, PICK_DIR), { recursive: true }); writeFileSync(out, JSON.stringify(file)); }
-  say(`  聞いた ${use.calls}回・$${file.usage.usd}・キャッシュの当たり ${Math.round(file.usage.hit * 100)}%・読めた ${misses.length}番・聞けない ${failed.length}番`);
+  say(`  聞いた ${use.calls}回${use.empty ? `（本文が空 ${use.empty}回も額に入れた）` : ""}・$${file.usage.usd}・キャッシュの当たり ${Math.round(file.usage.hit * 100)}%・読めた ${misses.length}番・聞けない ${failed.length}番`);
   for (const r of file.rank.slice(0, 15)) say(`   点 ${r.score} ${r.sw}（${r.ids.join("・")}）${stopOf(r.sw) ? `✕ ${stopOf(r.sw)}` : ""}`);
   const blocked = blockedPicksOf(file, stopOf), builds = buildsOf(file);
+  coverBuilds = new Map(builds.flatMap((b) => (b.turn ? [[Number(b.turn), `${b.what}［${b.where}］`] as const] : [])));
   if (blocked.length) say(`  直ると読んだのに止まっている ${blocked.length}本: ${blocked.slice(0, 6).map((b) => `${b.sw}（点 ${b.score}・${b.stop}）`).join("／")}`);
   for (const b of builds.slice(0, 12)) say(`   作る案 ${b.id}${b.turn ? `（番 ${b.turn}）` : ""}: ${b.what}［${b.where}］`);
   say(`  ${flag("write") ? `控え: ${out}` : "書いていない（--write で控える）"}（${Math.round((Date.now() - t0) / 1000)}秒）`);
   if (!misses.length) { say("  1番も読めなかった＝計画は数の順のまま（見張りが赤にする）"); process.exitCode = 1; }
 }
 
-main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
+/** 外れの問題集の回（--write の晩と、見るだけの --cover）。試験のブレインの側が落ちても回す・こちらが落ちたら終わり1 */
+async function coverPass(): Promise<void> {
+  if (!coverJob || !(flag("write") || flag("cover"))) return;
+  try { await coverJob(coverBuilds); } catch (e) { console.error(`外れの問題集の回が落ちた: ${e instanceof Error ? e.message : e}`); process.exitCode = 1; }
+}
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; }).finally(coverPass);

@@ -15,15 +15,19 @@
 //   2027-01-01 21時台（統括役の知らせ・竹内さん「おすすめですすめていって」）: 本番に列ができた（root_keys TEXT[] NOT NULL DEFAULT '{}'・GIN）。
 //      書く側: work-items --add --root-keys・found-gap-ledger の rootKeys・weakness-bridge-run（弱い所の束）・audit-brain-direction-loss（W 行）・
 //      audit-aix-takeuchi-root（AIX の根）・pillar-intake の束（中身の鍵を合わせる）。根の名を持たない書き手（試験・決め・流れの点検など）は空のまま
+//   2027-01-02 18時台（統括役・KB b3532808・竹内さん「試験で外したことはさ…問題集のようにしてさ、ちゃんと改善できるまで」）: 5つ目の種 turn:<見張りの番>＝竹内さんとの一致の外れ1番に結ぶ鍵。
+//      型ごとの鍵は「一番多い型」の行にしか結べず、残りの外れは誰も持っていなかった（外れの18番のうち持ち主があるのは1つの型だけ）。1番＝外れ1件として数える
 //   ④ 言い直し: 行が「どの外れの根を直すか」を列で持てば、題の書き方に頼らず外れの件数で並べられる。書く側と数える側が同じ関数なので鍵の形が割れない
 
 /** 1行に持つ鍵の上限（束の行でも 12 で十分・長い配列は読む側の費用になる） */
 export const ROOT_KEYS_MAX = 12;
-export const ROOT_KEY_KINDS = ["det", "root", "aix", "weak"] as const;
+export const ROOT_KEY_KINDS = ["det", "root", "aix", "weak", "turn"] as const;
 export type RootKeyKind = (typeof ROOT_KEY_KINDS)[number];
 
 const DET_RE = /^[A-Z][A-Z0-9]{1,5}$/;
 const ROOT_TYPE_RE = /^[a-z_]+(?::[A-Za-z0-9_\-]+)+$/;
+/** 見張りの番（line_watch_turns.id・4〜7桁の数字だけ＝会話の id やお客様の名は入らない） */
+const TURN_RE = /^[1-9]\d{3,6}$/;
 /** 弱い所の key（本番は 18〜80字・ほとんどが英数と記号）。空白と改行は入れない */
 const WEAK_RE = /^[^\s]{6,80}$/;
 const nfkc = (s: string) => s.normalize("NFKC").trim();
@@ -32,11 +36,12 @@ const nfkc = (s: string) => s.normalize("NFKC").trim();
 export function rootKeyNorm(k: string | null | undefined): string | null {
   if (!k) return null;
   const s = nfkc(k);
-  const m = s.match(/^(det|root|aix|weak):(.+)$/);
+  const m = s.match(/^(det|root|aix|weak|turn):(.+)$/);
   if (!m) return null;
   const [, kind, rest] = m;
   if (kind === "det") return DET_RE.test(rest) ? `det:${rest}` : null;
   if (kind === "weak") return WEAK_RE.test(rest) ? `weak:${rest}` : null;
+  if (kind === "turn") return TURN_RE.test(rest) ? `turn:${rest}` : null;
   // root:<層>:<型>・aix:<層>:<型>: 型が検出器の鍵なら det へ寄せる（層と返信／AIX をまたいで1つ）
   if (!ROOT_TYPE_RE.test(rest)) return null;
   const parts = rest.split(":");
@@ -59,6 +64,8 @@ export function rootKeysMerge(existing: ReadonlyArray<string> | null | undefined
 /** 書く側の入口: 検出器の鍵・外れの根の型・弱い所の key から鍵を作る（行を作る道具が持っている名をそのまま渡す） */
 export const detKeyOf = (code: string) => rootKeyNorm(`det:${code}`);
 export const weakKeyOf = (key: string) => rootKeyNorm(`weak:${key}`);
+/** 竹内さんとの一致の外れの番 → 鍵 */
+export const turnKeyOf = (turn: number | string) => rootKeyNorm(`turn:${turn}`);
 /** quality_daily の metric（root_layer:<層>:<型>＝返信・aix_root:<層>:<型>＝AIX）から鍵。層の合計・進み・直った型・過去の型は鍵にしない（今の外れでない） */
 export function rootKeyOfLayerMetric(metric: string | null | undefined): string | null {
   const m = (metric ?? "").match(/^(root_layer|aix_root):([a-z_]+):(.+)$/);
@@ -130,7 +137,8 @@ export function missOfRow(r: RootKeyRow, counts: ReadonlyMap<string, number>): {
   const refs: string[] = [];
   let n = 0;
   for (const k of keys) {
-    const v = counts.get(k) ?? 0;
+    // 番の鍵は外れ1件（型の数えに無い＝その番が一致の外れである事そのもの）
+    const v = counts.get(k) ?? (k.startsWith("turn:") ? 1 : 0);
     if (v > 0) { n += v; refs.push(k.length > 48 ? `${k.slice(0, 48)}…` : k); }
   }
   return { n, refs, keys, source: col.length ? "column" : keys.length ? "text" : "none" };

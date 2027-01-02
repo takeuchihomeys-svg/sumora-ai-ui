@@ -64,6 +64,7 @@ import { isHoleReachDay, holesNotReached, holesMaxNew, type HoleRow } from "./li
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { brainLossBlock } from "./lib/brain-loss-block"; // 2026-12-10 作業員D: ブレインの手が文で消える型の上位5（読むだけ）
 import { aixRootBlock } from "./lib/aix-root-block"; // 2026-12-10 作業員D: AIX のボタン・ピッカー 竹内さんの押した物 vs ブレインの予測（読むだけ・KB 8f01c623）
+import { withoutThinDay } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255）: 材料の足りない日の1行（image_fill:_thin）は欄に数えない・別の1行
 import { linkBreakBlock } from "./lib/link-break-metrics"; // 2026-12-25 作業員W1（#1719）: 切れ目の物差し（つなぎ別・ブレイン→文／ブレイン→AIX・読むだけ）
 
 const argv = process.argv.slice(2);
@@ -1256,9 +1257,10 @@ async function main() {
   if (doMetrics && existsSyncPU("scripts/image-field-fill-daily.ts")) {
     const imgDay = jstDay(now - 86_400_000);
     try { runTsx(["scripts/image-field-fill-daily.ts", ...(flag("write") ? ["--write"] : []), `--day=${imgDay}`], 180_000); } catch { lines.push("- 画像の欄の埋まり: 台本が失敗（作業員G・台帳 #509）"); }
-    const { data: qi } = await sb.from("quality_daily").select("metric,value,n").eq("day", imgDay).like("metric", "image_fill:%").limit(500);
-    const low = ((qi ?? []) as Array<{ metric: string; value: number | null; n: number | null }>).filter((r) => r.value != null && r.value < 0.9).sort((a, b) => Number(a.value) - Number(b.value));
-    lines.push(`- 画像の欄の埋まり（${imgDay}・${(qi ?? []).length}欄）: 90% に届かない ${low.length}${low.length ? `（${low.slice(0, 6).map((r) => `${r.metric.replace("image_fill:", "")} ${Math.round(Number(r.value) * 100)}%`).join("・")}）` : ""}`);
+    const { data: qi0 } = await sb.from("quality_daily").select("metric,value,n").eq("day", imgDay).like("metric", "image_fill:%").limit(500);
+    const { rows: qi, thin: qiThin } = withoutThinDay((qi0 ?? []) as Array<{ metric: string; value: number | null; n: number | null }>);
+    const low = qi.filter((r) => r.value != null && r.value < 0.9).sort((a, b) => Number(a.value) - Number(b.value));
+    lines.push(`- 画像の欄の埋まり（${imgDay}・${qi.length}欄${!qi.length && qiThin.length ? `・材料の足りない日＝画像 ${qiThin[0].n ?? 0}枚で種類ごとに5枚に届かず書いていない` : ""}）: 90% に届かない ${low.length}${low.length ? `（${low.slice(0, 6).map((r) => `${r.metric.replace("image_fill:", "")} ${Math.round(Number(r.value) * 100)}%`).join("・")}）` : ""}`);
     if (low.length) growthFix.push(`画像の欄の埋まりが 90% に届かない ${low.length}欄（${low.slice(0, 3).map((r) => `${r.metric.replace("image_fill:", "")} ${Math.round(Number(r.value) * 100)}%`).join("・")}）→ 作業員G・台帳 #509`);
   }
   // 物件検索の数（作業員D・2026-12-08 夜・統括役の頼み「今夜は物件検索が最優先」）: 前の日 JST の 5件未満・0件の検索／スタッフがエリアを広げて探し直した会話／送った物件のうち拡張が出した物の割合

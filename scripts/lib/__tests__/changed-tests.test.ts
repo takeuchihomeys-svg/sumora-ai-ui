@@ -319,10 +319,10 @@ t("倉庫の全部を見る試験（01/02）: 名簿は置き場にあり、関�
   assert.deepEqual(w, [...GATE_TESTS, ...TREE_TESTS]);
   assert.equal(withGateTests([], all).find((p) => p.test === TREE_TESTS[0])!.via, "倉庫の全部を見る試験");
 });
-t("関所の名簿（#2113）: GATE_TESTS は gate-tests.yml の for の名簿と同じ順で同じ5本・どれも置き場にある・for の無い yml は空", () => {
+t("関所の名簿（#2113）: GATE_TESTS は gate-tests.yml の for の名簿と同じ順で同じ6本・どれも置き場にある・for の無い yml は空", () => {
   const yml = readFileSync(join(ROOT, ".github", "workflows", "gate-tests.yml"), "utf8");
   assert.deepEqual(gateTestsInWorkflow(yml), [...GATE_TESTS], "gate-tests.yml の for と GATE_TESTS がずれた（片方だけ直した）＝両方を同じに");
-  assert.equal(GATE_TESTS.length, 5);
+  assert.equal(GATE_TESTS.length, 6, "01/02 作業員W2（統括役の決め 5）: 6本目に exam-brain-wiring");
   for (const g of GATE_TESTS) assert.ok(tracked.includes(g), `関所の試験が置き場に無い: ${g}`);
   assert.deepEqual(gateTestsInWorkflow("jobs:\n  x:\n    steps: []\n"), [], "名簿を読めない時に同じと言わない");
   assert.deepEqual(gateTestsInWorkflow("          for t in a.ts  b.ts; do\n"), ["a.ts", "b.ts"]);
@@ -378,7 +378,7 @@ t("分けた回のまとめ: 全部の組がそろえば1回分（数は足す�
   const whole = r({ head: "h0", at: "2027-01-01T08:00:00Z" });
   const j = joinPartRecords([whole, r({ part: "1/2", ng: 1, ok: 9 }), r({ part: "2/2", at: "2027-01-02T08:20:00Z", gate: 2, sec: 160, dirty: true })]);
   assert.equal(j.length, 2); assert.deepEqual(j[0], whole);
-  assert.deepEqual([j[1].ran, j[1].ok, j[1].ng, j[1].gate, j[1].sec, j[1].at, j[1].dirty, j[1].part], [20, 19, 1, 5, 160, "2027-01-02T08:20:00Z", true, undefined]);
+  assert.deepEqual([j[1].ran, j[1].ok, j[1].ng, j[1].gate, j[1].sec, j[1].at, j[1].dirty, (j[1] as { part?: unknown }).part], [20, 19, 1, 5, 160, "2027-01-02T08:20:00Z", true, undefined]);
   assert.equal(joinPartRecords([r({ part: "1/2" })]).length, 0, "片方だけは回したと言わない");
   assert.equal(joinPartRecords([r({ part: "1/2" }), r({ part: "2/2", head: "h2" })]).length, 0, "版違い");
   assert.equal(joinPartRecords([r({ part: "1/2" }), r({ part: "2/2", base: "b2" })]).length, 0, "比べる元の違い");

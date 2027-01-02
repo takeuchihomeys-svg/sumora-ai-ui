@@ -329,7 +329,7 @@ void (async () => {
       "地図の2段の一手の後の2段目の AIX": { metric: "map:promise:kept_true:two_step", scope: "takeuchi", nextDay: true }, // 2026-12-31 統括役（#2068・朝に書く）
       "試験の判定と本番の影の向きが合う率": { metric: "exam_shadow_agree", nextDay: true }, // 2027-01-01 W2（#2184・朝に書く・scope all）
       "第2の竹内の輪（採点→外れ→考え）": { metric: "st2_loop:scored_new", scope: "takeuchi" }, // 2027-01-02 W1（#1667・晩に書く・day は晩の日）
-      "出口の数（作ったまま off の次の手）": { metric: "exit_chain", scope: "off", nextDay: true }, // 2027-01-02 統括役（#2253・朝に書く）
+      "出口の数（作ったまま off の次の手）": { metric: "exit_chain:off", nextDay: true }, // 2027-01-02 統括役（#2253・朝に書く）・W2（#2233）: 表の決まりの内の形（exit_chain:off・scope all）
       "竹内さんの番を試験の正解に分けたか": { metric: "exam_takeuchi:coverage", nextDay: true }, // 2027-01-01 W2（#2225・朝に書く・書いたかの印は scope all）
       "外れの層の表（本番の番の切れ目）": { metric: "foundation_gap:miss_layer" }, // 2027-01-02 W1（#2217・晩に書く・day は晩の鍵・scope all）
       "事実の違いの根の表": { metric: "foundation_gap:fact_root" }, // 2027-01-02 W1（#2221・晩に書く・day は晩の鍵・scope all）

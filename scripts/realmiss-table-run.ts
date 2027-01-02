@@ -38,6 +38,8 @@ import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
 import { nightLabelsOf, REALMISS_GATE_HOLD_CODE, tablePriorityArg, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { carryOf, carryOn, carryOutcomeLines, carryOutcomeOf, type CarryOutcome, type CarryPair, type CarryRec } from "./lib/realmiss-carry"; // 2027-01-02 W2（#2297）: 前の晩に消えた問の持ち越し
+import { autoAddedPath, mergeAdded } from "./lib/miss-cover-run"; // 2027-01-02 統括役（外れの問題集・KB b3532808）: 自動で結んだ番の名簿
+import { fillProblemsFromShared } from "./lib/exam-problems-store"; // 2027-01-02 統括役: 手元に無い問題を共有の置き場から足す
 import { partStopOf } from "./lib/realmiss-night"; // 2027-01-02 W2（#2297）: 持ち越しの上限の訳（統括役の 52fe61558 と同じ import の行を触らない）
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
@@ -67,6 +69,8 @@ const HOLD_FILE = "scripts/brain-exam/realmiss-hold.json";
 const UNMEASURED_HOLD_FILE = "scripts/brain-exam/realmiss-unmeasured-hold.json";
 /** 表に無い1本ずつの試験の問題（比べに足す・統括役 12/23）{ ids: { id: どの試験か } } */
 const ADDED_FILE = "scripts/brain-exam/realmiss-added.json";
+/** 足した問題の名簿（git）＋外れの番を自動で結んだ控え（git の外・exam-cache/realmiss-added-auto.json・scripts/lib/miss-cover-run.ts が晩に書く）。2027-01-02 統括役: 外れた番が人の手を待たずに次の晩の組に入る */
+const addedFile = (): AddedFile => { const specs = specMap(); return mergeAdded(readJson<AddedFile>(ADDED_FILE), readJson<AddedFile>(autoAddedPath(examCacheRoot())), (id) => specs.has(id)) as AddedFile; };
 const RESULTS_DIR = join("scripts", "brain-exam", "results");
 
 const jstDay = (d = new Date()) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
@@ -240,7 +244,7 @@ function specMap(): Map<string, SpecLite & { stage?: string; type?: string }> {
 }
 /** 表に無い1本ずつの試験の問題（kind added・場面は「足す:<型>」） */
 function addedRows(): TableRowLite[] {
-  const f = readJson<AddedFile>(ADDED_FILE);
+  const f = addedFile();
   const inTable = new Set(tableRaw().map((r) => r.id)), specs = specMap(), dec = decisionTagsOf();
   const ids = Object.keys(f?.ids ?? {}).filter((id) => !inTable.has(id));
   const missing = ids.filter((id) => !specs.has(id));
@@ -263,10 +267,10 @@ const planArgsText = (a = planArgs()) => `--plan-cap-usd=${a.capUsd} --groups=${
 function planProblems(): PlanProblem[] {
   const specs = specMap();
   const rows: PlanProblem[] = [];
-  const listed = new Set(Object.keys(readJson<{ ids?: Record<string, string> }>(ADDED_FILE)?.ids ?? {}));
+  const listed = new Set(Object.keys(addedFile().ids ?? {}));
   for (const r of tableRaw()) { const s = specs.get(r.id); if (!s) throw new Error(`spec に無い問題: ${r.id}`); const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, { ai: r.ai, staff: r.staff }); rows.push({ id: r.id, part: r.kind, scene: r.scene, draft: w.draft, why: w.why, ...(r.kind === "guard" && listed.has(r.id) ? { keep: true } : {}), ...(r.kind === "miss" && (r.tags ?? []).includes(FIXED_TAG) ? { fixed: true } : {}) }); }
   // 表の外の見張りの番は名簿の meta に本番の AI とスタッフの符号がある＝表の行と同じに段を決める（無い問題は本番の道が分からない＝null）
-  const meta = readJson<AddedFile>(ADDED_FILE)?.meta ?? {};
+  const meta = addedFile().meta ?? {};
   for (const r of addedRows()) { const s = specs.get(r.id)!; const m = meta[r.id]; const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, m?.ai || m?.staff ? { ai: m.ai, staff: m.staff } : null); rows.push({ id: r.id, part: "added", scene: r.scene, draft: w.draft, why: w.why }); }
   return rows;
 }
@@ -690,7 +694,9 @@ const netStopIdsOf = (gs: ReadonlyArray<{ rows: ReadonlyArray<NullRow> }>) => ne
 /** 手元の problems.json から問題を読み、伏せの表を当てる（網の数え用・無い問題は数に出す）。係の関所と網の止まりの控えが同じ読み方をする */
 function readNetProblems(ids: ReadonlySet<string>): { probs: NetProblem[]; error: string | null } {
   try {
-    const all = JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as Array<NetProblem & { id: string }>;
+    // 手元に無い問題（ほかの作業の場所で足した物・01/02 は spec 741問のうち107問）は共有の置き場から足して読む＝「問題が無い」を測れない数に入れない。書き足しは試験の本体（brain-exam の loadProblems）がする
+    const local = JSON.parse(readFileSync(join("scripts", "brain-exam", "problems.json"), "utf8")) as Array<NetProblem & { id: string }>, specs = readJson<Array<{ id: string }>>(SPEC_FILE) ?? [];
+    const all = fillProblemsFromShared(specs as unknown as Array<Record<string, unknown>>, local as unknown as Array<Record<string, unknown>>, { addMissing: (id) => ids.has(id) }).problems as unknown as Array<NetProblem & { id: string }>;
     return { probs: all.filter((p) => ids.has(p.id)).map((p) => maskProblemScreening(p)), error: null };
   } catch (e) { return { probs: [], error: e instanceof Error ? e.message : String(e) }; }
 }
