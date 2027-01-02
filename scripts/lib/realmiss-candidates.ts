@@ -295,6 +295,17 @@ export function pickHalf(names: ReadonlyArray<string>, path: string): { on: stri
   return { on: cur, off: all.filter((n) => !keep.has(n)) };
 }
 
+/**
+ * 2027-01-02 統括役（#2253・1本だけ on の組）: 半分分けを1本まで深く降ろす道（純関数）。pickHalf(names, halfPathOf(names, sw)).on は [sw] だけ。名簿に無ければ null・1本だけの名簿は ""
+ */
+export function halfPathOf(names: ReadonlyArray<string>, sw: string): string | null {
+  let cur = [...names].sort();
+  if (!cur.includes(sw)) return null;
+  let path = "";
+  while (cur.length > 1) { const mid = Math.ceil(cur.length / 2); const a = cur.slice(0, mid); if (a.includes(sw)) { path += "a"; cur = a; } else { path += "b"; cur = cur.slice(mid); } }
+  return path;
+}
+
 /** 組の env（純関数）。main＝全部 =off・on＝候補（half があればその半分）だけ =on。名前は全部 EXAM_STAGE_TABLE_DROP に */
 export function groupEnv(o: { group: "main" | "on"; set: Pick<CandSet, "on" | "keepOff">; half?: string }): { env: Record<string, string>; on: string[]; off: string[] } {
   const names = [...new Set([...o.set.on, ...o.set.keepOff])].sort();

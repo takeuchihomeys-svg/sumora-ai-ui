@@ -73,6 +73,15 @@ export function pairPartnerLabels(label: string): string[] {
   return [...out];
 }
 
+/**
+ * 2027-01-02 統括役（台帳 #2253・出口の鎖 b）: 前の組と同じ版のまま流す相手の名（純）。on／off／main の対（pairPartnerLabels）に、1本だけ on の組 one-<スイッチ>-<MMDD> → その晩の main の組 rt-main-<MMDD> を足す
+ *   （1本だけ on の組は main の組の答えを off の側に使う＝版が進むと比べられない）。追い越しの数え（stall-detectors）は今まで通り対だけを見る
+ */
+export function sameVersionPartners(label: string): string[] {
+  const m = /^one-.+-(\d{4})$/.exec(String(label ?? ""));
+  return [...new Set([...pairPartnerLabels(label), ...(m ? [`rt-main-${m[1]}`] : [])])];
+}
+
 export type PairPartnerRun = { label: string; at: string | null; runHead: string | null };
 /** 対の後ろの組を前の組と同じ版のまま流すか（純）。partners＝相手の結果（流れた時刻 at と流した版 runHead）・head＝今の作業ツリーの HEAD。
  *  相手が windowMs（既定 18時間）以内に流れていて、その版が今の HEAD と同じなら pin（早送りしない）。版が違えば pin しないで ⚠ の行を返す */
