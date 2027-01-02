@@ -17,6 +17,9 @@ import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusa
 import { readProdEnvCache } from "./lib/exam-prod-env"; // 12/31 #2059 (a) の守り: 今の段（本番の env の控え）
 // 2026-12-31 統括役（台帳 #2059 (a)）: 作業員の対の試験（runner=cmd の X-off と X-on）を1つの組に束ねて読む
 import { cmdPairsOf, pairVerdictOf, cmdPairsOn, cmdPairSkipCounts, pairKeyOf, CMD_PAIRS_SWITCH, type CmdPairJob } from "./lib/night-cmd-pairs";
+import { cmdPairLessonOf, cmdPairLessonsOn } from "./lib/cmd-pair-lessons"; // 2027-01-02 W2（#1661 ア A）: 作業員の対の確かな悪化も統括の学びの入口へ
+import { parseLogTags, type MissRowLite } from "./lib/exam-miss-stage";
+import { NO_LINE_TEST_CONVERSATIONS } from "../app/lib/test-conversations";
 import type { RowLite } from "./lib/exam-conductor-core";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { switchDutyOf, dutyGateMode, dutyGateDecision, loadDutyBaseline, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
@@ -75,11 +78,13 @@ const Q = join(examCacheRoot(), "exam-queue");
 const RES = join(Q, "results"), DONE = join(Q, "done");
 const MAIN_RESULTS = join(examCacheRoot(), "..", "worktrees", "brain-exam-main", "scripts", "brain-exam", "results");
 
-type MissStage = { id: string; stage?: string; line?: string; perRep?: string[]; essence?: string; markers?: string[] };
+type MissStage = { id: string; stage?: string; line?: string; perRep?: string[]; essence?: string; markers?: string[]; /** 2027-01-02 W2（#1661 B）: 最終の道・道が正解か（summarizeMisses・前の版の結果には無い） */ to?: string | null; pathOk?: boolean | null };
 type ResultJson = { label?: string; switch?: string; verdict?: string; at?: string; worseSure?: Array<string | { id?: string; why?: string }>; missStages?: MissStage[] };
 /** 2026-11-29 作業員A（L と分担・統括役の決め）: 統括の学び（L の CONDUCTOR_LESSONS_FROM_EXAM・scripts/lib/exam-lessons-shadow.ts の ExamResultLite）に渡す組ごとの読み。本文・名前は入れない（id・道・場面の鍵だけ） */
-type ExamResultLite = { label: string; switches: string[]; at: string; verdict: string; worseSure: Array<{ id: string; why?: string }>; missStages: Array<{ id: string; stage?: string; line?: string; perRep?: string[]; essence?: string; scene?: string; guardFail?: boolean }> };
+type ExamResultLite = { label: string; switches: string[]; at: string; verdict: string; worseSure: Array<{ id: string; why?: string }>; missStages: Array<{ id: string; stage?: string; line?: string; perRep?: string[]; essence?: string; to?: string | null; pathOk?: boolean | null; scene?: string; guardFail?: boolean }> };
 const lessonsOut: ExamResultLite[] = [];
+/** 2027-01-02 W2（#1661 A）: 係の out.log の回ごとの印を答えの行に付ける時の会話の名（exam-conductor の missStages と同じ読み） */
+const TEST_CONV_NAMES = new Map(NO_LINE_TEST_CONVERSATIONS.map((c) => [c.id, c.name]));
 /** 本文（「…」の引用）を伏せる・長さを切る（学びの入口に本文・名前を渡さない） */
 const noBody = (s: string | undefined, n = 240) => (s == null ? s : s.replace(/「[^」]*」/g, "「…」").slice(0, n));
 type Job = { label: string; env?: Record<string, string>; only?: string; cwd?: string; runner?: string; cmds?: string[]; switch?: string };
@@ -135,14 +140,16 @@ const readRows = (p: string): ProbRow[] => {
     groups.push({ ...g, only });
     lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
       worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),
-      missStages: (r.missStages ?? []).map((m) => ({ id: m.id, stage: m.stage, line: noBody(m.line), perRep: m.perRep?.map((x) => noBody(x)!), essence: m.essence, scene: (m.markers ?? []).find((k) => k.startsWith("scene_net:"))?.slice(10), guardFail: g.guardsFail.includes(m.id) || undefined })) });
+      missStages: (r.missStages ?? []).map((m) => ({ id: m.id, stage: m.stage, line: noBody(m.line), perRep: m.perRep?.map((x) => noBody(x)!), essence: m.essence, ...(m.to !== undefined ? { to: m.to } : {}), ...(m.pathOk !== undefined ? { pathOk: m.pathOk } : {}), scene: (m.markers ?? []).find((k) => k.startsWith("scene_net:"))?.slice(10), guardFail: g.guardsFail.includes(m.id) || undefined })) });
   }
   // 2026-12-31 統括役（台帳 #2059 (a)・竹内さんの決め 11/29 は変えない）: 作業員が自分で積む対（X-off と X-on の cmd の依頼）は今まで「読まない組」で、
   //   12/21〜12/30 の10日で対 18・main の写しでスイッチの差が1つの対 9 が自動の段上げの関所に1度も届かなかった（12/25〜12/30 の毎晩の読みは 0組）。
   //   束ねて1つの組にする（前＝off の行・今＝on の行・判定の文は係と同じ部品と文の頭）。束ね方と読まない訳は scripts/lib/night-cmd-pairs.ts。
   //   main の写し（この台本の作業ツリー＝係の作業ツリー）で回した対だけ読む（未合流のコードの効きで本番の段を上げない）。統括の学び（lessonsOut）には足さない（外れの段の記録が無い）。
+  //   2027-01-02 W2（#1661 ア A・統括役 01/02 12時前「12/31 の『足さない』を改める」）: 足す。外れの段は on の答えの行から係と同じ部品（summarizeMisses）で作る
+  //     （scripts/lib/cmd-pair-lessons.ts・止める NIGHT_LESSONS_CMD_PAIRS=off）。下書きは shadow（is_current=false）で3晩見てから #2253 の関所
   //   見張り: 読んだ対と読まない対の訳の数を auto_stage_refusals の detail.cmdPairs に（毎晩）。止める: NIGHT_RESULTS_CMD_PAIRS=off（今まで通り読まない）
-  const cmdPairStat = cmdPairsOn() ? { read: 0, names: [] as string[], skipped: {} as Record<string, number> } : null;
+  const cmdPairStat = cmdPairsOn() ? { read: 0, names: [] as string[], skipped: {} as Record<string, number>, lessons: 0 } : null;
   if (cmdPairStat && cmdJobs.length) {
     const cp = cmdPairsOf(cmdJobs, { root: process.cwd(), sinceMs: since });
     const paired = new Set(cp.pairs.flatMap((p) => [p.off.job, p.on.job]));
@@ -156,6 +163,13 @@ const readRows = (p: string): ProbRow[] => {
         ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}), ...(OWNER_IX?.readable ? { ownerOf: (id: string) => OWNER_IX!.of(id) } : {}) });
       groups.push({ ...g, only: p.only });
       cmdPairStat.read++; if (cmdPairStat.names.length < 30) cmdPairStat.names.push(p.base);
+      if (v.worseSure.length && cmdPairLessonsOn()) {
+        const onLog = join(RES, `${p.on.job}.out.log`);
+        const tags = existsSync(onLog) ? parseLogTags(readFileSync(onLog, "utf8"), (id) => TEST_CONV_NAMES.get(id) ?? null, { label: p.on.rowsLabel }) : null;
+        const l = cmdPairLessonOf({ label: `${p.base}-pair`, switches: g.onSwitches.length ? g.onSwitches : [p.switch ?? ""], at: p.on.at, verdict: v.verdict, worseSure: v.worseSure,
+          onRows: readLiteRows(onF) as unknown as MissRowLite[], tagsOf: tags ? (id, rep) => tags.get(`${id}#${rep}`) ?? null : null, guardsFail: g.guardsFail, mask: (x) => noBody(x) });
+        if (l) { lessonsOut.push(l); cmdPairStat.lessons++; }
+      }
     }
     for (const s of cp.skipped) skipped.push(`${s.base}（runner=cmd の対・${s.why}）`);
     for (const j of cmdJobs) { const b = pairKeyOf(j.label)?.key; if (!paired.has(j.label) && !(b && inPairs.has(b))) skipped.push(`${j.label}（runner=cmd${b ? `・対 ${b} の古い方` : ""}）`); }
@@ -337,6 +351,6 @@ const readRows = (p: string): ProbRow[] => {
   }
   if (arg("json")) writeFileSync(arg("json"), JSON.stringify({ hours, groups, decisions, plan, skipped, cmdPairs: cmdPairStat, switchEffect: effectAgg ? { line: switchEffectLine(effectAgg), counts: effectAgg.counts, nights: effectAgg.nights, groups: effectGroups.map((g) => g.switch) } : null }, null, 1));
   // L の学びの入口（--from）が読む形: { v: 1, night, results: ExamResultLite[] }（--lessons-out=<ファイル>）
-  if (arg("lessons-out")) { writeFileSync(arg("lessons-out"), JSON.stringify({ v: 1, night: new Date(Date.now() + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10), results: lessonsOut }, null, 1)); console.log(`学びの入口へ: ${arg("lessons-out")}（${lessonsOut.length}組）`); }
+  if (arg("lessons-out")) { writeFileSync(arg("lessons-out"), JSON.stringify({ v: 1, night: new Date(Date.now() + 9 * 3600_000 - 12 * 3600_000).toISOString().slice(0, 10), results: lessonsOut }, null, 1)); console.log(`学びの入口へ: ${arg("lessons-out")}（${lessonsOut.length}組${cmdPairStat ? `・うち作業員の対 ${cmdPairStat.lessons}組（#1661）` : ""}）`); }
   process.exitCode = 0; // process.exit は使わない（Windows の 0xC0000409 の落ち・13330ed0b と同じ）
 })().catch((e) => { console.error(e); process.exitCode = 1; });

@@ -156,5 +156,14 @@ ok("印: 場面", markersOf(q136).includes("scene_net:S4_viewing"));
   ok("(c) V2 は label の回だけ", !parseLogTags(log, nm, { label: "w16", env: V2 }).has("q088#1"));
   ok("(c) V2 でも label が無ければ旧のまま", (parseLogTags(log, nm, { env: V2 }).get("q088#1") ?? []).includes("log:two-stage"));
 }
+// 2027-01-02 W2（#1661 B）: まとめは選んだ回の最終の道（to）と道が正解か（pathOk）も返す（行の「道 A → B」の A は本質＝正解ではない）
+{
+  const s = summarizeMisses([q055, { ...q055 }])!;
+  ok("まとめ: to は最終の道・essence は本質（別の物）", s.to === "2段:check" && s.essence === "AIX:property_check_result/availability" && s.pathOk === false, JSON.stringify({ to: s.to, essence: s.essence, pathOk: s.pathOk }));
+  ok("まとめ: 行の「道 A → B」の A は本質・B は最終の道", s.line.includes("道 AIX:property_check_result/availability → 2段:check"), s.line);
+  const okPath = summarizeMisses([{ ...q055, path: { code: "AIX:property_check_result/availability", ok: true } }])!;
+  ok("まとめ: 道が正解の回は pathOk true（文の外れ）", okPath.pathOk === true && okPath.to === "AIX:property_check_result/availability");
+  ok("まとめ: path.ok の無い行は pathOk null", summarizeMisses([{ id: "qx", path: { code: "返信" }, score: { pass: false } }])!.pathOk === null);
+}
 console.log(`${pass} pass / ${fail} fail`);
 process.exit(fail ? 1 : 0);
