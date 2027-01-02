@@ -96,10 +96,12 @@ t("⑤ 影で負け・印が無い", () => {
   assert.equal(c.state, "lack"); assert.equal(c.parts.length, 1, "括弧の中の「・」で割れない");
 });
 
-t("⑥ 残す×分かるだけ通す・仮説と聞くは分からない・やめる／束ねるは欠け", () => {
+t("⑥ 残す×分かるだけ通す・残す×仮説は欠け（竹内さんの決め dc58925e）・聞くは分からない・やめる／束ねるは欠け", () => {
   const st = (s: OnReadyFacts["st2"]) => st2CheckOf({ st2: s }).state;
   assert.equal(st({ action: "keep", certainty: "分かる", basis: "kb_current", target: null }), "ok");
-  assert.equal(st({ action: "keep", certainty: "仮説", basis: "records", target: null }), "unknown");
+  assert.equal(st({ action: "keep", certainty: "仮説", basis: "records", target: null }), "lack");
+  assert.match(st2CheckOf({ st2: { action: "keep", certainty: "仮説", basis: "records", target: null } }).why, /通さない.*dc58925e.*試験で確かめるか竹内さんに聞いて/);
+  assert.equal(st({ action: "keep", certainty: "分からない", basis: "none", target: null }), "unknown");
   assert.equal(st({ action: "ask", certainty: "分からない", basis: "none", target: null }), "unknown");
   assert.equal(st({ action: "drop", certainty: "仮説", basis: "switch_closed", target: 5 }), "lack");
   assert.equal(st({ action: "bundle", certainty: "仮説", basis: "switch_open", target: 6 }), "lack");

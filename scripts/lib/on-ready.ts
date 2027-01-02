@@ -176,7 +176,9 @@ export function qualityCheckOf(f: Pick<OnReadyFacts, "mark" | "shadowLost">): On
   return fold(lack, [], `印 ${f.mark} のある番で本番の on/off を比べられる`);
 }
 
-/** ⑥ 第2の竹内の見立て: 残す×分かる だけ通す。仮説・聞くは分からない。やめる・束ねるは欠け（候補の外） */
+/** ⑥ 第2の竹内の見立て: 残す×分かる だけ通す。残す×仮説は欠け（通さない・竹内さんの決め dc58925e）。聞く・分からないは分からない。やめる・束ねるは欠け（候補の外）
+ *  2027-01-02 作業員W2（#2253・竹内さんの選択 01/02 9時台 問い 51ddb3f2「通さない」）: 前は残す×仮説を「分からない」に数えていた＝門は通らないが、
+ *  欠けの数に入らず「確かめる手」も出なかった。決めどおり欠けにして、直す手（試験で確かめる／竹内さんに聞く）を訳に書く */
 export function st2CheckOf(f: Pick<OnReadyFacts, "st2">): OnCheck {
   const s = f.st2;
   if (!s) return one("unknown", "見立てが無い（見立て係に当てていない）");
@@ -184,6 +186,7 @@ export function st2CheckOf(f: Pick<OnReadyFacts, "st2">): OnCheck {
   if (s.action === "bundle") return one("lack", `束ねる（${s.basis}${s.target != null ? ` #${s.target}` : ""}）`);
   if (s.action === "ask") return one("unknown", `聞く（${s.basis}）`);
   if (s.certainty === "分かる") return one("ok", `残す×分かる（${s.basis}）`);
+  if (s.certainty === "仮説") return one("lack", `残す×仮説（${s.basis}）＝通さない（竹内さんの決め dc58925e）・試験で確かめるか竹内さんに聞いてから on へ`);
   return one("unknown", `残す×${s.certainty}（${s.basis}）＝竹内さんの考え方に合うか確かめていない`);
 }
 

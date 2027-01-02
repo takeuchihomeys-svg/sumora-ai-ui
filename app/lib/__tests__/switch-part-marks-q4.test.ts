@@ -13,8 +13,13 @@ import { buildReplyHintNote } from "../reply-hint-note";
 import { pairBrainFirstApplies } from "../reply-context";
 import { buildTimeWordsLedger } from "../time-words-ledger";
 import { buildConductorBrief } from "../conductor-brief";
+import { brainPickupTiersMaterial } from "../brain-pickup-tiers";
+import { buildConditionTiers, conditionTiersLine } from "../condition-tiers";
+import { withTurnAgeSize } from "../condition-tiers-server";
 import { SWITCH_TARGET_MARK, ON_ONLY_MARKS, targetMarkOf, rowMarksOf, ROW_DERIVED_MARKS } from "../../../scripts/lib/exam-snapshot-need";
 import { SWITCH_WRITER_MARK } from "../../../scripts/lib/writer-marks-table";
+import { MARK_EXEMPT } from "../../../scripts/audit-switch-marks";
+import { isExamToolExempt } from "../../../scripts/lib/on-ready";
 import allow from "../../../scripts/lib/switch-mark-allowlist.json";
 import allowStaged from "../../../scripts/lib/switch-mark-allowlist-staged.json";
 let pass = 0, fail = 0;
@@ -151,6 +156,39 @@ const notAllowed = (sw: string) => !JSON.stringify(allow).includes(`"${sw}"`) &&
     const at = [...cb.matchAll(/(?:keyPointFrom|midFrom) = "type_table"/g)].map((x) => x.index ?? -1);
     t("conductor-brief: 要点・中期に type_table を書くのは on の門の中だけ", gate >= 0 && at.length === 2 && at.every((i) => i > gate && i < end), { gate, end, at });
     t("表・一覧・許し", SWITCH_TARGET_MARK.BRIEF_FILL_FROM_TYPE === "brief_fill_from_type" && ON_ONLY_MARKS.has("brief_fill_from_type") && typeof ROW_DERIVED_MARKS.brief_fill_from_type === "function" && notAllowed("BRIEF_FILL_FROM_TYPE"));
+  }
+
+  console.log("⑦ 条件の段にフォームの後の築年数・広さを添える（CONDITION_TIERS_TURN_AGE_SIZE・#1202・brain-pickup-tiers の印）");
+  {
+    const base = buildConditionTiers({ columns: { floor_plan: "1DK", rent_max: 70000 } });
+    const run = async (env: Record<string, string>, texts: string[]) => {
+      const m: Record<string, number> = {};
+      const tiers = withTurnAgeSize(base, texts, env);
+      await brainPickupTiersMaterial({} as never, "cust", { floor_plan: "x" }, m, "c", { load: async () => tiers, lineOf: conditionTiersLine });
+      return m;
+    };
+    // 作った発言（実物の文ではない）
+    const said = ["築5年以内でお願いします"];
+    const off = await run({}, said), sh = await run({ CONDITION_TIERS_TURN_AGE_SIZE: "shadow" }, said), on = await run({ CONDITION_TIERS_TURN_AGE_SIZE: "on" }, said), onNone = await run({ CONDITION_TIERS_TURN_AGE_SIZE: "on" }, ["よろしくお願いします"]);
+    t("off・shadow: 字数の印（condition_tiers）は立つが、添えた印は立たない", off.condition_tiers > 0 && !("tiers_turn_age_size" in off) && !("tiers_turn_age_size" in sh), { off, sh });
+    t("on＋築年数の発言: 添えた印1", on.tiers_turn_age_size === 1, on);
+    t("on でも添える発言が無い番は印なし", !("tiers_turn_age_size" in onNone), onNone);
+    const srv = src("app/lib/condition-tiers-server.ts");
+    t("turn_line を書くのは on の門の後ろの withTurnAgeSize だけ", (srv.match(/turn_line:/g) ?? []).length === 1 && bodyOf(srv, "export function withTurnAgeSize(").indexOf("tiersTurnAgeSizeOn(env)") >= 0);
+    t("表・一覧・許しと印の点検の外から外した", SWITCH_TARGET_MARK.CONDITION_TIERS_TURN_AGE_SIZE === "tiers_turn_age_size" && ON_ONLY_MARKS.has("tiers_turn_age_size") && !("CONDITION_TIERS_TURN_AGE_SIZE" in MARK_EXEMPT) && notAllowed("CONDITION_TIERS_TURN_AGE_SIZE"));
+  }
+
+  console.log("⑧ 試験の道具として外す（SCREENING_STATIC_TEXTS_EXTRA・#1104・統括役の決め 01/02）");
+  {
+    const why = MARK_EXEMPT.SCREENING_STATIC_TEXTS_EXTRA ?? "";
+    t("印の点検の外（試験の道具だけ）・on の関所は候補の外（exam_tool）・許しから外した", why.startsWith("試験の道具だけ") && isExamToolExempt(why) && notAllowed("SCREENING_STATIC_TEXTS_EXTRA"), why);
+    t("本番で上げる時は別に決める事を訳に書いた", why.includes("本番で上げる時"));
+  }
+
+  console.log("⑨ 試験の道で分けられない物は許しに残し訳を1行（VIEWING_CONFIRMED_ONLY・#589・統括役の決め イ）");
+  {
+    const st = (allowStaged as unknown as { switches: Record<string, string> }).switches;
+    t("段で読む許しに訳つき（is_hot・customer-hub・影の比べで見えない）・11/27 の一覧からは外した", /is_hot.*customer-hub.*shadow_brain_runs/.test(st.VIEWING_CONFIRMED_ONLY ?? "") && !JSON.stringify(allow).includes("\"VIEWING_CONFIRMED_ONLY\""), st.VIEWING_CONFIRMED_ONLY);
   }
 
   console.log(`\nswitch-part-marks-q4: ok ${pass} / ng ${fail}`);

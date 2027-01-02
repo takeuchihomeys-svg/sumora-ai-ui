@@ -184,6 +184,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   BRAIN_READ_CANDIDATES: "read_candidates_on", TIMELINE_VIEWING_HOLD: "timeline_viewing_hold", BROUGHT_SCREENING_NO_PROMISE: "brought_screening_no_promise",
   CONTRACT_TERMS_PARKING_REQUEST: "contract_terms_parking", BRAIN_OWNER_BOOK_ONLY_BASE: "owner_book_only_base", VIEWING_NO_VIEW_ONE_PROPERTY_APPLY: "viewing_no_view_apply", APPLY_INTENT_CHECK_FIRST: "apply_check_first", VIEWING_LAPSED_FROM_HISTORY: "lapsed_from_history", ESTIMATE_CHECK_FIRST_WIDE: "estimate_check_first_wide",
   BRAIN_DEMOTE_SEARCH_EXHAUSTED: "demote_search_exhausted",
+  CONDITION_TIERS_TURN_AGE_SIZE: "tiers_turn_age_size", // 2027-01-02 作業員W2（#2253 Q4 の残り・#1202）: 条件の段の1行にフォームの後の築年数・広さを添えた番だけ（brain-pickup-tiers・turn_line は on の時だけ）。検索の値は変えない＝物件検索の試験では効きが出ない
   BRIEF_FILL_FROM_TYPE: "brief_fill_from_type", // 2027-01-02 作業員W2（#2253 Q4・#465）: 答案の brain.conductor_brief から取る印（ROW_DERIVED_MARKS・on の枝だけが type_table を書く・CONDUCTOR_BRIEF が off なら指示書が無い＝届かない） // 2027-01-02 作業員W2（#2253 Q4・#40）: スイッチ自身が出し切りの上書きを下げた番だけ（off では立たない・override-demote の ownOnly）
   BRAIN_DEMOTE_SIGNAL_GUARANTOR: "guarantor_signal_fired", // 2026-12-16 作業員W1（保証会社の問いの信号が当たった番・記録だけ）
   BRAIN_DEMOTE_BROUGHT_ESTIMATE: "brought_estimate_material", // 2026-12-16 作業員W1（持ち込みの見積の材料を渡した番）
@@ -226,7 +227,7 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
  *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */
 /** 2027-01-02 作業員W2（#2253 Q4・統括役の決め「off の時に印が立たない事を確かめる」）: on の時だけ立つ作りの印（switch-acted-marks の表・two-stage・override-demote の ownOnly）。
  *  朝の読み（night-results.readGroup）が、比べる元（off の側）の答案にこの印が立っていたら offMarked に出す＝作りの外れを晩ごとに見張る */
-export const ON_ONLY_MARKS: ReadonlySet<string> = new Set(["turn_elapsed_line", "apply_readiness_wide", "material_priority_moved", "read_candidates_on", "timeline_viewing_hold", "brought_screening_no_promise", "demote_search_exhausted", "apply_check_first", "lapsed_from_history", "estimate_check_first_wide", "contract_terms_parking", "owner_book_only_base", "viewing_no_view_apply", "brief_fill_from_type"]);
+export const ON_ONLY_MARKS: ReadonlySet<string> = new Set(["turn_elapsed_line", "apply_readiness_wide", "material_priority_moved", "read_candidates_on", "timeline_viewing_hold", "brought_screening_no_promise", "demote_search_exhausted", "apply_check_first", "lapsed_from_history", "estimate_check_first_wide", "contract_terms_parking", "owner_book_only_base", "viewing_no_view_apply", "brief_fill_from_type", "tiers_turn_age_size"]);
 /** 2027-01-02 作業員W2（#2253 Q4・統括役の決め イ＝meta から取る汎用の印）: 答案に既にある欄から取る印（本番のコードに口を足さない・答案の読みだけ）。
  *  brief_fill_from_type＝統括の指示書の要点・中期を型の表で埋めた番（conductor-brief の BRIEF_FILL_FROM_TYPE=on の枝だけが keyPointFrom／midFrom に type_table を書く） */
 export const ROW_DERIVED_MARKS: Readonly<Record<string, (brain: Record<string, unknown>) => number>> = {

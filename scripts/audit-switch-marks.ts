@@ -94,7 +94,7 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   CONDITION_FLOOR_MIN_STORE: "「〇階以上」の下限を列 floor_min に書くだけ（条件を書いた後の1か所・印は log floor_min_store／floor_min_stale・効きは列の埋まりと文との一致を目で・2026-12-09 作業員D）",
   CONDITION_FLOOR_MIN_READ: "物件出しの点数で、文に階の希望が無い時だけ列 floor_min を階の希望として足す（印は want の text「〇階以上（条件の列）」・効きは floor の希望の付いた候補の数・2026-12-09 作業員D）",
   VIEWING_LAPSE_DONE_CHECK: "日付の過ぎた内覧の予定を、実施の手がかり（その日を言うスタッフのお礼・AIX 内覧後の挨拶）があれば lapsed でなく done にするだけ（毎日の cron・印は無い・効きは log viewing:lapse-done と viewing_history の done/lapsed の数・2026-12-09 作業員D）",
-  CONDITION_TIERS_TURN_AGE_SIZE: "条件の段の1行（material_marks.condition_tiers の字数に入る）に、フォームより後の発言で足した築年数・数の無い広さを添えるだけ（検索の値は変えない・印は condition_tiers の字数・ログ brain:condition-tiers・2026-12-09 作業員D）",
+  // 2027-01-02 作業員W2（#2253 Q4 の残り）: CONDITION_TIERS_TURN_AGE_SIZE は印 tiers_turn_age_size（on の時だけ）を持った＝ここから外した（condition_tiers の字数は off でも立つ）
   VIEWING_LAPSED_FROM_HISTORY: "地図の分かれ道「内覧が流れた」に渡す実施は未確認を、viewing_history の一番近い過ぎた内覧の日の行でも確かめる（done の行があれば開かない・印 lapsed_from_history＝値が変わった番・VIEWING_LAPSED_BRANCH が on の時だけ効く・2026-12-09 作業員D #621）",
   EXAM_QUALITY_METRICS: "試験の質の物差しを quality_daily（exam:*）と台帳に書くだけ（試験の係・本番の判断は変えない・印は無い・効きは毎晩の exam-quality.json・2026-12-09 作業員D）",
   CONDITION_KINDS_MORE: "条件の段と共通の条件の読みに 広さ・築年数・階・駅近 を足すだけ（築浅=築10年以内・駅近=徒歩10分以内は竹内さんの決め 12/09・広めは数なし・印は無い・効きは 30日の客の発言の監査・2026-12-09 作業員D）",
@@ -168,6 +168,10 @@ export const MARK_EXEMPT: Readonly<Record<string, string>> = {
   EXAM_COMPARE_LINE_EFF: "試験の道具だけ（scripts/exam-conductor.ts・比べた問題の線の判定・app に読む所なし）・ブレインの材料に入らない（#1620）",
   EXAM_AUTO_BASELINE: "試験の道具だけ（scripts/build-exam-foundation.ts・試験の基準を自動で積む・app に読む所なし）・ブレインの材料に入らない（#1656）",
   EXAM_PROBLEM_RAG: "試験の道具だけ（scripts/exam-problem-rag.ts・試験の問題を近さで選ぶ記録・app に読む所なし）・ブレインの材料に入らない（#1660）",
+  // 2027-01-02 作業員W2（#2253 Q4 の残り・統括役の決め 01/02 10時台「ア＝試験の道具として外す」・#1104）: 網（screening-sensitive）に通す前に取り除く、こちらの決まった文の足し分。
+  //   試験（LLM_TEST_MODE=deepseek-all）の中では既定 on で、試験の比べが網で片側だけ壊れるのを防ぐ道具。ブレインの材料・判断は変えない＝off/on の効きを試験の印で分けない。
+  //   注: app で読む（app/lib/screening-static-texts-extra.ts）。本番で on にすると網に当たる呼び出しの行き先が変わる＝本番の段上げはこの印の点検の外で別に決める
+  SCREENING_STATIC_TEXTS_EXTRA: "試験の道具だけ（app/lib/screening-static-texts-extra.ts・試験の中では既定 on＝網に通す前にこちらの決まった文を取り除く・本番で上げる時は網の行き先の変わりを別に決める）・ブレインの材料に入らない（#1104）",
   BRAIN_HEALTH_LEDGER: "台帳・点検だけ（app に読む所なし）（ブレインの材料に入らない・2026-12-07 作業員D（ブレインへの届きの振り分け・統括役の決め・読む所から））",
 };
 export function coveredSwitches(): Set<string> {
