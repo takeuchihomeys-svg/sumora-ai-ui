@@ -49,10 +49,11 @@ export const LOOP_JUNCTIONS: ReadonlyArray<LoopJunction> = [
   { id: "stage_first", label: "試験がそろえば一部（pct:10）で本番に", by: "auto", jobs: ["scripts/audit-night-results.ts", "scripts/lib/night-results.ts"],
     evidence: { metric: "auto_stage_refusals", maxAgeDays: 2 }, ownerDecision: "11/29 竹内さん（試験で悪化0・効きあり・Claude 通過の3つで一部から自動で on）", gapItem: null, ask: null,
     now: "毎晩 --apply で3つがそろった物を pct:10 で書く（01/01 に AIMS_AFTER_AIX_TOO が1本目）。断りは理由ごとに次の手（scripts/lib/exam-not-reflected.ts）" },
-  { id: "stage_up", label: "本番の数で pct:10→50→all に上げる", by: "manual", jobs: ["app/lib/stage-up-candidates.ts"],
-    evidence: null, ownerDecision: null, gapItem: 2236,
-    ask: "一部に出したスイッチを、本番の数（戻し0・悪化の印なし・同じ段で1日以上）で1段ずつ自動で上げてよいか",
-    now: "候補は毎朝一覧に出る（12/11 からの運用の決まり）。上げるのは統括役の手（段の表の書き手は統括役が 300行超・自動は1行）" },
+  // 2027-01-02 作業員W2（竹内さんの決め a172936d〔問 3739692e のオススメ ア〕・統括役 01/02 の続き④）: 人の手（決め待ち）→ 自動の形に。門＝auto_stage_up の mode が on
+  //   （今は既定 dry＝一覧だけ・段の表は書かない＝門が閉じている と出る。AUTO_STAGE_UP=on と見張りの on がそろえば自動）
+  { id: "stage_up", label: "本番の数で pct:10→50→all に上げる", by: "auto", jobs: ["app/lib/stage-up-candidates.ts", "scripts/lib/stage-up-auto.ts", "scripts/audit-night-results.ts"],
+    evidence: { metric: "auto_stage_up", maxAgeDays: 2, field: "mode", want: "on" }, ownerDecision: "a172936d", gapItem: 2236, ask: null,
+    now: "毎朝の audit-night-results --apply が候補から1段ずつ上げる一覧を quality_daily auto_stage_up に書く（01/02 から既定 dry＝一覧だけ・段の表は書かない）。書くのは AUTO_STAGE_UP=on・見張り（watch:rollout）が on・朝の回の3つがそろった時だけ。yuma→pct:10 は人の手のまま（4704e294）" },
   { id: "rollback", label: "本番で悪化したら1段戻す", by: "auto", jobs: ["app/api/cron/rollout-watch/route.ts", "app/lib/rollout-watch.ts"],
     evidence: { metric: "watch:rollout", maxAgeDays: 2, field: "mode", want: "on" }, ownerDecision: "ea6e70ef", gapItem: null, ask: null,
     now: "毎晩の見張り。門は段の表 ROLLOUT_WATCH_APPLY（01/01 から・既定 all）。戻したらそのスイッチの台帳の行に1行積む" },

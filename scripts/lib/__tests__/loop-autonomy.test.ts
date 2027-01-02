@@ -49,12 +49,24 @@ t("証拠が3日前＝止まっている・一度も無い＝止まっている"
   assert.equal(judgeJunction(rb, undefined, NOW).state, "stale");
 });
 t("人の手で竹内さんの決め待ち＝赤に数えない・作業員の手は数に入れない", () => {
-  const up = LOOP_JUNCTIONS.find((j) => j.id === "stage_up")!;
+  const up: LoopJunction = { id: "u", label: "上げる", by: "manual", jobs: [], evidence: null, ownerDecision: null, gapItem: 1, ask: "上げてよいか", now: "x" };
   assert.equal(judgeJunction(up, undefined, NOW).state, "waiting_owner");
   const fix = LOOP_JUNCTIONS.find((j) => j.id === "fix")!;
   assert.equal(judgeJunction(fix, undefined, NOW).state, "worker");
 });
 
+// 2027-01-02 作業員W2（竹内さんの決め a172936d）: 段上げは自動の形。dry の朝は門が閉じている（決めが届いていない）・on の朝は自動・行が無い＝止まっている
+t("段上げ（a172936d）: dry の朝＝門が閉じている・on の朝＝自動・行が無い＝止まっている", () => {
+  const up = LOOP_JUNCTIONS.find((j) => j.id === "stage_up")!;
+  assert.equal(up.by, "auto");
+  assert.equal(up.ownerDecision, "a172936d");
+  assert.equal(up.ask, null);
+  const d = judgeJunction(up, { day: "2027-01-02", detail: { mode: "dry" } }, NOW);
+  assert.equal(d.state, "gate_closed");
+  assert.match(d.why, /auto_stage_up の mode=dry・要る on・竹内さんの決め a172936d が届いていない/);
+  assert.equal(judgeJunction(up, { day: "2027-01-02", detail: { mode: "on" } }, NOW).state, "auto_ok");
+  assert.equal(judgeJunction(up, undefined, NOW).state, "stale");
+});
 t("全体: 全部の証拠が今夜の行で on・人の手が決め待ちだけ＝緑（自律の数は作業員の手を除く）", () => {
   const js: LoopJunction[] = [
     { ...rb },

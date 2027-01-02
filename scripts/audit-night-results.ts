@@ -36,7 +36,7 @@ import { MARK_EXEMPT } from "./audit-switch-marks";
 import { readObs, flakeVerdict } from "./lib/exam-flake";
 import { shadowMorningSection } from "./lib/shadow-morning"; // 2026-12-06 作業員L 2代目（影の比べの朝の1行）
 import type { ShadowRunLite } from "../app/lib/brain-shadow";
-import { stageUpHold, loadShadowHitRows, shadowGateOf } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない／2027-01-01 統括役（#2183）: 本番の影で負けた名も
+import { stageUpHold, loadShadowHitRows, shadowGateOf, runStageUpCandidates } from "./lib/stage-up-candidates-load"; // 2026-12-23 作業員W2（統括役の頼み⑤）: 効き目が比べられない名は自動で on にしない／2027-01-01 統括役（#2183）: 本番の影で負けた名も
 import { guardKindIndex, requiredGuardKinds, guardGateMode, GUARD_KINDS, GUARD_KIND_JA, type GuardKindIndex, type GuardProblemLite } from "./lib/exam-guard-kinds";
 import { ownerStandardIndex, ownerStandardOn, ownerStandardLine, type OwnerStdIndex } from "./lib/exam-owner-standard";
 // 2026-12-25 作業員W2（台帳 #1704）: 全部 on の組からスイッチごとの効き（効きあり→段上げの判定の組・効きの外れ＋本番の影の止める候補→台帳）
@@ -45,6 +45,8 @@ import { buildMissingNights, readNightEffects, writeVerdictFile } from "./lib/sw
 import { addFoundGaps } from "./lib/found-gap-ledger";
 import { shadowVerdictOf } from "../app/lib/brain-shadow";
 import { stageOf, stageText, type RolloutOverride } from "../app/lib/rollout";
+import { stageUpAutoMode, planAutoStageUp, stageUpAutoQualityRow, stageUpAutoReason, STAGE_UP_AUTO_SET_BY } from "./lib/stage-up-auto"; // 2027-01-02 作業員W2（竹内さんの決め a172936d・統括役 01/02 の続き③）: 自動の段上げの一覧（今は dry）
+import type { OverrideRow } from "../app/lib/stage-up-candidates";
 
 /** 2026-11-29 作業員A（統括役の決め）: 揺れる問題＝比べる元が当てにならない問題（scripts/brain-exam/base-distrust.json）と、係の揺れの記録で同じコードで答えが割れた問題（exam-flake・30日）。この問題の悪化は判断に使わない（既定 on・NIGHT_RESULTS_FLAKY=off で今まで通り） */
 const DISTRUST: Set<string> = (() => { try { return new Set(Object.keys((JSON.parse(readFileSync(join("scripts", "brain-exam", "base-distrust.json"), "utf8")) as { problems?: Record<string, unknown> }).problems ?? {})); } catch { return new Set<string>(); } })();
@@ -471,6 +473,34 @@ function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null 
       const row = refusalRowOf(day, decisions, { hours, groups: groups.length + effectGroups.length, autoOn, applied, applySkip, ...(cmdPairStat ? { cmdPairs: cmdPairStat } : {}) }); // 12/31 #2059 (a): 読んだ対と読まない訳の数
       const { error: re } = await sb.from("quality_daily").upsert(row, { onConflict: "day,metric,scope" });
       console.log(re ? `  断った訳の数を書けない（${re.message}）` : `  断った訳の数（quality_daily ${row.metric}）: 判定 ${row.n}・断った ${row.value}（${row.detail.top}）`);
+    }
+    // 2027-01-02 作業員W2（竹内さんの決め a172936d・統括役 01/02 の続き③「今日は dry の一覧まで」）: 一部に出したスイッチを本番の数で1段ずつ自動で上げる（pct:10→pct:50→all）一覧。
+    //   決め方と理解の書面は scripts/lib/stage-up-auto.ts。候補は毎朝の段上げの候補と同じ読み（runStageUpCandidates）・手で上げた行も同じに見る（今の段の書き手 set_by を残す）。
+    //   書くのは朝の回だけ: quality_daily auto_stage_up に毎朝1行（上げる一覧・上げない訳の数・前提）。段の表は 形 on（AUTO_STAGE_UP=on）・見張りが on・朝の回 の3つがそろった時だけ書く（既定 dry＝書かない）
+    {
+      const suMode = stageUpAutoMode(process.env);
+      if (suMode !== "off") {
+        try {
+          const su = await runStageUpCandidates(sb as never, Date.now());
+          const { data: suRows, error: suErr } = await sb.from("rollout_overrides").select("switch_name, stage, set_by");
+          if (suErr) throw new Error(`段の表: ${suErr.message}`);
+          const { data: wr } = await sb.from("quality_daily").select("day, detail").eq("metric", "watch:rollout").eq("scope", "all").order("day", { ascending: false }).limit(1);
+          const w0 = ((wr ?? []) as Array<{ day: string; detail: Record<string, unknown> | null }>)[0];
+          const plan = planAutoStageUp(su, { rows: (suRows ?? []) as OverrideRow[], watch: w0 ? { day: String(w0.day).slice(0, 10), detail: w0.detail && typeof w0.detail === "object" ? w0.detail : null } : null, nowMs: Date.now(), mode: suMode });
+          console.log(`\n### ${plan.line}`);
+          for (const m of plan.moves.slice(0, 20)) console.log(`  - ${m.name}: ${m.from}→${m.to}（${m.hours}時間・今の段の書き手 ${m.by}）`);
+          for (const s of plan.skips.filter((x) => x.kind === "worse" || x.kind === "yuma")) console.log(`  ・ ${s.name}: 上げない（${s.why}）`);
+          const wrote: string[] = [];
+          for (const m of plan.writes) {
+            const { error } = await sb.from("rollout_overrides").upsert({ switch_name: m.name, stage: m.to, reason: stageUpAutoReason(m), set_by: STAGE_UP_AUTO_SET_BY, updated_at: new Date().toISOString() }, { onConflict: "switch_name" });
+            if (error) console.log(`  ${m.name}: 書けない（${error.message}）`); else { wrote.push(m.name); console.log(`  ${m.name}: ${m.from}→${m.to} に上げた`); }
+          }
+          if (plan.morning) {
+            const { error: qe } = await sb.from("quality_daily").upsert(stageUpAutoQualityRow(day, plan, wrote, "scripts/audit-night-results.ts（作業員W2・a172936d）"), { onConflict: "day,metric,scope" });
+            console.log(qe ? `  自動の段上げの1行を書けない（${qe.message}）` : `  自動の段上げ（quality_daily auto_stage_up）: 上げる一覧 ${plan.moves.length}・書いた ${wrote.length}`);
+          }
+        } catch (e) { console.log(`  自動の段上げの一覧を作れない（${e instanceof Error ? e.message : String(e)}）`); }
+      }
     }
     // 2026-12-25 作業員W2（#1704 ②③④）: スイッチごとの効きを quality_daily に（触れた物ごとの switch_effect:<名>・まとめの switch_effect）と、
     //   効きの外れの入口（全部 on の組の効きの外れ・本番の影の比べの止める候補＝遠のいた＞近づいた）を台帳に（題の頭「効きの外れ: 名」で重ねない＝同じ行は次の一手だけ更新）
