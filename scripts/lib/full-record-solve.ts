@@ -205,6 +205,24 @@ export function brainAimsOf(brain: SolveBrain, replyKind?: string | null): { kno
   return { known: [...out], unknownReply };
 }
 
+/**
+ * 2027-01-02 作業員W2（#2247・決まり9 の外れの根本分け・KB 599027c6）: 本番の見張りの決まり two_stage_fulfilled（app/lib/line-watch-judge の「AI は返信」の v5・
+ *   竹内さん 10/07「１それで大丈夫」）と同じ数え。ブレインが2段の約束（確認・見積・ピックアップ）を選び、竹内さんがその約束を果たす AIX を押した番は、返信か AIX か・種類とも合い。
+ *   01/01 の返信＋AIX の回（OpenAI 66番）で、約束かその場かの外れ 24 のうち 18 がこの形だった（本番の見張りでは一致・解き直しの物差しだけが外れに数えていた＝物差しの食い違い）。
+ *   対は本番と同じ3つ（変える時は line-watch-judge と一緒に・試験 full-record-solve-twostage が両方の字を比べて止める）。EXAM_SOLVE_TWO_STAGE=off で今までの数え
+ */
+export const SOLVE_TWO_STAGE_FULFILS: Readonly<Record<string, RegExp>> = {
+  pickup: /^property_(send|recommendation|search)$/,
+  check: /^(property_check_result|acknowledge_check)$/,
+  estimate: /^estimate_sheet$/,
+};
+export const solveTwoStageOn = (env: Record<string, string | undefined> = process.env) => (env.EXAM_SOLVE_TWO_STAGE ?? "").trim().toLowerCase() !== "off";
+/** ブレインの2段の約束（札 2段:<約束>）が、竹内さんの AIX の種類を果たすか */
+export function solveTwoStageFulfilled(goldKind: string | null | undefined, codes: ReadonlyArray<string>): boolean {
+  if (!goldKind) return false;
+  return codes.some((c) => { if (!c.startsWith("2段:")) return false; const re = SOLVE_TWO_STAGE_FULFILS[c.slice(3).split("/")[0]]; return !!re && re.test(goldKind); });
+}
+
 export type SolveItem = "route" | "kind" | "aim" | "text";
 export const SOLVE_ITEMS: readonly SolveItem[] = ["route", "kind", "aim", "text"];
 export const SOLVE_ITEM_NOTE: Readonly<Record<SolveItem, string>> = { route: "返信か AIX か", kind: "種類", aim: "めがけた所", text: "文" };
@@ -214,12 +232,14 @@ export type SolveAgree = Record<SolveItem, boolean | null>;
  * kind: AIX は種類（物件の族は同じ扱い＝codeMatches）・約束は 2段・ほかの返信は下書きの型がある時だけ／aim: めがけた所が重なるか（手打ちの返信で型が無ければ測れない）／
  * text: 竹内さんが返信した番で、夜の回が文を判定した行だけ（same・same_meaning＝当たり・partial・different・no_draft＝外れ・判定は scripts/lib/full-record-solve-night.ts の solveTextOf）
  */
-export function solveAgreeOf(gold: SolveGold, brain: SolveBrain | null, o: { replyKind?: string | null; text?: string | null } = {}): SolveAgree {
+export function solveAgreeOf(gold: SolveGold, brain: SolveBrain | null, o: { replyKind?: string | null; text?: string | null; twoStage?: boolean } = {}): SolveAgree {
   if (!brain) return { route: null, kind: null, aim: null, text: null };
   const routes = brainRoutesOf(brain.codes);
-  const route = routes.has(gold.route);
+  // 本番の見張りの two_stage_fulfilled（上の SOLVE_TWO_STAGE_FULFILS）: 竹内さんが AIX で、ブレインが同じ AIX を選ばず、その AIX を果たす2段の約束を選んだ番＝合い
+  const fulfilled = gold.route === "aix" && !routes.has("aix") && (o.twoStage ?? solveTwoStageOn()) && solveTwoStageFulfilled(gold.kind, brain.codes);
+  const route = routes.has(gold.route) || fulfilled;
   let kind: boolean | null = null;
-  if (gold.route === "aix") kind = gold.kind ? codeMatches(`AIX:${gold.kind}`, brain.codes) : null;
+  if (gold.route === "aix") kind = gold.kind ? fulfilled || codeMatches(`AIX:${gold.kind}`, brain.codes) : null;
   else if (gold.kind === "promise") kind = brain.codes.some((c) => c.startsWith("2段"));
   else if (o.replyKind) kind = routes.has("reply") && o.replyKind === gold.kind;
   let aim: boolean | null = null;

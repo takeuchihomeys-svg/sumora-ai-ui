@@ -20,7 +20,7 @@ import {
   solveNightEnvOf, solvePairLineOf, solvePairOf, solveProviderOf, type SolveProvider,
   costPerTurnOf, examCostSamplesOf, planCostOf, readFullRecordSummary, readFullRecordTurns, readNowButtonActs, readSolveRows, routeAgreeMorningLine, withNowButtonActs,
   NOW_BUTTON_TURNS_FILE, type SolveTurnIn,
-  solveCapOf, solveCostPickOf, SOLVE_COST_MIN_ROWS, SOLVE_BOTH_DROP_JA, solveBothTurnsOf, solveEligible, solveKeyOf, solveMorningLine, latestSolvedOf, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
+  solveCapOf, solveCostPickOf, agreeOfRow, rowProviderOf, solveAgreeOf, solveTwoStageOn, SOLVE_COST_MIN_ROWS, SOLVE_BOTH_DROP_JA, solveBothTurnsOf, solveEligible, solveKeyOf, solveMorningLine, latestSolvedOf, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
   readSolveTonightRuns, solvePartOf as solvePartNameOf, solveTonightKeysOf,
 } from "./lib/full-record-solve";
 
@@ -125,6 +125,10 @@ async function summarize(): Promise<void> {
     console.log(`  場面ごとの 返信か AIX か: ${sc.map(([k, v]) => `${k} ${v.route.pct ?? "—"}%（${v.n}）`).join(" ／ ")}`);
     console.log(`  版: ${s.refs.map((r) => `${r.ref} ${r.keys}番`).join("・")}｜解いた道: ${s.models.map((m) => `${m.model} ${m.keys}番`).join("・")}（DeepSeek で解いた数は本番の Claude の一致ではない）｜2択 ${s.twoChoice}番｜表に無い鍵 ${s.orphan}｜費用 $${s.usd.total}（1番 ${s.usd.perTurn == null ? "—" : `$${s.usd.perTurn}`}）`);
     console.log(`  学びに渡す名簿（当てる組だけ）: 外れの番 ${s.missKeys.length}・前の版より悪くなった番 ${s.worseKeys.length}`);
+    // 2027-01-02 作業員W2（#2247・決まり9）: 本番の見張りの two_stage_fulfilled で合いにした番の数（EXAM_SOLVE_TWO_STAGE=off で今までの数え）
+    const Lr = [...latestSolvedOf(rows.filter((r) => rowProviderOf(r) === PROVIDER)).values()];
+    const tsN = Lr.filter((r) => agreeOfRow(r).route === true && solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text, twoStage: false }).route === false).length;
+    console.log(`  2段の約束を果たした番（本番の見張りの two_stage_fulfilled・竹内さん 10/07）: ${solveTwoStageOn() ? `合いにした ${tsN}番` : "数えない（EXAM_SOLVE_TWO_STAGE=off）"}`);
   }
   // 同じ番の送り先の比べ（両方の置き場の行を札で分けて読む・1つの数に混ぜない）
   const pair = solvePairLineOf(solvePairOf(readSolveRows(root, "deepseek").rows, readSolveRows(root, "openai").rows));
