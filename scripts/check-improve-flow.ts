@@ -1650,7 +1650,7 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {
-      // 2027-01-02 統括役（竹内さん 01/02 11時台「絶対見るものは絶対見るようにして」・KB b180ea8a）: 絶対に見る物の控えを quality_daily に1行（must_see:red・scope all）。
+      // 2027-01-02 統括役（竹内さん 01/02 10時台「絶対見るものは絶対見るようにして」・KB b180ea8a）: 絶対に見る物の控えを quality_daily に1行（must_see:red・scope all）。
       //   セッションの始めの表示（~/.claude/hooks/sync-sumora-memory.js の printMustSee）が一番上に出す。--dry で書かない
       if (process.argv.includes("--dry")) console.log("- 絶対に見る物の控え（quality_daily must_see:red）: --dry なので書いていない");
       else {
