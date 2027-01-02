@@ -92,7 +92,9 @@ console.log("仕事の進め方");
 console.log("表を読む台本の見張り");
 {
   const root = join(__dirname, "..", "..", "..");
-  const ALL_OK = new Set(["scripts/ask-second-takeuchi.ts", "scripts/second-takeuchi-import.ts", "app/lib/second-takeuchi-import-server.ts"]);
+  // 2027-01-02 作業員W1（#1667）: 第2の竹内の輪（scripts/st2-loop.ts）は問いの予想を取り込みと同じ関数で作り直す（仕事の進め方の問いも入る）＝全部を読んでよい所。
+  //   本番の番（お客様の番）の外れの候補は lib（scripts/lib/st2-loop.ts の actThoughtCandidates）が場面 work の考えを外す（試験 st2-loop.test が見る）
+  const ALL_OK = new Set(["scripts/ask-second-takeuchi.ts", "scripts/second-takeuchi-import.ts", "app/lib/second-takeuchi-import-server.ts", "scripts/st2-loop.ts"]);
   const MUST_FILTER = ["scripts/thought-problem-seeds.ts", "scripts/thought-problems-exam.ts", "scripts/strategy-kb-link.ts"];
   const files: string[] = [];
   for (const d of ["scripts", "scripts/lib", "app/lib"]) {
