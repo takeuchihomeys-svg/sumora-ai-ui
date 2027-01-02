@@ -73,6 +73,7 @@ import { loopAutonomyVerdict, type JunctionRow, type LoopJunction } from "./loop
 import { backlogMapVerdict, type BacklogDay, type BacklogQueue, type QueueSnapshot } from "./backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a・09fb006e・77a90990）: 放置の地図
 import { flowBalanceVerdict, untouchedVerdict, type FlowBalance, type UntouchedTodo } from "./ledger-flow-balance"; // 2027-01-01 統括役（#2233 S1・KB 5e943e64・4ef50198）: 台帳の流入と流出・一度も進まない未着手
 import { citeFormsVerdict, CITE_FORMS, CITE_FORM_READERS, CITE_FORMS_STALE_H, type CiteFormsFact } from "./exam-problem-decisions"; // 2026-12-31 W2（#2061）: 決めを引く形のうちどの持ち方にも当たらない形
+import { mustSeeLines } from "./must-see"; // 2027-01-02 統括役（竹内さん 01/02 11時台「絶対見るものは絶対見るようにして」・KB b180ea8a・CLAUDE.md 絶対ルール 10）: 絶対に見る物を芯の一番上に
 
 export type FlowState = "ok" | "bad" | "unknown";
 /** blockingLeftMin＝鍵の blockingUntil までの残り分（長く止まる同期の呼び出しの最中・朝の1枚など）。無い・過ぎた時は null か負 */
@@ -2817,6 +2818,7 @@ export function mechanismLines(results: ReadonlyArray<FlowResult>): string[] {
 export function flowMorningLines(results: ReadonlyArray<FlowResult>): string[] {
   const bad = results.filter((r) => r.state === "bad");
   return [
+    ...mustSeeLines(results), // 2027-01-02 統括役（KB b180ea8a）: 絶対に見る物を一番上（赤の山に埋もれさせない）
     `### 芯: 改善の流れの詰まり（赤 ${bad.length}/${results.length}・KB 9e0ef8e5・赤は質の直しより先に埋める）`,
     ...mechanismLines(results),
     ...stallTypeLines(results), // 2026-12-26 統括役（#1888・KB ec2da13e）: 赤の止まりの型（一番多い型から直す）

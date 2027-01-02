@@ -317,7 +317,10 @@ t("pct:10・pct:50 の長居＝赤", () => { assert.equal(st({ ...green, pctLong
 t("ブレインの試験が36時間より前＝赤", () => assert.equal(st({ ...green, lastBrainExamAt: "2026-12-21T13:00:00Z" }, "brain_exam_nightly").state, "bad"));
 t("朝の1枚: 赤の数と次の一手が出る", () => {
   const lines = flowMorningLines(judgeFlow({ ...green, yuma: { names: ["A"], turns7d: 0 } }));
-  assert.ok(lines[0].includes(`赤 ${1 + NO_SOURCE_YET.size}/`)); // 数の元がまだ無い試験の考え方の原則（⑦）は赤のまま
+  // 2027-01-02 統括役（KB b180ea8a）: 一番上は「絶対に見る物」になった＝芯の見出しは名前で探す（must-see.test.ts が一番上を見る）
+  assert.match(lines[0], /^### 絶対に見る物（赤 /);
+  const core = lines.find((l) => l.startsWith("### 芯: 改善の流れの詰まり")) ?? "";
+  assert.ok(core.includes(`赤 ${1 + NO_SOURCE_YET.size}/`)); // 数の元がまだ無い試験の考え方の原則（⑦）は赤のまま
   assert.ok(lines.some((l) => l.startsWith("- 赤｜段 yuma") && l.includes("→ 4704e294")));
 });
 t("台帳の題は毎朝同じ（理由の数で変わらない）", () => { const r = st({ ...green, offBacklog: { now: 159, weekAgo: 155 } }, "off_backlog_shrinking"); assert.equal(flowLedgerTitle(r), "改善の流れの詰まり: 作ったまま off の山が1週間で減っている"); });

@@ -22,6 +22,7 @@ import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, openSyn
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
+import { mustSeeQdRow, mustSeeSnapshot } from "./lib/must-see"; // 2027-01-02 統括役（KB b180ea8a・CLAUDE.md 絶対ルール 10）: 絶対に見る物の控え（始めの表示が読む）
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { nightChainFactOf, type NightChainFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-28 統括役: 晩の鎖が途中で止まった晩を赤に
 import { judgeFlow, flowMorningLines, recordOnlyOffFromSource, unreadSkippedTalking, nightOutTally, stationLearnFromCauses, brainNullTally, examPairLabel, examNightKeyOf, type FlowFacts, type FlowResult, type FlowRunner, type ExamNullGroup, type SelfImproveMarkFact, type FullRecordFact } from "./lib/improve-flow-bottlenecks";
@@ -1649,6 +1650,14 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
     if (process.argv.includes("--json")) console.log(JSON.stringify({ facts, results }, null, 2));
     else console.log(flowMorningLines(results).join("\n"));
     if (process.argv.includes("--ledger")) {
+      // 2027-01-02 統括役（竹内さん 01/02 11時台「絶対見るものは絶対見るようにして」・KB b180ea8a）: 絶対に見る物の控えを quality_daily に1行（must_see:red・scope all）。
+      //   セッションの始めの表示（~/.claude/hooks/sync-sumora-memory.js の printMustSee）が一番上に出す。--dry で書かない
+      if (process.argv.includes("--dry")) console.log("- 絶対に見る物の控え（quality_daily must_see:red）: --dry なので書いていない");
+      else {
+        const msRow = mustSeeQdRow(mustSeeSnapshot(results, Date.now()), Date.now());
+        const { error: me } = await sb.from("quality_daily").upsert(msRow as never, { onConflict: "day,metric,scope" });
+        console.log(me ? `- 絶対に見る物の控え: 書けなかった（${me.message.slice(0, 120)}）` : `- 絶対に見る物の控え: 書いた（${msRow.day}・赤 ${msRow.value}/${msRow.n}）`);
+      }
       const r = await syncFlowLedger(sb, results);
       // 2026-12-30 統括役（#2006 の ⑥・竹内さん 12/28 KB 44dcf315）: 柱4 の子の済みの数と7日動かない数を毎日 quality_daily に2行
       //   （Windows の予定の3時間ごとの --ledger の回が同じ日の行を上書き＝毎朝の数になる・--dry で書かない・detail は id だけ）
