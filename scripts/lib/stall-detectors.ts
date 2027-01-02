@@ -7,6 +7,7 @@
 //   work_log は 762作業のうち約660が閉じていない、quality_daily の行は 12/11 の1,598行から 12/14〜21 は毎日39行に落ちていた（8日誰も気づかなかった）。
 
 import { pairPartnerLabels } from "./exam-worktree-sync"; // 2027-01-01 作業員W2（#2196）: 対の名は係と同じ1つ（列の頭の追い越しの数え）
+import { THIN_DAY_FAMILIES, THIN_DAY_MAX_DAYS } from "../../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255）: 材料の足りない日の行（<族>:_thin）・別の1行
 import { normalizeActor, ownerParts } from "./owner-request-managed"; // 2026-12-25 作業員W1（#1701 (ii)）: 名の表記ゆれは竹内さんの頼みの見張りと同じ1つ
 
 const H = 3_600_000;
@@ -127,7 +128,10 @@ export type FamilyWriter = { source: string | null; where: WriterWhere };
 /** ok・stalled＝続けて書かれていたのに止まった・once_unscheduled＝1〜2日だけ書かれて止まり、書き手がどこからも流れない・once＝1〜2日だけ（書き手は流れている／分からない）・
  *  retired＝退いた（30日より前に止まった・わざと止めた）。書く物が無い日は書かない族は、待つ日数を超えるまで ok */
 export type FamilyStallState = "ok" | "stalled" | "once_unscheduled" | "once" | "retired";
-export type FamilyStall = { family: string; state: FamilyStallState; lastDay: string; gapDays: number; writtenDays: number; everyDays: number | null; writer: FamilyWriter | null; note: string | null };
+export type FamilyStall = { family: string; state: FamilyStallState; lastDay: string; gapDays: number; writtenDays: number; everyDays: number | null; writer: FamilyWriter | null; note: string | null;
+  /** 2027-01-02 作業員W2（#2255）: 材料の足りない日の行（<族>:_thin）のある族だけ。thinDays＝最後に本物の行を書いた日より後の材料の足りない日の数・lastRan＝書き手が動いた最後の日（本物の行か _thin）・
+   *  stallKind＝止まりの訳（writer＝_thin も止まった＝書き手が止まった・material＝書き手は動いているが材料の足りない日が待つ日数を超えた） */
+  thinDays?: number; lastRan?: string; stallKind?: "writer" | "material" };
 
 /** 直近で書かれていない日の数がこれ以上で止まりの候補（毎日の族は3日＝昨日・おととい・その前） */
 export const FAMILY_STALL_MIN_GAP = 3;
@@ -195,23 +199,47 @@ export function writerWhereOf(source: string | null | undefined, runners: { nigh
  *   書かれた日が FAMILY_MIN_RUN 以上: 間の中央値 g 日で、最後から max(3, 2g+1) 日以上書かれていなければ止まり（毎日なら3日・2日ごとなら5日・毎週なら15日）
  *   それより少ない: 書き手がどこからも流れない（none）なら once_unscheduled（12/24 の brain_dir_loss と同じ形）・他は once（赤にしない）
  *   30日より前に止まった族・RETIRED_METRIC_FAMILIES の族は退いた扱い。CONDITIONAL_METRIC_FAMILIES は待つ日数を超えるまで ok
+ *   opts.thin＝材料の足りない日の行（<族>:_thin・quality-thin-day）の日。ある族は「書き手が動いた日」と「材料のあった日」を分けて見る（2027-01-02 作業員W2・#2255）
  */
-export function familyStalls(days: FamilyDays, refDay: string, opts: { writers?: Readonly<Record<string, FamilyWriter>>; retired?: Readonly<Record<string, string>>; conditional?: Readonly<Record<string, { maxGapDays: number; why: string }>>; minGap?: number; retireDays?: number; minRun?: number } = {}): FamilyStall[] {
+export function familyStalls(days: FamilyDays, refDay: string, opts: { writers?: Readonly<Record<string, FamilyWriter>>; retired?: Readonly<Record<string, string>>; conditional?: Readonly<Record<string, { maxGapDays: number; why: string }>>; minGap?: number; retireDays?: number; minRun?: number; thin?: FamilyDays | null; thinMaxDays?: Readonly<Record<string, number>> } = {}): FamilyStall[] {
   const retired = opts.retired ?? RETIRED_METRIC_FAMILIES, conditional = opts.conditional ?? CONDITIONAL_METRIC_FAMILIES;
   const minGap = opts.minGap ?? FAMILY_STALL_MIN_GAP, retireDays = opts.retireDays ?? FAMILY_RETIRE_DAYS, minRun = opts.minRun ?? FAMILY_MIN_RUN;
   const ref = dayNum(refDay);
   const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+  const everyOf = (ds: readonly string[]) => { const nums = ds.map(dayNum); return nums.length >= 2 ? median(nums.slice(1).map((n, i) => n - nums[i])) : null; };
+  const thin = opts.thin ?? {};
   const out: FamilyStall[] = [];
-  for (const [family, ds0] of Object.entries(days)) {
-    const ds = [...new Set(ds0)].sort();
-    if (!ds.length) continue;
+  for (const family of [...new Set([...Object.keys(days), ...Object.keys(thin)])]) {
+    const ds = [...new Set(days[family] ?? [])].sort();
+    const real = new Set(ds);
+    const th = [...new Set(thin[family] ?? [])].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !real.has(d)).sort();
+    if (!ds.length && !th.length) continue;
+    const writer = opts.writers?.[family] ?? null;
+    const cond = conditional[family];
+    if (th.length) {
+      // 2027-01-02 作業員W2（#2255・quality-thin-day）: 材料の足りない日の行のある族は、書き手が動いた日（本物の行＋_thin）と材料のあった日（本物の行）を分けて見る。
+      //   書き手が止まった＝両方が止まった（動いた日のいつもの間隔で見る）／材料の元が止まった＝動いているのに本物の行の無い日が待つ日数（族ごと・既定7日・条件つきの表の日数と大きい方）を超えた
+      const all = [...ds, ...th].sort();
+      const lastRan = all[all.length - 1], ranGap = ref - dayNum(lastRan), ranEvery = everyOf(all);
+      const lastReal = ds.length ? ds[ds.length - 1] : null;
+      const thinDays = lastReal ? th.filter((d) => d > lastReal).length : th.length;
+      const waited = lastReal ? ref - dayNum(lastReal) : ref - dayNum(th[0]) + 1;
+      const limit = Math.max(opts.thinMaxDays?.[family] ?? THIN_DAY_FAMILIES[family]?.maxThinDays ?? THIN_DAY_MAX_DAYS, cond?.maxGapDays ?? 0);
+      const base = { family, lastDay: lastReal ?? lastRan, gapDays: waited, writtenDays: ds.length, everyDays: everyOf(ds), writer, thinDays, lastRan };
+      let state: FamilyStallState, note: string, stallKind: FamilyStall["stallKind"];
+      if (retired[family]) { state = "retired"; note = retired[family]; }
+      else if (ranGap > retireDays) { state = "retired"; note = `${retireDays}日より前に止まった（材料の足りない日の行も）`; }
+      else if (ranGap >= minGap && all.length < minRun) { state = writer?.where === "none" ? "once_unscheduled" : "once"; note = `材料の足りない日の行 ${th.length}・最後 ${lastRan}`; }
+      else if (all.length >= minRun && ranGap >= Math.max(minGap, 2 * (ranEvery ?? 1) + 1)) { state = "stalled"; stallKind = "writer"; note = `書き手が止まった（材料の足りない日の行も ${lastRan} が最後）`; }
+      else if (waited > limit) { state = "stalled"; stallKind = "material"; note = `書き手は動いているが材料の足りない日が ${thinDays}日続く（最後に書いた ${lastReal ?? "—"}・${limit}日を超えた＝材料の元が止まっていないか）`; }
+      else { state = "ok"; note = `材料の足りない日 ${thinDays}（最後に書いた ${lastReal ?? "—"}・${limit}日まで待つ）`; }
+      out.push({ ...base, state, note, ...(stallKind ? { stallKind } : {}) });
+      continue;
+    }
     const lastDay = ds[ds.length - 1];
     const gapDays = ref - dayNum(lastDay);
-    const nums = ds.map(dayNum);
-    const everyDays = nums.length >= 2 ? median(nums.slice(1).map((n, i) => n - nums[i])) : null;
-    const writer = opts.writers?.[family] ?? null;
+    const everyDays = everyOf(ds);
     const base = { family, lastDay, gapDays, writtenDays: ds.length, everyDays, writer };
-    const cond = conditional[family];
     let state: FamilyStallState, note: string | null = null;
     if (retired[family]) { state = "retired"; note = retired[family]; }
     else if (gapDays > retireDays) { state = "retired"; note = `${retireDays}日より前に止まった`; }

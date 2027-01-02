@@ -214,7 +214,7 @@ export type FlowFacts = {
   forecastHealth?: { metric: string; minN: number; past: number; pendingPast: number; thin: number; nDays: Array<{ day: string; n: number | null }> } | null;
   /** quality_daily の物差しの族（metric の「:」の前）ごとの書かれた日（今日＋前の14日の読み＋控え exam-cache/metric-family-days.json・45日まで）と、
    *  止まりの候補の族の書き手（最後の日の行の source とどこから流れるか）。refDay＝JST の昨日（12/24 W2・KB 9e0ef8e5）。読めなければ null */
-  metricFamilies?: { refDay: string; days: FamilyDays; writers: Record<string, FamilyWriter> } | null;
+  metricFamilies?: { refDay: string; days: FamilyDays; /** 2027-01-02 作業員W2（#2255）: 材料の足りない日の行（<族>:_thin）の日（無ければ今まで通り） */ thin?: FamilyDays; writers: Record<string, FamilyWriter> } | null;
   /** 繰り返す仕事（cron_run_logs の名前ごとの新しい回）。読めなければ null */
   cronJobs?: Array<{ name: string; runs: CronRun[]; /** 前の3日の同じ時刻（±1時間）に回っていた日の数（60回が20時間に収まる仕事だけ数える・読めなければ null）12/25 */ sameHourDays?: number | null }> | null;
   /** vercel.json の cron のうち cron_run_logs に名前が無い物（止まっても見えない仕事）。読めなければ null */
@@ -399,17 +399,18 @@ const writerShort = (w: FamilyWriter | null) => (w?.source ? w.source.replace(/�
 /** 物差しの族の止まりの判定（12/24 W2）。赤＝続けて書かれていたのに止まった族・1〜2日だけで書き手がどこからも流れない族 */
 export function metricFamiliesVerdict(m: FlowFacts["metricFamilies"]): { state: FlowState; why: string } {
   if (!m) return { state: "unknown", why: "物差しの族の書かれた日を読めなかった" };
-  const xs: FamilyStall[] = familyStalls(m.days, m.refDay, { writers: m.writers });
+  const xs: FamilyStall[] = familyStalls(m.days, m.refDay, { writers: m.writers, thin: m.thin ?? null });
   if (!xs.length) return { state: "unknown", why: "物差しの族が1つも読めなかった" };
   const md = (d: string) => d.slice(5);
   const every = (x: FamilyStall) => (x.everyDays == null ? "?" : x.everyDays <= 1 ? "毎日" : `${x.everyDays}日ごと`);
   const wr = (x: FamilyStall) => `${writerShort(x.writer)}〔${x.writer ? WHERE_JA[x.writer.where] : "流れ先が分からない"}〕`;
   const stalled = xs.filter((x) => x.state === "stalled"), onceNone = xs.filter((x) => x.state === "once_unscheduled"), once = xs.filter((x) => x.state === "once");
   const live = xs.filter((x) => x.state !== "retired").length, retired = xs.filter((x) => x.state === "retired").length;
-  const tail = `／見ている ${live}族${retired ? `・退いた ${retired}族` : ""}${once.length ? `・参考: 1〜2日だけ ${once.length}（${head(once.map((x) => `${x.family} ${md(x.lastDay)}`), 4)}）` : ""}`;
+  const thinWait = xs.filter((x) => x.state === "ok" && (x.thinDays ?? 0) > 0);
+  const tail = `／見ている ${live}族${retired ? `・退いた ${retired}族` : ""}${thinWait.length ? `・材料の足りない日で待つ ${thinWait.length}（${head(thinWait.map((x) => `${x.family} ${x.thinDays}日`), 4)}）` : ""}${once.length ? `・参考: 1〜2日だけ ${once.length}（${head(once.map((x) => `${x.family} ${md(x.lastDay)}`), 4)}）` : ""}`;
   if (stalled.length || onceNone.length) {
     return { state: "bad", why: [
-      stalled.length ? `止まった ${stalled.length}（${head(stalled.map((x) => `${x.family} 最後 ${md(x.lastDay)}・いつもは${every(x)}・${wr(x)}`), 5)}）` : "",
+      stalled.length ? `止まった ${stalled.length}（${head(stalled.map((x) => `${x.family} 最後 ${md(x.lastDay)}・${x.stallKind === "material" ? `材料の足りない日が ${x.thinDays ?? 0}日続く（書き手は ${md(x.lastRan ?? x.lastDay)} まで動いた＝材料の元を確かめる）` : x.stallKind === "writer" ? `材料の足りない日の行も ${md(x.lastRan ?? x.lastDay)} で止まった` : `いつもは${every(x)}`}・${wr(x)}`), 5)}）` : "",
       onceNone.length ? `1〜2日だけ書かれて止まり書き手がどこからも流れない ${onceNone.length}（${head(onceNone.map((x) => `${x.family} ${md(x.lastDay)}・${writerShort(x.writer)}`), 5)}）` : "",
     ].filter(Boolean).join("・") + tail };
   }
@@ -2029,10 +2030,11 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     id: "metric_families_flowing",
     label: "物差しの族（quality_daily の metric の頭の語）ごとに、続けて書かれていたのに黙って止まった物が無い",
     must: `族ごとに、3日以上書かれていた族が、いつもの間隔（毎日なら${FAMILY_STALL_GAP_TEXT}・g 日ごとなら 2g+1 日）を超えて書かれていない事が無い。1〜2日だけ書かれて止まった族は、書き手の台本が晩の一覧・朝の自己改善・係・cron のどこかから流れる。` +
-      "30日より前に止まった族・わざと止めた族（stall-detectors の RETIRED_METRIC_FAMILIES・理由つき）は退いた扱い。書く物が無い日は書かない族（CONDITIONAL_METRIC_FAMILIES）は待つ日数まで待つ",
+      "30日より前に止まった族・わざと止めた族（stall-detectors の RETIRED_METRIC_FAMILIES・理由つき）は退いた扱い。書く物が無い日は書かない族（CONDITIONAL_METRIC_FAMILIES）は待つ日数まで待つ。" +
+      "材料が線より少ない日に書かない書き手は <族>:_thin の1行を残し（app/lib/quality-thin-day.ts）、書き手が動いた日と材料のあった日を分けて見る（材料の足りない日が族の待つ日数〔既定7日〕を超えたら材料の元の止まり）",
     owner: "統括役",
     next: "止まった族の書き手（quality_daily の source＝台本・cron の route）を探し、晩の一覧（scripts/lib/exam-night-jobs.ts の nightZeroCostSteps）と cron_run_logs（その名前の最後の回・error_message）を確かめる。" +
-      "一覧に無ければ足す（12/24 の brain_dir_loss は入れ忘れ）・回っているのに書かないなら書く所の try の中の誤り（朝の1枚の「読めない」の行・night-out の出力）を読む・わざと止めたなら RETIRED_METRIC_FAMILIES に理由と日付を足し設計知見に残す",
+      "一覧に無ければ足す（12/24 の brain_dir_loss は入れ忘れ）・回っているのに書かないなら書く所の try の中の誤り（朝の1枚の「読めない」の行・night-out の出力）を読む・回っていて材料が線より少ない日だけ書かない書き手なら、CONDITIONAL_METRIC_FAMILIES に手で足す前に、書き手で quality-thin-day の thinDayRowsFor（<族>:_thin）を書き THIN_DAY_FAMILIES に書き手と読み手を足す（01/02 の image_fill・試験の自己点検が読み手の外し忘れを止める）・わざと止めたなら RETIRED_METRIC_FAMILIES に理由と日付を足し設計知見に残す",
     judge: (f) => metricFamiliesVerdict(f.metricFamilies),
   },
   {

@@ -7,7 +7,8 @@
  *   --day=2026-11-20 で日を指定（既定は前の日）
  */
 import { supabase } from "../app/lib/supabase-server";
-import { customerFillMetrics, sentFillMetrics, counterKitchenAgreement, type CustomerRow, type SentRow } from "../app/lib/image-field-fill";
+import { customerFillMetrics, sentFillMetrics, counterKitchenAgreement, FILL_MIN_N, type CustomerRow, type SentRow } from "../app/lib/image-field-fill";
+import { thinDayRowsFor, THIN_DAY_FAMILIES } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255）: 材料の足りない日は <族>:_thin の1行
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? null;
 const write = process.argv.includes("--write");
@@ -55,10 +56,26 @@ const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 
   const metrics = [...customerFillMetrics((cust ?? []) as CustomerRow[]), ...sentFillMetrics((sent ?? []) as SentRow[]), ...ck.metrics, ...reach];
   console.log(`${day}（JST）: お客様の画像 ${(cust ?? []).length}枚・こちらの画像 ${(sent ?? []).length}枚 → 物差し ${metrics.length}行`);
   for (const m of metrics) console.log(`  ${m.metric}  ${(m.value * 100).toFixed(0)}%  n=${m.n}`);
-  if (write && metrics.length) {
-    const rows = metrics.map((m) => ({ day, metric: m.metric, scope: "all", value: m.value, n: m.n, source: "scripts/image-field-fill-daily.ts" }));
-    const { error } = await supabase.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });
-    if (error) throw new Error(`quality_daily: ${error.message}`);
-    console.log(`quality_daily に ${rows.length}行`);
+  // 2027-01-02 作業員W2（#2255・統括役の頼み B）: 12/30〜01/01 は画像が種類ごとに5枚未満で1行も書かず、流れの点検が「image_fill は 12-29 から止まった」と赤にした（書き手は毎朝動いていた）。
+  //   書く行の無い族に「材料の足りない日」の1行（<族>:_thin・value は null・n＝材料の数）を残し、止まった書き手と見分ける（app/lib/quality-thin-day.ts）。
+  //   本物の行の書き方は前のまま（別の upsert）。同じ日に後から本物の行が書かれても、族の止まりと読み手は本物の行を先に見る（_thin は消さなくてよい）
+  const SRC = "scripts/image-field-fill-daily.ts";
+  const thin = [
+    ...thinDayRowsFor({ families: ["image_fill"], rows: metrics, day, source: SRC, inputN: (cust ?? []).length + (sent ?? []).length, min: FILL_MIN_N, why: THIN_DAY_FAMILIES.image_fill.why }),
+    ...thinDayRowsFor({ families: ["image_mismatch"], rows: metrics, day, source: SRC, inputN: (pk ?? []).length, min: 1, why: THIN_DAY_FAMILIES.image_mismatch.why }),
+    ...thinDayRowsFor({ families: ["image_reach"], rows: metrics, day, source: SRC, inputN: wantRows.length, min: 1, why: THIN_DAY_FAMILIES.image_reach.why }),
+  ];
+  if (thin.length) console.log(`材料の足りない日: ${thin.map((r) => `${r.metric}（材料 ${r.n}）`).join("・")}`);
+  if (write && (metrics.length || thin.length)) {
+    const rows = metrics.map((m) => ({ day, metric: m.metric, scope: "all", value: m.value, n: m.n, source: SRC }));
+    if (rows.length) {
+      const { error } = await supabase.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });
+      if (error) throw new Error(`quality_daily: ${error.message}`);
+    }
+    if (thin.length) {
+      const { error } = await supabase.from("quality_daily").upsert(thin, { onConflict: "day,metric,scope" });
+      if (error) throw new Error(`quality_daily（材料の足りない日）: ${error.message}`);
+    }
+    console.log(`quality_daily に ${rows.length}行${thin.length ? `・材料の足りない日 ${thin.length}行` : ""}`);
   }
 })().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
