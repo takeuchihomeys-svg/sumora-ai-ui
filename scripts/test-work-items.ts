@@ -179,3 +179,18 @@ import { planMoveSwitch, insertNextLine, addLineRefuse, fileTextOf, MOVE_SWITCH_
   ok6("ファイルの文: BOM・CRLF・末尾の改行をそろえる（中の改行は残す）", fileTextOf("\uFEFF1行目\r\n2行目\r\n\r\n") === "1行目\n2行目" && fileTextOf("a\rb") === "a\nb");
   console.log(process.exitCode && process.exitCode !== before ? "work-items move-switch FAILED" : "work-items move-switch ok 15");
 }
+// 2027-01-02 作業員W1（#2282）: --parent=<id> の断り（純関数）
+import { parentRefuseOf } from "./work-items";
+{
+  const ok7 = (n: string, c: boolean) => { console.log(`${c ? "  ✓" : "  ✗"} ${n}`); if (!c) process.exitCode = 1; };
+  const before = process.exitCode;
+  const R = (id: number, parent_id: number | null, stage = "building") => ({ id, parent_id, stage });
+  ok7("開いた親（柱の下の頼みの行）は付けてよい", parentRefuseOf(2289, 2217, [R(2217, 2190, "built_off"), R(2190, 1778), R(1778, null)]) === null);
+  ok7("新しい行（自分の id がまだ無い）も付けてよい", parentRefuseOf(null, 1782, [R(1782, null)]) === null);
+  ok7("親が無い（たどれない）は断る", /が無い/.test(parentRefuseOf(2289, 99999, []) ?? ""));
+  ok7("閉じた親（done・dropped）は断る", /閉じている（done）/.test(parentRefuseOf(2289, 10, [R(10, null, "done")]) ?? "") && /dropped/.test(parentRefuseOf(2289, 10, [R(10, null, "dropped")]) ?? ""));
+  ok7("自分を親には断る", /自分の親/.test(parentRefuseOf(5, 5, [R(5, null)]) ?? ""));
+  ok7("自分の子孫を親には断る（輪になる）", /子孫/.test(parentRefuseOf(5, 7, [R(7, 6), R(6, 5), R(5, null)]) ?? ""));
+  ok7("形の違う番号は断る", /形が違う/.test(parentRefuseOf(5, Number("abc"), []) ?? "") && /形が違う/.test(parentRefuseOf(5, 0, []) ?? ""));
+  console.log(process.exitCode && process.exitCode !== before ? "work-items parent FAILED" : "work-items parent ok 7");
+}

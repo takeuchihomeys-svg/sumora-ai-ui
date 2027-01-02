@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {
   LINE_RULE_SINCE, LINE_FRESH_DAYS, FLOW_AUTO_PREFIX, PILLAR_HEAD, lineTextOf, parseLine, termMet, lineVerdictOf, lineVerdictText,
-  lineTarget, lineRequired, closeLineFacts, closeLineVerdict, lineKeyOf, type CloseLineRowIn,
+  lineTarget, lineRequired, closeLineFacts, closeLineVerdict, lineKeyOf, lineScopeOutsideOf, lineScopeOutsideText, type CloseLineRowIn,
 } from "../close-line";
 import { FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import { isPillarTitle } from "../pillar-intake";
@@ -148,6 +148,18 @@ t("7日より前の閉じは数えない（6日前は数える）", () => {
 t("悪い入力: 線を2行目に書き足しても1本目（行の頭の最初）を読む", () => {
   const f = closeLineFacts([row(30, { stage: "done", done_at: iso(NOW - H), next_step: "【線】a:b ≧ 99\n[12/30] 直した\n【線】a:b ≧ 10" })], latestOf([["a:b", "all", "2026-12-30", 50]]), NOW);
   assert.deepEqual(f.unmet.map((r) => r.id), [30]);
+});
+
+// 2027-01-02 作業員W1（#2282）: 01/01 の #2217 の線の形（@exam は quality_daily_scope_chk の外＝数が来ない）
+t("線の項の scope が決まりの外（@exam）を見つける・内（@takeuchi・既定 all）は出さない・文に出す", () => {
+  const p = parseLine("【線】miss_layer:coverage@takeuchi ≧ 90 ／ miss_layer:coverage@exam ≧ 90 ／ miss_layer:top_owned_days ≧ 7（文）");
+  assert.deepEqual(lineScopeOutsideOf(p).map((x) => x.raw), ["miss_layer:coverage@exam ≧ 90"]);
+  const w = lineScopeOutsideText(lineScopeOutsideOf(p));
+  assert.ok(w && w.includes("quality_daily_scope_chk") && w.includes("miss_layer:coverage@exam ≧ 90") && !w.includes("@takeuchi"));
+  assert.equal(lineScopeOutsideText(lineScopeOutsideOf(parseLine("【線】a:b@all ≧ 1 ／ c:d ≧ 2"))), null);
+  const v = lineVerdictOf(p, latestOf([["miss_layer:coverage", "takeuchi", "2026-12-30", 95], ["miss_layer:top_owned_days", "all", "2026-12-30", 7]]), NOW);
+  assert.equal(v.state, "no_data");
+  assert.ok(lineVerdictText(v).includes("miss_layer:coverage@exam ≧ 90（今 —・行なし・scope が決まりの外＝数が来ない）"), lineVerdictText(v));
 });
 
 console.log(`close-line: ok ${ok}`);

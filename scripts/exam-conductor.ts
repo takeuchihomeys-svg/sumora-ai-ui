@@ -118,6 +118,7 @@ import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
 import { dictSelect, examDictionaryMode } from "./lib/exam-dictionary";
 import { createPendingWrites, settleLogLine } from "./lib/pending-writes"; // 2026-12-27 統括役（#1888）: 依頼の終わりの書き込みを同期の長い仕事の前に待つ
+import { examLearnNotifyTail } from "./lib/exam-learn-block"; // 2027-01-02 作業員W1（#2283 の子・KB 599027c6）: 失敗ありの知らせに外れから学ぶ手を1語
 export { cheapNow, maxExamsNow } from "./lib/exam-conductor-core";
 
 const args = process.argv.slice(2);
@@ -1624,7 +1625,7 @@ function finish(j: ExamJob & { file: string }, result: Record<string, unknown>, 
   }
   // 終わったら依頼した人に知らせる: 統括（--run）は SendMessage を持たない → 知らせの行を notify.jsonl と conductor.log に出し、--run を見張る作業員が SendMessage で届ける
   const to = j.notify ?? cfg().notify?.[j.owner] ?? "";
-  const msg = `${j.label} 終わり・${status}・結果は exam-queue/results/${j.label}.out.log（${j.label}.json）`;
+  const msg = `${j.label} 終わり・${status}・結果は exam-queue/results/${j.label}.out.log（${j.label}.json）${examLearnNotifyTail(status)}`;
   appendFileSync(join(RES, "notify.jsonl"), JSON.stringify({ at: new Date().toISOString(), to, owner: j.owner, label: j.label, msg }) + "\n");
   log(`  📣 知らせる: to=${to || `(相手なし・owner ${j.owner})`} ${msg}`);
 }

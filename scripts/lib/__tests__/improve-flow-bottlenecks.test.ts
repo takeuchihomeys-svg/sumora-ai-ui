@@ -433,7 +433,34 @@ t("実物⑩の数え: 鍵が無い・公開の鍵の拒否・鍵の未設定は
     out("audit-new-thing", "1", "TypeError: x is not a function"),
     { name: "README", body: "メモ" },
   ]);
-  assert.deepEqual(n, { total: 8, failed: 7, keyFailed: 3, chainFailed: 3, otherFailed: ["audit-new-thing"] });
+  assert.deepEqual(n, { total: 8, failed: 7, keyFailed: 3, chainFailed: 3, otherFailed: ["audit-new-thing"], writeRefused: [] });
+});
+// 2027-01-02 作業員W1（#2282・統括役の頼み ③）: 01/01 の晩の実物の形（178本中 落ち 3本＝4本以下で緑だった・2本は quality_daily_scope_chk の断り）
+t("実物（01/01 の晩）: 表の決まりの断りは writeRefused に分ける（鍵より後・連鎖より前・その他に入れない）", () => {
+  const n = nightOutTally([
+    out("audit-miss-layer", "1", "外れの層（…）\nquality_daily: new row for relation \"quality_daily\" violates check constraint \"quality_daily_scope_chk\""),
+    out("audit-exam-writer-match", "1", "quality_daily（試験・2027-01-02）: 39行を書かない（quality_daily の scope の決まりの外: scope exam・quality_daily_scope_chk は takeuchi・all・draft・employee だけ）"),
+    out("audit-col", "1", "Could not find the 'shadow_x' column of 'quality_daily' in the schema cache"),
+    out("audit-dup", "1", "ON CONFLICT DO UPDATE command cannot affect row a second time"),
+    out("audit-brain-openai-forecast", "1", "# stderr\ncanceling statement due to statement timeout"),
+    out("audit-key-and-check", "1", "permission denied for table quality_daily\nviolates check constraint"),
+    out("audit-ok", "0", "quality_daily: 12行"),
+  ]);
+  assert.deepEqual(n.writeRefused, ["audit-miss-layer", "audit-exam-writer-match", "audit-col", "audit-dup"]);
+  assert.equal(n.keyFailed, 1);
+  assert.deepEqual(n.otherFailed, ["audit-brain-openai-forecast"]);
+  assert.equal(n.failed, 6);
+});
+t("表の決まりの断りは1本でも赤（01/01 の晩 178本中 落ち 3本＝前は緑）・断りの無い落ち 3本は今まで通り緑", () => {
+  const base = { night: "2026-12-22", total: 178, failed: 3, keyFailed: 0, chainFailed: 0 };
+  const r = st({ ...green, nightJobs: { ...base, otherFailed: ["audit-brain-openai-forecast"], writeRefused: ["audit-miss-layer", "audit-exam-writer-match"] } }, "night_zero_cost_jobs");
+  assert.equal(r.state, "bad");
+  assert.ok(r.why.includes("表の決まりに書き込みを断られた台本 2本") && r.why.includes("audit-miss-layer") && r.why.includes("178本中 落ち 3本"), r.why);
+  assert.equal(st({ ...green, nightJobs: { ...base, otherFailed: ["a", "b", "c"], writeRefused: [] } }, "night_zero_cost_jobs").state, "ok");
+  assert.equal(st({ ...green, nightJobs: { ...base, otherFailed: ["a", "b", "c"] } }, "night_zero_cost_jobs").state, "ok"); // 前の形の事実（writeRefused 無し）
+  const many = st({ ...green, nightJobs: { ...base, failed: 6, otherFailed: ["a", "b", "c", "d"], writeRefused: ["audit-miss-layer", "audit-col"] } }, "night_zero_cost_jobs");
+  assert.equal(many.state, "bad");
+  assert.ok(many.why.includes("表の決まりの断り 2: audit-miss-layer・audit-col"), many.why);
 });
 t("実物⑩: 12/22 の晩 116本中73本落ち（鍵 56）＝赤・型の内訳を出す", () => {
   const r = st({ ...green, nightJobs: { night: "2026-12-22", total: 116, failed: 73, keyFailed: 56, chainFailed: 17, otherFailed: [] } }, "night_zero_cost_jobs");

@@ -21,6 +21,8 @@ import {
 import { foundationGapLinesOf, foundationGapNightOf, foundationGapQdRow, missLayerGapTypesOf } from "../app/lib/foundation-gap";
 import { readProdMissLayers, readMissLayerTable, readMissLayerTree } from "./lib/miss-layer-read";
 import { examMissFilesOf, examMissLayerOf, type ExamMissRow, type ExamSpecLite } from "./lib/miss-layer-exam";
+import { qdWriteOk, upsertQdGroups } from "./lib/quality-daily-write";
+import { qdScopeIntoMetric } from "../app/lib/quality-daily-scope";
 
 const arg = (k: string) => process.argv.find((a) => a === `--${k}` || a.startsWith(`--${k}=`));
 const val = (k: string) => { const a = arg(k); return a && a.includes("=") ? a.slice(a.indexOf("=") + 1) : undefined; };
@@ -129,16 +131,18 @@ async function main() {
     console.log(`json: ${out}`);
   }
   if (wantWrite) {
-    const q: MissLayerQdRow[] = [
+    // 2027-01-02 作業員W1（#2282・統括役の頼み）: 01/01 の晩は1回の upsert で試験の行（scope exam＝quality_daily_scope_chk の外）に断られ、
+    //   本番の行も丸ごと0行だった。→ 本番の組と試験の組を別に書く（片方が断られても片方は残る）。決まりの外の行は送らずに断りの文（終わりの番号 1）。
+    //   試験の行の形は案イ（統括役 01/02 の決め・DDL なし）: qdScopeIntoMetric で miss_layer:exam:<名>@all（例 miss_layer:exam:coverage）。#2217 の線も同じ名前
+    const prodRows: MissLayerQdRow[] = [
       ...missLayerQdRows(tp, { day: mainDay, scope: "takeuchi", source: SOURCE, owned: ownP, extra: { read: prod.read, from: fromDay } }),
-      ...(te ? missLayerQdRows(te, { day: mainDay, scope: "exam", source: SOURCE, owned: ownE, extra: { night: examInfo.night ?? null, files: examInfo.files ?? null } }) : []),
       ...missLayerOwnedQdRows({ day: mainDay, owned: ownedAll, days: ownedDays, source: SOURCE, detail: { takeuchi: ownP?.id ?? null, exam: ownE?.id ?? null } }),
       // 2027-01-01 作業員W1（#2221・問3）: 土台の穴の型（木・駅・部品 × 持つ／届く・本番の外れの番・会話 id8）＝晩の仕事 foundation-gap-ledger.ts が台帳へ写す（既定 on・止める時は REACH_GAP_FOUNDATION=off）
       foundationGapQdRow({ day: foundationGapNightOf(now), source: "miss_layer", types: gapTypes, script: SOURCE, extra: { mainDay } }),
     ];
-    const { error } = await sb.from("quality_daily").upsert(q, { onConflict: "day,metric,scope" });
-    if (error) { console.error(`quality_daily: ${error.message}`); process.exitCode = 1; }
-    else console.log(`quality_daily: ${q.length}行（${mainDay}）`);
+    const examQd: MissLayerQdRow[] = te ? qdScopeIntoMetric(missLayerQdRows(te, { day: mainDay, scope: "exam", source: SOURCE, owned: ownE, extra: { night: examInfo.night ?? null, files: examInfo.files ?? null } })) : [];
+    const res = await upsertQdGroups(sb, [{ label: `本番・${mainDay}`, rows: prodRows }, { label: `試験・${mainDay}`, rows: examQd }]);
+    if (!qdWriteOk(res)) process.exitCode = 1;
   }
 }
 main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });

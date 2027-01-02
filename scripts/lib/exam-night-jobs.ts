@@ -523,7 +523,9 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     // 2027-01-01 作業員W1（台帳 #2217・#2221 問3・統括役 01/01 の答え 4＝ア「事実の根の前」）: 外れた判断の番ごとの層と連携の切れ目（本番 reply_match_28d の番・試験の答案）
     //   （scripts/audit-miss-layer.ts・quality_daily miss_layer:*・土台の穴の型 foundation_gap:miss_layer＝下の土台の穴を台帳へが同じ晩に読む）。LLM 0・本番は60行ほどの軽い読み・
     //   --write は台本の中の門で夜だけ・json は exam-cache/miss-layer/<主の日>.json。返信の外れの連鎖のすぐ後・事実の根のすぐ前
-    { name: "外れの層と連携の切れ目（quality_daily miss_layer:*・#2217・LLM 0）", args: ["scripts/audit-miss-layer.ts", "--json", "--write"], timeoutMin: 10 },
+    // 2027-01-02 作業員W1（#2282・#2217 の子）: --exam-table を足す。01/01 の晩は試験の答案の表の行と木を読まず（table_not_read が 77番全部）、
+    //   試験の外れ 39番のうち「分からない」20番（見ていない層 木 20・駅 17）になっていた。表の行（conductor_turn_vectors）は問題の会話だけ・夜だけ（台本の中の門）
+    { name: "外れの層と連携の切れ目（quality_daily miss_layer:*・#2217・LLM 0）", args: ["scripts/audit-miss-layer.ts", "--json", "--write", "--exam-table"], timeoutMin: 10 },
     // 2027-01-01 作業員W1（台帳 #2221・竹内さん 01/01 13時台「事実が違うところは、なんで事実が違うんか」）: 本番 30日の文の外れのうち事実が違う1つごとの根
     //   （scripts/audit-fact-root.ts・quality_daily fact_root:*（scope takeuchi／all）・一番多い根の台帳の行 fact_root:top_owned_days・原因の分けの off/on の並べ）。
     //   LLM 0・DB は読むだけ＋quality_daily の upsert だけ（--write は台本の中の門で 22〜9時だけ）・json は exam-cache/fact-root/<日>.json。返信の外れの連鎖のすぐ後

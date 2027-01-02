@@ -20,6 +20,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
 import { CURRENT_OWNERS } from "../../app/lib/db-tidy";
+import { isQdScope, QD_SCOPES, QD_SCOPE_CHECK } from "../../app/lib/quality-daily-scope";
 
 /** 線の決めの始まり（竹内さん 12/29 23時台＝2026-12-29T14:00Z）。これより前に作った行は線の無い行に数えない・これより前の閉じは照らさない */
 export const LINE_RULE_SINCE = Date.parse("2026-12-29T14:00:00Z");
@@ -68,6 +69,15 @@ export function parseLine(nextStep: string | null | undefined): ParsedLine {
   return { has: true, text, terms };
 }
 
+/**
+ * 2027-01-02 作業員W1（#2282・#2217 の子）: 線の項の scope が quality_daily の決まり（QD_SCOPES）の外＝その項の数は1日も来ない（純関数）。
+ *   01/01 に #2217・#2221 の線へ「…@exam ≧ 90」を書いたが、scope exam は quality_daily_scope_chk の外で、書く台本も断られていた。線を書く時に気づける形にする
+ */
+export function lineScopeOutsideOf(p: Pick<ParsedLine, "terms">): LineTerm[] { return p.terms.filter((t) => !isQdScope(t.scope)); }
+export function lineScopeOutsideText(xs: readonly LineTerm[]): string | null {
+  return xs.length ? `⚠ 線の項の scope が quality_daily の決まりの外（${QD_SCOPE_CHECK} は ${QD_SCOPES.join("・")} だけ＝この項の数は来ない）: ${xs.map((x) => x.raw).join("／")}` : null;
+}
+
 /** 1つの項が今の数で届いているか（数が無ければ null） */
 export function termMet(t: Pick<LineTerm, "op" | "value">, v: number | null | undefined): boolean | null {
   if (v == null || !Number.isFinite(v)) return null;
@@ -108,7 +118,7 @@ export function lineVerdictOf(p: ParsedLine, latest: LineLatest, nowMs: number, 
 export function lineVerdictText(v: LineVerdict): string {
   if (v.state === "none") return "【線】が無い";
   if (v.state === "text_only") return "文の線（数で読める項が無い＝閉じる時は本番の数の根拠で見る）";
-  const one = (x: LineVerdict["values"][number]) => `${x.term.raw}（今 ${x.value == null ? "—" : x.value}${x.day ? `・${x.day}` : "・行なし"}）`;
+  const one = (x: LineVerdict["values"][number]) => `${x.term.raw}（今 ${x.value == null ? "—" : x.value}${x.day ? `・${x.day}` : "・行なし"}${isQdScope(x.term.scope) ? "" : "・scope が決まりの外＝数が来ない"}）`;
   const mark = v.state === "met" ? "届いた" : v.state === "unmet" ? "届いていない" : "数が出ていない";
   return `線に${mark}: ${v.values.map(one).join("／")}`;
 }
