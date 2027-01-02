@@ -52,8 +52,11 @@ t("係の1行: 書かない事と控えの名・統括役の OK の後に --writ
 t("係（exam-conductor）が1本ごとの後にこの口を呼ぶ", () => {
   const src = readFileSync(join(__dirname, "..", "..", "exam-conductor.ts"), "utf8");
   assert.ok(src.includes("async function thoughtScoreAfterExam(") && src.includes("await thoughtScoreAfterExam(picked)"));
-  const i = src.indexOf("await reviewAfterExam(picked)"), k = src.indexOf("await thoughtScoreAfterExam(picked)");
-  assert.ok(i > 0 && k > i, "振り返りの後に呼ぶ");
+  const a = src.indexOf("nearResolveHook(picked, \"after\");"), k = src.indexOf("await thoughtScoreAfterExam(picked)"), i = src.indexOf("await reviewAfterExam(picked)");
+  const once = src.indexOf("if (flag(\"once\")) return;", i);
+  assert.ok(a > 0 && k > a && i > k, "解きの後・振り返りの前に呼ぶ（振り返りと --once は隣り合わせのまま）");
+  assert.ok(once > i && src.slice(i, once).split("\n").length <= 2, "--once の前（1本だけ流す時も採点が出る）");
+  assert.equal(src.split("await thoughtScoreAfterExam(").length, 2, "呼び出しは1か所だけ");
   assert.ok(!/thoughtScoreArgv\([^)]*\)[^;\n]*--write/.test(src), "係が --write を付けない");
 });
 
