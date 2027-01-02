@@ -7,9 +7,11 @@ import { join } from "node:path";
 import {
   dropScenesText, hasCompareLine, missCostText, nightKeyOfLabel, nightMissRotOf, nightMissRotText, nightPartRecOf, partMarksOfLog, partStopOf, planNightOf, readRealmissNight, realmissNightFile, realmissNightLine,
   realmissNightRecordOf, realmissNightStateOf, stopsText, writeRealmissNight, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW,
-  comparedShareOf, nightLostOf, nightLostText, REALMISS_CMP_SHARE_MIN, REALMISS_CMP_SHARE_RED, nightCarryOf, nightCarryText,
+  comparedShareOf, nightLostOf, nightLostText, REALMISS_CMP_SHARE_MIN, REALMISS_CMP_SHARE_RED,
   type NightRowIn, type PartRunLite, type RealmissNightRecord,
 } from "../realmiss-night";
+
+import { nightCarryOf, nightCarryText } from "../realmiss-night"; // 2027-01-02 W2（#2297）: 持ち越しの結果の控え（別の行＝#1707 の import の行と並べて直さない）
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`NG ${name}`); throw e; } };
