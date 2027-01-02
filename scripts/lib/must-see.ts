@@ -9,16 +9,20 @@
 import type { FlowResult } from "./improve-flow-bottlenecks";
 
 export type MustSeeRule = "9 外れから学ぶ" | "10 入れた物を落とさない" | "10 やり切る";
-export type MustSeeItem = { id: string; rule: MustSeeRule; why: string };
+/** always＝緑の時も1行の訳（数）を先頭に出す（出口の数のように、数そのものを毎回見る物だけ） */
+export type MustSeeItem = { id: string; rule: MustSeeRule; why: string; always?: boolean };
 
-/** 一覧の長さの上限（これより多いと絶対の物がまた埋もれる） */
-export const MUST_SEE_MAX = 15;
+/** 一覧の長さの上限（これより多いと絶対の物がまた埋もれる）。2027-01-02 統括役: 出口の数を一番上に足して 15→16（次に足す時は1つ外す） */
+export const MUST_SEE_MAX = 16;
 /** quality_daily に書く1行（始めの表示が読む・scope all・detail に全部） */
 export const MUST_SEE_METRIC = "must_see:red";
 /** 控えがこれより古ければ「点検が回っていない」として赤に数える（流れの点検は3時間ごと） */
 export const MUST_SEE_STALE_HOURS = 6;
 
 export const MUST_SEE: ReadonlyArray<MustSeeItem> = [
+  // 2027-01-02 統括役（竹内さん 01/02「ちゃんと発見した土台組むようにってなんでならへんのかな」「見つかったんやったら全部反映するまでせえへんとあかへん」・KB 180ef0ef・台帳 #2253）:
+  //   作る数と直した数は毎朝出ていたが、出口を通った数（自動で on）が無く、14日で1本だけなのに誰も気づかなかった。緑の時も数を先頭に出す
+  { id: "exit_chain", rule: "10 やり切る", always: true, why: "作ったまま off が試験を通って on にならない限り、直しは1つも本番に効かない（14日で自動で on は1本だった）" },
   // ── 絶対ルール 9: 外れから学ぶ（KB 599027c6）──
   { id: "realmiss_nightly", rule: "9 外れから学ぶ", why: "本物の外れの番の晩の試験が流れないと、直しの効きを外れで確かめられない（01/01 は priority 5 で流れていなかった）" },
   { id: "exam_pdca_st2_misses_back", rule: "9 外れから学ぶ", why: "試験の外れを第2の竹内の予想の外れとして戻さないと、外れから学ぶ先が無い" },
@@ -61,12 +65,16 @@ const isRed = (s: MustSeeRow["state"]) => s === "bad" || s === "missing";
 /** 流れの点検の一番上に出す行（赤と？は1行ずつ訳と次の1手・緑は1行にまとめる） */
 export function mustSeeLines(results: ReadonlyArray<FlowResult>, list: ReadonlyArray<MustSeeItem> = MUST_SEE): string[] {
   const rows = mustSeeRows(results, list);
+  const top = rows.filter((r) => r.always), rest = rows.filter((r) => !r.always);
   const red = rows.filter((r) => isRed(r.state));
-  const unk = rows.filter((r) => r.state === "unknown");
-  const green = rows.filter((r) => r.state === "ok");
+  const unk = rest.filter((r) => r.state === "unknown");
+  const green = rest.filter((r) => r.state === "ok");
+  const row = (r: MustSeeRow, w: number) => `- ${mark(r.state)}｜[${r.rule}] ${r.label.slice(0, 80)}｜${r.reason.slice(0, w)}｜なぜ絶対: ${r.why}｜→ ${r.next.slice(0, 120)}（${r.owner}${r.ledgerItem != null ? `・#${r.ledgerItem}` : ""}）`;
   return [
     `### 絶対に見る物（赤 ${red.length}/${rows.length}・CLAUDE.md 絶対ルール 9・10・KB 599027c6・b180ea8a・赤は新しい事より先に直す）`,
-    ...[...red, ...unk].map((r) => `- ${mark(r.state)}｜[${r.rule}] ${r.label.slice(0, 80)}｜${r.reason.slice(0, 140)}｜なぜ絶対: ${r.why}｜→ ${r.next.slice(0, 120)}（${r.owner}${r.ledgerItem != null ? `・#${r.ledgerItem}` : ""}）`),
+    // 出口の数（always）は緑でも一番上に数を出す（緑の時は訳と次の1手を付けない）
+    ...top.map((r) => (r.state === "ok" ? `- 緑｜[${r.rule}] ${r.label.slice(0, 80)}｜${r.reason.slice(0, 360)}` : row(r, 360))),
+    ...[...red.filter((r) => !r.always), ...unk].map((r) => row(r, 140)),
     ...(green.length ? [`- 緑 ${green.length}: ${green.map((r) => r.id).join("・")}`] : []),
   ];
 }
@@ -80,7 +88,7 @@ export function mustSeeSnapshot(results: ReadonlyArray<FlowResult>, nowMs: numbe
     at: new Date(nowMs).toISOString(),
     red: rows.filter((r) => isRed(r.state)).length,
     total: rows.length,
-    rows: rows.map((r) => ({ id: r.id, rule: r.rule, state: mark(r.state), label: r.label.slice(0, 80), reason: r.reason.slice(0, 160), next: r.next.slice(0, 120), owner: r.owner, ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}) })),
+    rows: rows.map((r) => ({ id: r.id, rule: r.rule, state: mark(r.state), label: r.label.slice(0, 80), reason: r.reason.slice(0, r.always ? 360 : 160), next: r.next.slice(0, 120), owner: r.owner, ...(r.ledgerItem != null ? { ledgerItem: r.ledgerItem } : {}) })),
   };
 }
 

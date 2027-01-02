@@ -39,7 +39,7 @@ export function nightZeroCostDue(lastKey: string | null | undefined, nowMs: numb
  *  JST 4:00〜8:59 の間で ①係の列が空 ②7時台 ③self-improve を流す直前 のどれか・同じ晩は1回・列が空でない時に流した回（complete=false）は後で列が空になったらもう1回。
  *  止める: EXAM_NIGHT_RESULTS_MORNING=off。純関数
  *  2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 「そろった」（complete）＝列が空か、JST 8時を過ぎた（係は 8〜22時に DeepSeek の試験を流さない＝列に残っていてもその晩の結果はもう増えない）。
- *   今までは列が空の時だけだったので、夜だけの依頼が列に残る朝（12/26〜01/01 の6朝のうち5朝）は 6時半の1回で終わり、その後に終わった組（1本だけ on の組は並びの後ろ）を読むのが
+ *   今までは列が空の時だけだったので、夜だけの依頼が列に残る朝（12/27〜01/01 の6晩のうち5晩）は 6時半の1回で終わり、その後に終わった組（1本だけ on の組は並びの後ろ）を読むのが
  *   次の晩の 23時台になっていた（半日遅れ）。6〜7時台に流した回は、8時を過ぎたらもう1回だけ流す */
 export function nightResultsMorningDue(last: { key?: string | null; complete?: boolean } | null | undefined, nowMs: number, o: { queueEmpty: boolean; selfImproveDue: boolean }, env: Record<string, string | undefined> = {}): { due: boolean; key: string; complete: boolean } {
   const key = nightKeyOf(nowMs), h = new Date(nowMs + 9 * 3_600_000).getUTCHours(), complete = o.queueEmpty || h >= 8;

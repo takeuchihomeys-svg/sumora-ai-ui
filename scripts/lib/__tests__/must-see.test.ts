@@ -53,6 +53,33 @@ ok("全部緑なら見出しと緑の1行だけ（長くしない）", () => {
   assert.deepEqual(mustSeeLines([res("a", "ok"), res("b", "ok")], list).slice(1), ["- 緑 2: a・b"]);
 });
 
+// 2027-01-02 統括役（竹内さん 01/02「そのまま放置して俺が聞かれるまで答えへんようになってるんかな」・KB 180ef0ef）: 出口の数は緑でも数を一番上に出す
+ok("always の行は緑でも一番上に数つきで出る・赤ならその次の1手も・？でも一番上（ほかの赤より前）", () => {
+  const list: MustSeeItem[] = [{ id: "a", rule: "9 外れから学ぶ", why: "w" }, { id: "x", rule: "10 やり切る", why: "出口", always: true }, { id: "b", rule: "10 やり切る", why: "w" }];
+  const long = "数".repeat(300);
+  const green = mustSeeLines([res("a", "bad"), res("x", "ok", { why: long }), res("b", "ok")], list);
+  assert.match(green[0], /赤 1\/3/);
+  assert.equal(green[1], `- 緑｜[10 やり切る] 行 x｜${long}`);
+  assert.match(green[2], /^- 赤｜\[9 外れから学ぶ\] 行 a/);
+  assert.equal(green[3], "- 緑 1: b");
+  assert.equal(green.length, 4);
+  const red = mustSeeLines([res("a", "bad"), res("x", "bad", { why: `切れた手: 積む｜${long}` }), res("b", "ok")], list);
+  assert.match(red[0], /赤 2\/3/);
+  assert.match(red[1], /^- 赤｜\[10 やり切る\] 行 x｜切れた手: 積む｜数{300}｜なぜ絶対: 出口｜→ 次 x/);
+  assert.match(red[2], /^- 赤｜\[9 外れから学ぶ\] 行 a/);
+  assert.equal(red.length, 4);
+  assert.match(mustSeeLines([res("a", "bad"), res("x", "unknown"), res("b", "ok")], list)[1], /^- ？｜\[10 やり切る\] 行 x/);
+});
+
+ok("一覧の一番上は出口の数（always はこの1本だけ＝増やすと埋もれる）・控えの文も長めに残す", () => {
+  assert.equal(MUST_SEE[0].id, "exit_chain");
+  assert.deepEqual(MUST_SEE.filter((m) => m.always).map((m) => m.id), ["exit_chain"]);
+  const snap = mustSeeSnapshot([res("exit_chain", "bad", { why: "数".repeat(400) }), res("watch_running", "bad", { why: "数".repeat(400) })], NOW);
+  assert.equal(snap.rows[0].id, "exit_chain");
+  assert.equal(snap.rows[0].reason.length, 360);
+  assert.equal(snap.rows.find((r) => r.id === "watch_running")?.reason.length, 160);
+});
+
 ok("芯の朝の1枚の一番上に絶対に見る物が出る（芯の見出しより前）", () => {
   const results = MUST_SEE.map((m) => res(m.id, "ok"));
   const lines = flowMorningLines(results);

@@ -93,6 +93,7 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   miss_learn_top_owned: "owner_stalled",
   miss_learn_oa_pair: "owner_stalled",
   miss_learn_loop: "owner_stalled",
+  exit_chain: "not_on", // 2027-01-02 統括役（#2253・KB 180ef0ef）: 作ったまま off が出口を通らない（切れた手は理由の文の先頭）
   night_zero_cost_jobs: "owner_stalled",
   // 12/27 09:38 の流れの点検で「型なし」に出た3つ（統括役 #1888・朝の1行の「型の表に足す」から）
   //   本番に入っていない竹内さんの決めに台帳の行が無い（146本）＝作る物のある決めに作る人と日が無い（柱3 の束 #1912 で古い順に行を作る）

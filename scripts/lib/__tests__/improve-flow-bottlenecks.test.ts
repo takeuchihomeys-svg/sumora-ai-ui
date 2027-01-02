@@ -97,6 +97,12 @@ const GREEN_MISS_LEARN: NonNullable<FlowFacts["missLearn"]> = {
   ],
   shadow: { midStage: [{ name: "PREF_MAP_BRAIN", stage: "pct:50" }], shadowOn: [{ name: "PREF_MAP_BRAIN", targetMark: "pref_map_material" }], scored7d: { PREF_MAP_BRAIN: 3 }, oaStage: "all", rows2d: 20, oaRows2d: 2, candMarks: [{ name: "PREF_MAP_BRAIN", mark: "pref_map_material", onBucket: 1, offBucket: 2 }] },
 };
+// 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の鎖が前の晩に動いた形（計画3回・4本積んで4本の結果を朝の判定が読み・自動で on が1本）
+const GREEN_EXIT_CHAIN: NonNullable<FlowFacts["exitChain"]> = {
+  from: "2026-12-20",
+  plan: { night: "2026-12-22", atMs: NOW - 5 * 3_600_000, runs: 3, mainReady: true, queued: 4, capRefused: 0, refused: [], counts: { live: 16, stack: 100 }, total: 385 },
+  offWeekAgo: null, hold: null, ones: { last36h: 4, waiting: 0 }, judge: { day: "2026-12-23", read: 4, dropped: 0 }, autoOn: [{ day: "2026-12-23", sw: "A_SW" }],
+};
 const green: FlowFacts = {
   nowMs: NOW,
   watch: { day: "2026-12-23", mode: "on", names: 32, judged: 9 },
@@ -131,6 +137,7 @@ const green: FlowFacts = {
   importanceFloor: [], // 2027-01-01 統括役（#2242）: 緑＝竹内さんが答えた問いが指す開いた行なし
   kbReach: { latest: { day: "2026-12-23", value: 59, n: 1061, detail: { code: 982, situation: 20, none: 59, sitStage: "pct:10" } }, weekAgo: { day: "2026-12-16", value: 60, n: 1040, detail: { none: 60 } } }, // 2027-01-01 統括役（#2243）: 緑＝状況で引く道が開き道なしが増えていない // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
   missLearn: GREEN_MISS_LEARN,
+  exitChain: GREEN_EXIT_CHAIN,
   backlogMap: { queues: GREEN_BACKLOG_QUEUES, latest: new Map(GREEN_BACKLOG_QUEUES.map((q) => [q.id, { day: "2026-12-23", snap: greenSnap(q.id) }])), weekAgo: new Map() }, // 2027-01-01 統括役（#2234）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形

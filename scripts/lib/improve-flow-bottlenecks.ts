@@ -38,6 +38,7 @@ import { writerLabelVerdict, type WriterLabelFacts } from "./exam-writer-labels"
 // 2026-12-24 作業員W2（#1628・竹内さんの決め KB e6d3fb79・統括役の案 fb274b38）: 試験のブレインの考え方の7つの原則の行は正本 exam-thinking-canon.ts から作る（ここに手で書かない）
 import { examThinkingFlowRows, type ExamThinkingFacts } from "./exam-thinking-canon";
 import { researchFlowRows, type ResearchFacts } from "./research-checks-canon"; // 2026-12-24 W2（#1648）
+import { exitChainFlowRows, type ExitChainFacts } from "./exit-chain-watch"; // 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数（作ったまま off → 試験 → 自動で on）
 import { missLearnFlowRows, type MissLearnFacts } from "./miss-learn-loop"; // 2027-01-02 作業員W1（#2293・KB 599027c6）: 外れから学ぶ輪の手ごとに前の晩に動いたか
 import { nightDbReadsVerdict, lastNightKeyOf, DB_READS_HOUR_LINE } from "./db-reads-night";
 import { ruleVsBrainVerdict, type RuleVsBrainFact } from "./rule-vs-brain"; // 2026-12-24 W2（#1644）
@@ -154,6 +155,8 @@ export type FlowFacts = {
   kbReach?: { latest: KbReachDay | null; weekAgo: KbReachDay | null } | null;
   /** 2027-01-02 作業員W1（#2293・KB 599027c6）: 外れから学ぶ輪の手の事実（外れの層の行 直近4日・段の途中・影の名簿・影の行 7日）。undefined＝読んでいない・中の null＝読めなかった */
   missLearn?: MissLearnFacts | null;
+  /** 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数の事実（計画の控え・係の印・1本だけの組の控え・朝の判定が読んだ数・自動で on の14日）。undefined＝読んでいない・中の null＝読めなかった */
+  exitChain?: ExitChainFacts | null;
   /** 弱い所の表の結び（#1837 ③）: 直近14日に出た弱い所のある分野の数と、開いた束が無い・36時間更新されていない分野 */
   weakLink?: { active: number; areas: number; gaps: Array<{ area: string; why: string }> } | null;
   /** 柱の列の並べ（#1837 ④・#1881 ①・KB 931ffc7f）: 前に出す候補（自動の帯で点が線を越え、手の帯の一番軽い行より重い）・点の順でない行の数・候補のうち竹内さんの決めにつながる数。読めなければ null */
@@ -2792,6 +2795,8 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
   },
   // 2027-01-02 作業員W1（#2293・#2283 の子・竹内さん 01/02 10時台「外れから学んで改善していく…絶対事項として」・KB 599027c6）: 外れから学ぶ輪の手（①層・②持ち主・⑦段の途中の効き・OpenAI の対）と、④ realmiss_nightly を含むまとめの1行（正本 miss-learn-loop.ts）
   ...missLearnFlowRows(),
+  // 2027-01-02 統括役（#2253・KB 180ef0ef・竹内さん 01/02「そのまま放置して俺が聞かれるまで答えへんようになってるんかな」）: 出口の数。中身と判定は scripts/lib/exit-chain-watch.ts
+  ...exitChainFlowRows(),
   // 2026-12-24 作業員W2（#1648・竹内さん 12/24 20時の研究の見方 KB eeccf8e4）: 研究の型の点検表の6行（正本 research-checks-canon.ts・数は各行の作業が作る・赤は数を作る作業の台帳の行に結ぶ）
   ...researchFlowRows(),
 ];

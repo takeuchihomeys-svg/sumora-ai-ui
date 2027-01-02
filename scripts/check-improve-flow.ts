@@ -23,6 +23,7 @@ import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { examLessonsFactOf, EXAM_LESSONS_FILE } from "./lib/exam-lessons-back"; // 2027-01-02 作業員W2（#1661）
+import { readExitChainFiles } from "./lib/exit-chain-watch"; // 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数の控え
 import { mustSeeQdRow, mustSeeSnapshot } from "./lib/must-see"; // 2027-01-02 統括役（KB b180ea8a・CLAUDE.md 絶対ルール 10）: 絶対に見る物の控え（始めの表示が読む）
 import { YUMA_CONVERSATION_ID } from "../app/lib/test-conversations";
 import { nightChainFactOf, type NightChainFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-28 統括役: 晩の鎖が途中で止まった晩を赤に
@@ -706,6 +707,22 @@ export async function missLearnFacts(sb: SupabaseClient, nowMs: number): Promise
     overrides, targets: (tg.data ?? []) as Array<{ switch_name: string; stage: string | null; target_mark: string | null }>,
     runs: (rs.data ?? []) as MissLearnShadowRow[], nowMs, isOnFor: (name, cid) => stageOn(name, cid, {}, overrides),
   }) };
+}
+
+/** 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数の事実。控え（計画・係の印・1本だけの組）はファイル、自動で on の記録と判定が読んだ数は quality_daily の直近14日（数十行）。
+ *  DB の読みに失敗した側だけ null（判定は「読めなかった」の？・控えの切れは赤のまま出る） */
+export async function exitChainFacts(sb: SupabaseClient, nowMs: number, cacheRoot = examCacheRoot()): Promise<NonNullable<FlowFacts["exitChain"]>> {
+  const since = new Date(nowMs + 9 * 3_600_000 - 14 * 86_400_000).toISOString().slice(0, 10);
+  const [on, rf] = await Promise.all([
+    sb.from("quality_daily").select("day,metric").like("metric", "auto_stage_on:%").gte("day", since).range(0, 499),
+    sb.from("quality_daily").select("day,detail").eq("metric", "auto_stage_refusals").eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 0),
+  ]);
+  const j = ((rf.data ?? []) as Array<{ day: string; detail: { oneOnly?: { read?: number; dropped?: unknown[] } } | null }>)[0];
+  return {
+    ...readExitChainFiles(cacheRoot, nowMs),
+    autoOn: on.error ? null : ((on.data ?? []) as Array<{ day: string; metric: string }>).map((r) => ({ day: String(r.day).slice(0, 10), sw: r.metric.slice("auto_stage_on:".length) })),
+    judge: rf.error || !j ? null : { day: String(j.day).slice(0, 10), read: j.detail?.oneOnly?.read ?? 0, dropped: j.detail?.oneOnly?.dropped?.length ?? 0 },
+  };
 }
 
 /** 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数（quality_daily core:kb_reach_gap の直近10日・一番新しい日と、その6日以上前の一番新しい日）。読めなければ null */
@@ -1521,6 +1538,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     weakLink,
     pillarRank,
     kbReach: await kbReachFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2243）: quality_daily の1つの物差しの直近10日
+    exitChain: await exitChainFacts(sb, nowMs).catch(() => null), // 2027-01-02 統括役（#2253・KB 180ef0ef）: 出口の数（控えのファイル＋quality_daily 14日・数十行）
     missLearn: await missLearnFacts(sb, nowMs).catch(() => null), // 2027-01-02 作業員W1（#2293・KB 599027c6）: 外れの層の行 直近4日・段と影の名簿・影の行 7日（数百行）
     importanceFloor: await floorFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2242・KB 47a264e1）: 台帳（id・題・段・親・並び・持ち主・進み）と答えの付いた問い（45日・3列）
     decisionFloating,
