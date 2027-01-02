@@ -3085,8 +3085,8 @@ if (/exam-conductor.ts$/.test(process.argv[1] ?? "")) (async () => {
       await runJob(picked);
       if (dsRun) dsRun.endMs = Date.now();
       nearResolveHook(picked, "after");
+      if (!REMOTE_ONLY) await thoughtScoreAfterExam(picked); // 2027-01-02 作業員W1（#1915）: 振り返りの前（振り返りの行と --once は隣り合わせの決まり・exam-review-auto の試験）。 考えの試験の両方の脚の後に採点と予想の行を dry（読むだけ・止める EXAM_THOUGHT_SCORE_AUTO=off）
       if (!REMOTE_ONLY && isExamJob(picked)) await reviewAfterExam(picked); // 2026-12-30 統括役（#2079）: 試験の後に振り返りの1枚（読むだけ・止める EXAM_REVIEW_AUTO=off）
-      if (!REMOTE_ONLY) await thoughtScoreAfterExam(picked); // 2027-01-02 作業員W1（#1915）: 考えの試験の両方の脚の後に採点と予想の行を dry（読むだけ・止める EXAM_THOUGHT_SCORE_AUTO=off）
       if (flag("once")) return;
     }
   }
