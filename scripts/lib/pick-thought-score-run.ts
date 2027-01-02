@@ -7,6 +7,8 @@
 //   表に書けた時だけ控えに晩を足す（書けなければ次の晩にもう一度数える＝表の値は合計で書くので2度足しにならない）。
 //   仕事の場面の考え（scenes に work）は予想（pick-st2）にも考えの試験（thought-problems-exam）にも出ない＝表の側で外して読む
 //   （表を読む台本の見張り second-takeuchi-thoughts.test と同じ絞り・その id が採点に来たら「知らない考え」に数える）。
+//   2027-01-02 W1（#2235 ブレイン v2）: 3つ目の採点の元＝第2の竹内のブレインの控え（st2-brain/thought-score.json）も同じ列に足す＝3つの書き手のどれが後でも同じ和。
+//     控えの形が壊れていたら投げる（和を崩さない＝書かない）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,7 +16,10 @@ import { PICK_DIR, type PickFile } from "./exam-pick";
 import { readOneResults } from "./one-only-files";
 import { totalScoresOf, type ScoreLedger } from "./thought-exam";
 import { ST2_NOT_WORK_CS } from "./second-takeuchi-thoughts";
-import { nightScoreOf, nightsToScore, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, withNightScore, PICK_SCORE_FILE, PICK_SCORE_WINDOW_DAYS, type NightScore, type PickScoreLedger, type ThoughtAdd } from "./pick-thought-score";
+import {
+  addThoughtTotals, brainTotalsOf, nightScoreOf, nightsToScore, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, withNightScore, PICK_SCORE_FILE, PICK_SCORE_WINDOW_DAYS, ST2_BRAIN_SCORE_DIR, ST2_BRAIN_SCORE_NAME,
+  type BrainScoreLedger, type NightScore, type PickScoreLedger, type ThoughtAdd,
+} from "./pick-thought-score";
 
 export const THOUGHT_EXAM_SCORES = join("thought-exam", "scores.json");
 const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -52,6 +57,23 @@ export function readPickScoreTotals(cacheRoot: string): Map<string, ThoughtAdd> 
   return pickTotalsOf(led);
 }
 
+/** 第2の竹内のブレインの採点の控え（st2-brain/thought-score.json） */
+export const brainScoreLedgerFileOf = (cacheRoot: string): string => join(cacheRoot, ST2_BRAIN_SCORE_DIR, ST2_BRAIN_SCORE_NAME);
+/** ブレインの控え（無ければ null・形が違えば投げる） */
+export function readBrainScoreLedger(cacheRoot: string): BrainScoreLedger | null {
+  const led = readJsonOr<BrainScoreLedger>(brainScoreLedgerFileOf(cacheRoot));
+  if (led && (led.v !== 1 || !led.runs || typeof led.runs !== "object")) throw new Error(`第2の竹内のブレインの採点の控えの形が違う（${brainScoreLedgerFileOf(cacheRoot)}）`);
+  return led;
+}
+export const readBrainScoreTotals = (cacheRoot: string): Map<string, ThoughtAdd> => brainTotalsOf(readBrainScoreLedger(cacheRoot));
+/** 考えの試験の外の採点の合計（試験のブレインの予想＋第2の竹内のブレイン）。考えの試験の書き手が同じ列に足すために読む */
+export const readSideScoreTotals = (cacheRoot: string): Map<string, ThoughtAdd> => addThoughtTotals(readPickScoreTotals(cacheRoot), readBrainScoreTotals(cacheRoot));
+/** 考えの試験の控えの合計（無ければ null） */
+export function readExamScoreTotals(cacheRoot: string): Array<{ id: string; hit: number; miss: number }> | null {
+  const exam = readJsonOr<ScoreLedger>(join(cacheRoot, THOUGHT_EXAM_SCORES));
+  return exam ? totalScoresOf(exam).map((x) => ({ id: x.id, hit: x.hit, miss: x.miss })) : null;
+}
+
 export type PickScoreRun = { scored: NightScore[]; skipped: number; files: number; bad: number; written: number; unknown: string[]; dry: boolean; error: string | null; line: string; ledgerFile: string };
 
 export async function scorePickThoughts(sb: SupabaseClient, o: { cacheRoot: string; nowMs: number; write: boolean }): Promise<PickScoreRun> {
@@ -70,7 +92,7 @@ export async function scorePickThoughts(sb: SupabaseClient, o: { cacheRoot: stri
     const examTotals = exam ? totalScoresOf(exam).map((x) => ({ id: x.id, hit: x.hit, miss: x.miss })) : null;
     const { data: cur, error } = await sb.from("takeuchi_thoughts").select("id, hit_n, miss_n").not("scenes", "cs", ST2_NOT_WORK_CS);
     if (error) throw new Error(`takeuchi_thoughts が読めない: ${error.message}`);
-    const cols = thoughtColumnsOf(pickTotalsOf(next), examTotals, (cur ?? []) as Array<{ id: string; hit_n: number | null; miss_n: number | null }>);
+    const cols = thoughtColumnsOf(pickTotalsOf(next), examTotals, (cur ?? []) as Array<{ id: string; hit_n: number | null; miss_n: number | null }>, readBrainScoreTotals(o.cacheRoot));
     let written = 0;
     if (o.write) {
       for (const r of cols.rows) {

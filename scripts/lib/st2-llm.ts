@@ -11,12 +11,15 @@
 //     5. 送る文の関所（st2-send-gate.st2TextBlockReason: system と user そのものをもう一度見る。render が関所の前の手本を使っても、ここで止まる）
 //     6. 送る（送り先の道。DeepSeek＝st2DeepseekCall（callDeepSeekRead）・OpenAI＝st2OpenaiCall（③）・どちらも上限の額は1つ ST2_BUDGET（③b）・道が無い送り先＝止める）
 //   --dry の見込みは st2Plan（1〜5 だけ）を使う＝見込みと本番で同じ物を数える
+//   2027-01-02 作業員W1（#2235 ブレイン v2・統括役 01/02「考えあり: st2Send の口に effort（任意の1欄）を足す。v1 は渡さない＝1字も変わらない」）:
+//     effort を渡した呼び出しだけ、DeepSeek は考えありの道（その深さで1回・読めなければ low でもう1回）。先を見ない門は手本の答えの時刻（knownAt＝v2 の近い番だけが持つ）も見る。
+//     使ったトークン（入力・うちキャッシュ・出力）も上限の数えに足す（任意の欄＝前の形の上限も読める）
 import { assertPriorOnly } from "./st2-move-predict";
 import { gateSt2Job, st2ProviderOf, st2TextBlockReason, type St2GateDrop, type St2GateMask, type St2GateTurn, type St2Provider } from "./st2-send-gate";
 import type { OpenAIRequestParts, ProviderProfile } from "../../app/lib/provider-profile";
 import type { AltUsageInput } from "../../app/lib/llm-usage-recorder";
 
-export type St2SendReq<T> = { system: string; user: string; model: string; maxTokens: number; timeoutMs: number; action: string; parse: (text: string) => T | null };
+export type St2SendReq<T> = { system: string; user: string; model: string; maxTokens: number; timeoutMs: number; action: string; parse: (text: string) => T | null; /** 考えの深さ（任意・v2 だけ渡す。渡さない呼び出し＝v1 は前と同じ道） */ effort?: string };
 /** 送り先の道（関所を通った文だけを受け取る） */
 export type St2Transport = <T>(r: St2SendReq<T>) => Promise<T | null>;
 export type St2Transports = Partial<Record<St2Provider, St2Transport>>;
@@ -31,7 +34,7 @@ export type St2Transports = Partial<Record<St2Provider, St2Transport>>;
 export const ST2_OPENAI_ROUTE = "conductor_st2";
 /** この回の上限の額の既定（$）。台本の --max-usd で替える（0.05〜3）。係が渡す EXAM_MAX_USD があれば小さい方（st2CapUsdOf・③b） */
 export const ST2_MAX_USD = 1;
-export type St2Budget = { maxUsd: number; spentUsd: number; calls: number; over: number };
+export type St2Budget = { maxUsd: number; spentUsd: number; calls: number; over: number; /** 使ったトークン（入力の全部・うち前置きのキャッシュに当たった物・出力）。任意 */ inTok?: number; cacheTok?: number; outTok?: number };
 /** 本物の道の上限と数え（送り先によらず1つ・台本が呼ぶ前に maxUsd を決め、終わりに spentUsd を出す） */
 export const ST2_BUDGET: St2Budget = { maxUsd: ST2_MAX_USD, spentUsd: 0, calls: 0, over: 0 };
 // ③b（2027-01-01 作業員W2・統括役 01/01 4時台「③b の2つの穴の直し（--cap-usd と --max-usd の小さい方・DeepSeek の道も同じ上限 ST2_BUDGET で数える）も、そのまま作ってください」）:
@@ -97,6 +100,7 @@ export async function st2OpenaiCall<T>(r: St2SendReq<T>, d: St2OpenaiDeps, budge
     const inUncached = Math.max(0, u.in - u.cached);
     budget.calls++;
     budget.spentUsd += d.usdOf(r.model, { inUncached, cached: u.cached, out: u.out });
+    budget.inTok = (budget.inTok ?? 0) + u.in; budget.cacheTok = (budget.cacheTok ?? 0) + u.cached; budget.outTok = (budget.outTok ?? 0) + u.out;
     d.record({ model: r.model, action: r.action, conversationId: null, usage: { input_tokens: inUncached, output_tokens: u.out, cache_read_input_tokens: u.cached }, status, errorType: err, durationMs: Date.now() - t0, sysHead: r.system.slice(0, 200), sysKeyFull: null, maxTokens: rq.maxTokens });
     const v = err ? null : safeParseOf(r.parse, text);
     if (v != null) return v;
@@ -143,7 +147,7 @@ export const ST2_REAL_TRANSPORTS: St2Transports = {
 //   上限は呼ぶ前に見る（読み直しは callDeepSeekRead の中＝上限を越えるのは多くて読み直しの1回分）。app のコード（vision-alt-provider）は触らない。
 //   本物の部品はこの下（本物の道の後・st2Plan の前）に置く＝試験 st2-send-gate の「DeepSeek を呼ぶのは本物の道の1か所だけ」の場所の決まりのまま
 type St2DeepseekAttempt = { res: { usage: { input: number; output: number; cacheHit: number; cacheMiss: number }; model: string } | null };
-type St2DeepseekReadOpts = { model: string; maxTokens: number; timeoutMs: number; action: string };
+type St2DeepseekReadOpts = { model: string; maxTokens: number; timeoutMs: number; action: string; effort?: string };
 /** DeepSeek の道の部品（試験は差し替える・本物は st2DeepseekRealDeps）。read の値は台本の parse の値（呼ぶ側で T に戻す） */
 export type St2DeepseekDeps = {
   read: (system: string, user: string, o: St2DeepseekReadOpts, parse: (text: string) => unknown) => Promise<{ value: unknown; attempts: ReadonlyArray<St2DeepseekAttempt> }>;
@@ -152,23 +156,54 @@ export type St2DeepseekDeps = {
 /** DeepSeek に1つの番を送る（関所を通った system と user だけを受け取る・st2Send の中から呼ぶ） */
 export async function st2DeepseekCall<T>(r: St2SendReq<T>, d: St2DeepseekDeps, budget: St2Budget): Promise<T | null> {
   if (budget.spentUsd >= budget.maxUsd) { budget.over++; return null; }
-  const out = await d.read(r.system, r.user, { model: r.model, maxTokens: r.maxTokens, timeoutMs: r.timeoutMs, action: r.action }, r.parse);
+  const out = await d.read(r.system, r.user, { model: r.model, maxTokens: r.maxTokens, timeoutMs: r.timeoutMs, action: r.action, ...(r.effort ? { effort: r.effort } : {}) }, r.parse);
   for (const a of out.attempts) {
     budget.calls++;
     const u = a.res?.usage;
-    if (u) budget.spentUsd += d.usdOf(a.res?.model || r.model, { inUncached: u.cacheMiss || Math.max(0, u.input - u.cacheHit), cached: u.cacheHit, out: u.output });
+    if (u) {
+      budget.spentUsd += d.usdOf(a.res?.model || r.model, { inUncached: u.cacheMiss || Math.max(0, u.input - u.cacheHit), cached: u.cacheHit, out: u.output });
+      budget.inTok = (budget.inTok ?? 0) + u.input; budget.cacheTok = (budget.cacheTok ?? 0) + u.cacheHit; budget.outTok = (budget.outTok ?? 0) + u.output;
+    }
   }
   return (out.value ?? null) as T | null;
+}
+/** 中の記録の1行のうち、上限の数えに使う所（callDeepSeek の onAutoUsage の形） */
+export type St2AutoUsage = { model: string; usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number } };
+/** 考えありの道の1回（本物は callDeepSeek・試験は差し替え）。空の返事（考えだけで上限まで使った）は null だが、払った数は onUsage に来る */
+export type St2EffortCall = (effort: string, onUsage: (x: St2AutoUsage) => void) => Promise<(NonNullable<St2DeepseekAttempt["res"]> & { text: string }) | null>;
+/**
+ * 2027-01-02 W1（#2235 ブレイン v2・統括役「effort high・maxTokens 4000 前後・切れたら low でもう1回」）: 考えありの道の読み（effort を渡した呼び出しだけ）。
+ *   その深さで1回 → 読めない（長くて切れた・空・形の崩れ）なら浅く（low）してもう1回（low を渡した時は1回だけ）。
+ *   本文が空の返事も払っている＝onUsage の数を attempts に残す（st2DeepseekCall が上限の額に数える・前は null の回を数えなかった）
+ */
+export async function st2EffortRead(call: St2EffortCall, effort: string, parse: (text: string) => unknown): Promise<{ value: unknown; attempts: St2DeepseekAttempt[] }> {
+  const attempts: St2DeepseekAttempt[] = [];
+  for (const e of effort === "low" ? ["low"] : [effort, "low"]) {
+    const held: St2AutoUsage[] = [];
+    const res = await call(e, (x) => { held.push(x); });
+    const u = held[0]?.usage;
+    attempts.push({ res: res ?? (u ? { usage: { input: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), output: u.output_tokens ?? 0, cacheHit: u.cache_read_input_tokens ?? 0, cacheMiss: u.input_tokens ?? 0 }, model: held[0].model } : null) });
+    const value = res ? safeParseOf(parse, res.text) : null;
+    if (value != null) return { value, attempts };
+  }
+  return { value: null, attempts };
 }
 let st2DeepseekDepsOnce: Promise<St2DeepseekDeps> | null = null;
 /** 本物の部品（呼ぶ時に1回だけ読み込む＝--dry と試験では読まない） */
 function st2DeepseekRealDeps(): Promise<St2DeepseekDeps> {
   if (!st2DeepseekDepsOnce) {
     st2DeepseekDepsOnce = (async (): Promise<St2DeepseekDeps> => {
-      const { callDeepSeekRead } = await import("../../app/lib/vision-alt-provider");
+      const { callDeepSeekRead, callDeepSeek } = await import("../../app/lib/vision-alt-provider");
       const { altUsageUsd } = await import("../../app/lib/llm-price");
+      const { recordAltUsageAuto } = await import("../../app/lib/llm-usage-recorder");
       return {
-        read: (system, user, o, parse) => callDeepSeekRead(system, user, o, parse),
+        // 2027-01-02 W1（#2235 ブレイン v2）: 考えの深さ（effort）を渡した時だけ考えありの道（callDeepSeek・温度は送らない・読みと読み直しは st2EffortRead）。
+        //   渡さない呼び出し（v1）は前と同じ callDeepSeekRead。中の記録は onAutoUsage で受けてここで1回ずつ残す（onAutoUsage を渡すと callDeepSeek は自分では残さない）
+        read: (system, user, o, parse) => {
+          if (!o.effort) return callDeepSeekRead(system, user, o, parse);
+          return st2EffortRead((effort, onUsage) => callDeepSeek(system, user, { model: o.model, maxTokens: o.maxTokens, timeoutMs: o.timeoutMs, effort, action: o.action,
+            onAutoUsage: (x) => { onUsage(x); try { recordAltUsageAuto(x); } catch { /* 記録の失敗で止めない */ } } }), o.effort, parse);
+        },
         // 額は記録の行と同じ今の時刻で数える（DeepSeek は混雑の時間は2倍・llm-price.isDeepseekPeakAt）
         usdOf: (m, x) => altUsageUsd({ model: m, input_uncached: x.inUncached, cache_read: x.cached, output_tokens: x.out, created_at: new Date().toISOString() }),
       };
@@ -176,6 +211,9 @@ function st2DeepseekRealDeps(): Promise<St2DeepseekDeps> {
   }
   return st2DeepseekDepsOnce;
 }
+
+/** 手本の答えの時刻（v2 の近い番＝竹内さんの送信の時刻だけが持つ。問題の手本（v1）は持たない＝前と同じ見方） */
+const knownAtOf = (e: unknown): string | null => { const k = (e as { knownAt?: unknown } | null)?.knownAt; return typeof k === "string" ? k : null; };
 
 export type St2PlanIn<P> = { model: string; system: string; render: (p: P, ex: ReadonlyArray<P>) => string; mask: St2GateMask };
 export type St2Plan<P> =
@@ -188,7 +226,7 @@ export function st2Plan<P extends St2GateTurn & { at: string }>(job: { p: P; ex:
   if (!to) throw new Error(`送り先の分からないモデル: ${o.model}（第2の竹内の関所は deepseek-* と gpt-* だけを通す）`);
   const g = gateSt2Job(job, to, o.mask);
   if (!g.send) return { status: "blocked", to, why: g.why, dropped: g.dropped };
-  assertPriorOnly(g.p, g.ex.map((e) => ({ at: e.at, id: e.id })));
+  assertPriorOnly(g.p, g.ex.map((e) => ({ at: e.at, id: e.id, knownAt: knownAtOf(e) })));
   const user = o.render(g.p, g.ex);
   const tw = st2TextBlockReason(o.system, to) ?? st2TextBlockReason(user, to);
   if (tw) return { status: "blocked", to, why: tw, dropped: [...g.dropped, { id: g.p.id, role: "この番", why: tw }] };
@@ -202,13 +240,13 @@ export type St2SendOut<T, P> =
 /** 第2の竹内の番を LLM に送る唯一の口。関所で止まった時は送らずに訳を返す */
 export async function st2Send<P extends St2GateTurn & { at: string }, T>(
   job: { p: P; ex: ReadonlyArray<P> },
-  o: St2PlanIn<P> & { parse: (text: string) => T | null; maxTokens: number; timeoutMs: number; action: string },
+  o: St2PlanIn<P> & { parse: (text: string) => T | null; maxTokens: number; timeoutMs: number; action: string; effort?: string },
   transports: St2Transports = ST2_REAL_TRANSPORTS,
 ): Promise<St2SendOut<T, P>> {
   const plan = st2Plan(job, o);
   if (plan.status === "blocked") return plan;
   const tr = transports[plan.to];
   if (!tr) throw new Error(`第2の竹内の ${plan.to} の道が無い（渡された道の表に ${plan.to} が無い）`);
-  const value = await tr<T>({ system: o.system, user: plan.user, model: o.model, maxTokens: o.maxTokens, timeoutMs: o.timeoutMs, action: o.action, parse: o.parse });
+  const value = await tr<T>({ system: o.system, user: plan.user, model: o.model, maxTokens: o.maxTokens, timeoutMs: o.timeoutMs, action: o.action, parse: o.parse, ...(o.effort ? { effort: o.effort } : {}) });
   return { status: "sent", to: plan.to, value, ex: plan.ex, dropped: plan.dropped };
 }

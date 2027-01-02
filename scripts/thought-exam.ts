@@ -5,6 +5,7 @@
 //     ② takeuchi_thoughts の hit_n・miss_n・outside_n・last_scored_at（status・confirmed_by は書かない＝confirmed は竹内さんか統括役だけ）
 //        2027-01-02 作業員W1（#2235 B・統括役の決め ア）: hit_n・miss_n は試験のブレインの予想の採点（st2-loop の 2c・控え exam-brain/thought-score.json）と同じ列
 //        ＝その控えの合計を足して書く（どちらが後に書いても同じ和・片方の数を消さない）
+//        2027-01-02 W1（#2235 ブレイン v2）: 第2の竹内のブレインの控え（st2-brain/thought-score.json）の合計も足す＝3つの書き手のどれが後に書いても同じ和
 //     ④ takeuchi_predictions（target_kind send・predicted_by exam:<回の名>・人の当たり外れは上書きしない・同じ回の2度書きは --replace の時だけ）
 //   LLM は呼ばない（試験の回は係が流す。この台本は計画と採点と書き戻しだけ）。読みは全部頁で読む
 // 実行（exam-night で・問題集 problems.json・正解 spec.json・結果 results/<label>.jsonl はそこにある）:
@@ -32,7 +33,7 @@ import { examCacheRoot } from "./lib/llm-cassette";
 import { readThoughtLinks } from "./lib/exam-problem-thoughts";
 import { readGateExcluded } from "./lib/exam-application-gate";
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
-import { readPickScoreTotals } from "./lib/pick-thought-score-run";
+import { readSideScoreTotals } from "./lib/pick-thought-score-run";
 import {
   examPredictionRows, injectFileOf, keepHumanVerdicts, legRecordOf, legsCheckOf, manifestOf, offProblemsOf, planThoughtRuns, scorePairOf, sureListOf, thoughtColumnsToWrite, thoughtExamAddLine, totalScoresOf, withPairScores,
   EXAM_PROBLEM_RE, THOUGHT_EXAM_PREDICTED_BY_PREFIX, THOUGHT_EXAM_SNAP_DAY_RE, type ExamLine, type ExamProblemLite, type ExistingPrediction, type RunManifest, type ScoreLedger, type ThoughtRow,
@@ -198,9 +199,9 @@ async function score() {
   console.log(`確かな物（5回以上・7割・当てすぎ0）: ${sure.map((x) => x.id).join("・") || "なし"}`);
   if (!WRITE) { console.log("\n（書かない: --write で takeuchi_thoughts の3つの数と last_scored_at・控え scores.json へ）"); return; }
   const known = new Set((await readThoughts()).map((t) => t.id));
-  // 予想の採点の控え（同じ列の片方）。読めない時は書かない（和が崩れる＝片方の数を消す）
+  // 予想の採点の控え＋第2の竹内のブレインの控え（同じ列のほかの2つ・2027-01-02 W1 #2235 v2）。読めない時は書かない（和が崩れる＝ほかの数を消す）
   const pick = (() => {
-    try { return readPickScoreTotals(examCacheRoot()); } catch (e) { return fail(`予想の採点の控えが読めない（${e instanceof Error ? e.message : String(e)}）＝hit_n・miss_n の和が作れないので書かない`); }
+    try { return readSideScoreTotals(examCacheRoot()); } catch (e) { return fail(`予想の採点・第2の竹内のブレインの控えが読めない（${e instanceof Error ? e.message : String(e)}）＝hit_n・miss_n の和が作れないので書かない`); }
   })();
   const cols = thoughtColumnsToWrite(totals, known, pick);
   const now = new Date().toISOString();
@@ -212,7 +213,7 @@ async function score() {
   }
   mkdirSync(LEDGER_DIR, { recursive: true });
   writeFileSync(ledF, JSON.stringify(next, null, 1));
-  console.log(`\ntakeuchi_thoughts ${wrote}行（3つの数と last_scored_at だけ・hit_n・miss_n は予想の採点の控え ${pick.size}考えの数を足した値）${cols.unknown.length ? `・表に無い考え ${cols.unknown.join(",")} は書かない` : ""}・控え ${ledF}`);
+  console.log(`\ntakeuchi_thoughts ${wrote}行（3つの数と last_scored_at だけ・hit_n・miss_n は予想の採点と第2の竹内のブレインの控え ${pick.size}考えの数を足した値）${cols.unknown.length ? `・表に無い考え ${cols.unknown.join(",")} は書かない` : ""}・控え ${ledF}`);
 }
 
 async function predict() {
