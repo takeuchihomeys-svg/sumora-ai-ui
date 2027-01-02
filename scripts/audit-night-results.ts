@@ -6,11 +6,17 @@
 //   --apply: AUTO_STAGE_ON_FROM_EXAM=on の時だけ（既定 off）、3つがそろったスイッチを rollout_overrides に最初の段（AUTO_STAGE_ON_FIRST・既定 pct:10）で書く。
 //     表に行がもうあるスイッチ（rollout-watch が戻した・人が決めた）は書かない。書いた物は quality_daily の auto_stage_on:<スイッチ> にも（朝の1枚が「自動で on にした物」に出す）
 //   実行: npx tsx --env-file=.env.local scripts/audit-night-results.ts [--hours=24] [--write-candidates] [--apply] [--json=<出力>]
-import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, appendFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { spawnSync, execFileSync } from "node:child_process";
 // 2026-12-29 統括役（台帳 #2059 (b)）: no_claude のスイッチに最後の確かめを積む
 import { planFinalChecks, finalCheckAddArgv, finalCheckQueueMode, readFinalCheckJobs, tonightJst22Iso, finalCheckBrainRouteOf, FINAL_CHECK_LIMITS, type FinalCheckBrainRoute, type FinalCheckPlan, type FinalCheckSkip } from "./lib/final-check-auto";
+// 2027-01-02 作業員W2（出口の鎖の後ろ半分）: 断りを消さない控え・後の関所・待ちの長さ・作業ツリーを揃える・比べられなかった物の積み直し・最後の確かめの結果を 7日読む
+import { finalCheckAddOutcomeOf, finalCheckAddTimeoutMs, mergeFinalCheckOutcomes, stuckFinalChecks, finalCheckStuckLine, finalCheckLedgerPath, readFinalCheckLedger, finalCheckLabelSeen, refusalForLabelSince,
+  finalCheckRerunOf, finalCheckHoldWhy, finalCheckAlignDecision, finalCheckResultUsable, switchCodeFilesOf, prependLedgerLines, finalCheckLabelOf,
+  FINAL_CHECK_ADD_TIMEOUT, FINAL_CHECK_FRAME_SEC_DEFAULT, FINAL_CHECK_LEDGER_ITEM, FINAL_CHECK_KIND_JA, FINAL_CHECK_RESULT_DAYS, FINAL_CHECK_RETRY_KINDS,
+  type FinalCheckAddOutcome, type FinalCheckRefusalRow } from "./lib/final-check-auto";
+import { syncExamWorktree, queuePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
 import { readGroup, autoOnCandidates, splitPlanLines, foundationFlakyIds, refusalRowOf, autoOnWriteBlock, type NightGroup, type ProbRow } from "./lib/night-results";
@@ -107,18 +113,102 @@ const readRows = (p: string): ProbRow[] => {
   return out;
 };
 
+// ─── 2027-01-02 作業員W2（出口の鎖の後ろ半分・統括役 01/02）: 最後の確かめを積む所の副作用の部品（決め方は scripts/lib/final-check-auto.ts の純関数） ───
+/** DB の口（この台本の createClient の物・型は読む所だけ） */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type SbAny = { from: (table: string) => any };
+/** この回を始めた時刻（--add の待ちを回の枠 --frame-sec の残りから決める） */
+const T0 = Date.now();
+/** 列・済み・結果のファイルの名（その名の依頼が入ったかを見る） */
+const queueNamesNow = (): string[] => { const ls = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } }; return [...ls(Q), ...ls(DONE), ...ls(RES)]; };
+/** 断りの控え（exam-refusals.jsonl・--add が「積まない」で断った時に書く）のその名の行で、始めた後の物 */
+const refusalSince = (label: string, sinceMs: number): { why: string; at: string } | null => {
+  try { return refusalForLabelSince(readFileSync(join(examCacheRoot(), "exam-refusals.jsonl"), "utf8"), label, sinceMs); } catch { return null; }
+};
+const sleepMs = (ms: number) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 待てなければ待たない */ } };
+/** 後の関所（段の表・今の段・段が効かない・影で負け・受け持ち表）を名前をまとめて1回で見る（stageUpHold は1回だけ呼ぶ・統括役 01/02） */
+async function finalCheckHoldsOf(sb: SbAny, names: string[], dutyFn: ((sw: string) => { ok: boolean; why: string }) | null): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!names.length) return out;
+  const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
+  const { data: ex, error } = await sb.from("rollout_overrides").select("switch_name, stage").in("switch_name", names);
+  if (error) { console.log(`  後の関所: 段の表が読めない（${error.message}）＝表の関所は見ない`); }
+  const have = new Map(((ex ?? []) as Array<{ switch_name: string; stage: string | null }>).map((x) => [x.switch_name, String(x.stage ?? "")]));
+  const prodEnv = readProdEnvCache(join(Q, "prod-env.json"))?.env ?? null;
+  const defOf = new Map(STAGED_SWITCHES.map((s) => [s.name, s.defaultStage]));
+  const holdMap = stageUpHold(names.map((n) => ({ switch_name: n, stage: first })));
+  let shadow = new Map<string, string>();
+  try { shadow = shadowGateOf([], await loadShadowHitRows(sb as never), Date.now()).blocks; } catch { /* 影が読めない時は関所なし＝今まで通り */ }
+  for (const sw of names) {
+    const why = finalCheckHoldWhy({ hasRow: have.has(sw) ? have.get(sw)! : null, writeBlock: autoOnWriteBlock(sw, { first, defaultStage: defOf.get(sw), prodEnv }),
+      stageHold: holdMap.get(sw) ?? null, shadow: shadow.get(sw) ?? null, duty: dutyFn ? dutyFn(sw) : null });
+    if (why) out.set(sw, why);
+  }
+  return out;
+}
+/** ④ 積む前に作業ツリーを揃える（係の試験の作業ツリーだけ・早送りだけ＝exam-worktree-sync.syncExamWorktree）。流し中・対の後ろが待つ時は揃えない */
+function alignBeforeFinalChecks(cwd: string): string {
+  const jobsIn = (re: RegExp) => { try { return readdirSync(Q).filter((f) => re.test(f)).map((f) => readJson<{ label?: string; cwd?: string; hold?: unknown }>(join(Q, f))).filter((j): j is { label: string; cwd?: string; hold?: unknown } => !!j && typeof j.label === "string"); } catch { return []; } };
+  const same = (a?: string) => !!a && a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === cwd.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const claimedHere = jobsIn(/\.json\.claimed$/).some((j) => same(j.cwd));
+  const partnersOf = (label: string): PairPartnerRun[] => pairPartnerLabels(label).flatMap((l) => { const r = readJson<{ at?: string; runHead?: string }>(join(RES, `${l}.json`)); return r ? [{ label: l, at: r.at ?? null, runHead: r.runHead ?? null }] : []; });
+  const pin = queuePairPin({ waiting: jobsIn(/\.json$/), cwd, partnersOf, head: headOfCwd(cwd), nowMs: Date.now(), enabled: String(process.env.EXAM_PAIR_PIN ?? "").trim().toLowerCase() !== "off" });
+  const d = finalCheckAlignDecision({ env: process.env, claimedHere, pairPin: pin });
+  if (!d.go) return `積む前に作業ツリーを揃えない（${d.why}）`;
+  const r = syncExamWorktree(cwd);
+  return r.line ? `積む前に: ${r.line}` : "";
+}
+/** 3回続けて積めない最後の確かめを台帳（#2059）の次の手の2行目に1行ずつ（1行目は今の一手のまま・日付だけ・時刻は書かない）。書けた名を返す */
+async function writeFinalCheckStuckLines(sb: SbAny, rows: FinalCheckRefusalRow[], day: string): Promise<string[]> {
+  try {
+    const { data, error } = await sb.from("work_items").select("id, next_step").eq("id", FINAL_CHECK_LEDGER_ITEM).maybeSingle();
+    if (error || !data) { console.log(`  台帳 #${FINAL_CHECK_LEDGER_ITEM} が読めない（${error?.message ?? "行が無い"}）＝控えにだけ残す`); return []; }
+    const lines = rows.map((r) => `${day.slice(5, 7)}/${day.slice(8, 10)} ${finalCheckStuckLine(r)}`);
+    const next = prependLedgerLines((data as { next_step?: string | null }).next_step, lines);
+    const { error: ue } = await sb.from("work_items").update({ next_step: next, updated_at: new Date().toISOString() }).eq("id", FINAL_CHECK_LEDGER_ITEM);
+    if (ue) { console.log(`  台帳 #${FINAL_CHECK_LEDGER_ITEM} に書けない（${ue.message}）`); return []; }
+    for (const l of lines) console.log(`  📒 台帳 #${FINAL_CHECK_LEDGER_ITEM} に1行: ${l.slice(0, 200)}`);
+    return rows.map((r) => r.switch);
+  } catch (e) { console.log(`  台帳に書けない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）`); return []; }
+}
+/** (c②) 流した版 runHead から今（作業ツリーの HEAD）までに、そのスイッチの名を読む本番のコード（app/）が変わったか。数えられない時は null */
+function switchCodeChangedSince(cwd: string, sw: string, runHead: string | null | undefined): string[] | null {
+  if (!sw || !runHead) return null;
+  try {
+    const g = (a: string[]) => execFileSync("git", ["-C", cwd, ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 20_000 });
+    let listed = "";
+    try { listed = g(["grep", "-l", "-F", sw, "HEAD", "--", "app"]); } catch (e) { if ((e as { status?: number }).status === 1) return []; throw e; } // 1＝名を読むファイルが無い
+    const files = switchCodeFilesOf(listed.split(/\r?\n/).filter(Boolean));
+    if (!files.length) return [];
+    return g(["diff", "--name-only", runHead, "HEAD", "--", ...files]).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  } catch { return null; }
+}
+
 (async () => {
   const hours = Number(arg("hours", "24")) || 24;
   const since = Date.now() - hours * 3_600_000;
+  // 2027-01-02 作業員W2（統括役 01/02 (c②)）: 最後の確かめ（LLM_TEST_FINAL_CLAUDE=1）の結果は 7日まで読む（通った翌日に窓から出て no_claude に戻っていた）。
+  //   その間にそのスイッチの本番のコード（app/ の名を読むファイル）が変わっていれば使わない（final-check-auto.finalCheckResultUsable）。ほかの組は今まで通り 24時間
+  const sinceFin = Math.min(since, Date.now() - FINAL_CHECK_RESULT_DAYS * 86_400_000);
+  const finOld: string[] = [];
   const doneFiles = existsSync(DONE) ? readdirSync(DONE).filter((f) => f.endsWith(".json")) : [];
   const jobOf = (label: string): Job | null => { const f = doneFiles.filter((x) => x.endsWith(`-${label}.json`)).sort().pop(); return f ? readJson<Job>(join(DONE, f)) : null; };
   const results = readdirSync(RES).filter((f) => f.endsWith(".json") && !/\.(reps|underlay)\.json$|-cf\.reps\.json$/.test(f))
-    .map((f) => readJson<ResultJson>(join(RES, f))).filter((r): r is ResultJson => !!r && !!r.label && !!r.verdict && !!r.at && Date.parse(r.at) >= since);
+    .map((f) => readJson<ResultJson>(join(RES, f))).filter((r): r is ResultJson => !!r && !!r.label && !!r.verdict && !!r.at && Date.parse(r.at) >= sinceFin);
   const groups: Array<NightGroup & { only: string[] }> = [];
   const skipped: string[] = [];
   const cmdJobs: CmdPairJob[] = [];
   for (const r of results) {
     const job = jobOf(r.label!);
+    const old = Date.parse(r.at!) < since;
+    if (old) {
+      // 24時間より前は最後の確かめの結果だけ（ほかは今まで通り読まない・読まない組にも数えない）
+      if (!job || job.runner !== "brain-exam" || String(job.env?.LLM_TEST_FINAL_CLAUDE ?? "").trim() !== "1") continue;
+      const sw = r.switch || job.switch || "", runHead = (r as { runHead?: string }).runHead ?? null;
+      const u = finalCheckResultUsable({ ageMs: Date.now() - Date.parse(r.at!), runHead, changedFiles: switchCodeChangedSince(process.cwd(), sw, runHead) });
+      finOld.push(`${r.label}（${u.use ? "使う" : "使わない"}: ${u.why}）`);
+      if (!u.use) continue;
+    }
     if (job && job.runner === "cmd" && cmdPairsOn()) { cmdJobs.push({ label: r.label!, runner: "cmd", cwd: job.cwd, cmds: job.cmds, env: job.env, switch: r.switch || job.switch || undefined, at: r.at! }); continue; }
     if (!job || job.runner !== "brain-exam" || !job.cwd) { skipped.push(`${r.label}（${job ? `runner=${job.runner ?? "?"}` : "依頼の控えが無い"}）`); continue; }
     const only = String(job.only ?? "").split(",").filter(Boolean);
@@ -138,7 +228,8 @@ const readRows = (p: string): ProbRow[] => {
     const flaky = flakyOn() ? new Set([...only, ...worse].filter(isFlaky)) : new Set<string>();
     const g = readGroup({ label: r.label!, switch: r.switch ?? "", env: job.env ?? {}, at: r.at!, verdict: r.verdict!, worseSure: worse, only, nowRows, baseRows, flaky, unmeasurable: (r as { unmeasurable?: string[] }).unmeasurable, ...(GUARD_IX ? { kindsOf: (id: string) => GUARD_IX!.byId[id] ?? [] } : {}), ...(OWNER_IX?.readable ? { ownerOf: (id: string) => OWNER_IX!.of(id) } : {}) }); // 12/24 #1606: 試行で測れない問題
     groups.push({ ...g, only });
-    lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
+    // 24時間より前の最後の確かめは判定の組にだけ入れる（統括の学びには足さない＝その晩の学びで読んだ・同じ外れを毎晩足さない）
+    if (!old) lessonsOut.push({ label: r.label!, switches: g.onSwitches.length ? g.onSwitches : [r.switch ?? ""].filter(Boolean), at: r.at!, verdict: noBody(r.verdict!, 300)!,
       worseSure: (r.worseSure ?? []).map((w) => (typeof w === "string" ? { id: w } : { id: w?.id ?? "", ...(w?.why ? { why: w.why } : {}) })).filter((w) => w.id),
       missStages: (r.missStages ?? []).map((m) => ({ id: m.id, stage: m.stage, line: noBody(m.line), perRep: m.perRep?.map((x) => noBody(x)!), essence: m.essence, ...(m.to !== undefined ? { to: m.to } : {}), ...(m.pathOk !== undefined ? { pathOk: m.pathOk } : {}), scene: (m.markers ?? []).find((k) => k.startsWith("scene_net:"))?.slice(10), guardFail: g.guardsFail.includes(m.id) || undefined })) });
   }
@@ -179,6 +270,7 @@ const readRows = (p: string): ProbRow[] => {
   console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ${cmdPairStat ? `・うち作業員の対 ${cmdPairStat.read}組` : `・作業員の対は読まない（${CMD_PAIRS_SWITCH}=off）`}）`);
   for (const g of groups) console.log(`${g.offMarked?.length ? "  ⚠ on の時だけ立つ印が off の側に立った " + g.offMarked.slice(0, 8).join(",") + "（次の行の組・印の作りの外れ＝効いた問題は当てにならない・#2253 Q4）\n" : ""}${g.guardWorse?.length ? "  ⚠ 守りが悪くなった " + g.guardWorse.join(",") + "（次の行の組）\n" : ""}- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
   if (skipped.length) console.log(`  （読まない組 ${skipped.length}: ${skipped.slice(0, 8).join("・")}）`);
+  if (finOld.length) console.log(`  （24時間より前の最後の確かめ ${finOld.length}本・${FINAL_CHECK_RESULT_DAYS}日まで読む（#2059 (c②)）: ${finOld.slice(0, 6).join("・")}）`);
   // 2026-12-24 #1640（KB 2cea51db）: 竹内さんの基準の1行と、参考に回した問題（組ごと・id だけ）
   const refG = groups.filter((g) => (g.worseRef?.length ?? 0) + (g.effectRef?.length ?? 0) + (g.guardWorseRef?.length ?? 0) > 0);
   console.log(ownerStandardLine(OWNER_IX, OWNER_ON, { worse: refG.reduce((a, g) => a + (g.worseRef?.length ?? 0), 0), effect: refG.reduce((a, g) => a + (g.effectRef?.length ?? 0), 0), guardWorse: refG.reduce((a, g) => a + (g.guardWorseRef?.length ?? 0), 0), groups: refG.length }));
@@ -281,11 +373,26 @@ const readRows = (p: string): ProbRow[] => {
     }
     // 2026-12-29 統括役（台帳 #2059 (b)）: 最後の確かめだけが足りない（no_claude）スイッチに、最後の確かめを1本ずつ人と同じ --add で積む（今晩 JST 22時から・1朝2本まで）。
     //   12/20 から最後の確かめが0本で、効きありのスイッチが毎朝 no_claude で止まっていた。決め方は scripts/lib/final-check-auto.ts（理解の書面もそこ）。止める AUTO_FINAL_CHECK_QUEUE=off（shadow＝案だけ）
+    // 2027-01-02 作業員W2（出口の鎖の後ろ半分・統括役 01/02。決め方と理解の書面は scripts/lib/final-check-auto.ts の 2027-01-02 の塊）:
+    //   ① 積む前に後の関所（表に行がある・今の段・段が効かない・影で負け・受け持ち表）を見て、止まる物は積まない（お金を使う前に見る）
+    //   ② 控え conductor-marks/final-check-refusals.json に 名前・日・回数・訳・次に積み直す日 を残し、次の回に先に積み直す・3回続けば台帳 #2059 に1行
+    //   ③ --add の待ちは回の枠（--frame-sec・既定 300＝晩の初め・朝の回は 600）の残りから（最大 240秒）・かかった秒を結果の行に・打ち切りの後は列と断りの控えを見て分ける
+    //   ④ 作業ツリーが古ければ積む前に早送り（試験の最中・対の後ろが待つ時はしない）・⑤ 比べられなかった最後の確かめは同じスイッチで2本まで積み直す
+    //   止める: AUTO_FINAL_CHECK_QUEUE=off（全部）・FINAL_CHECK_ALIGN=off（④）・FINAL_CHECK_STUCK_LEDGER=off（台帳の行）
     const finMode = finalCheckQueueMode(process.env);
     const finQueued: string[] = [], finRefused: string[] = [];
+    const finOut: FinalCheckAddOutcome[] = [];
+    let finLedgerLine = "";
     if (finMode !== "off") {
       try {
-        const fin0 = planFinalChecks({ decisions, groups: [...groups, ...effectGroups], jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day });
+        const ledgerPath = finalCheckLedgerPath(examCacheRoot());
+        const ledger0 = readFinalCheckLedger(ledgerPath);
+        const finGroups = [...groups, ...effectGroups];
+        const rerun = finalCheckRerunOf(decisions, finGroups);
+        const candNames = [...new Set(decisions.filter((d) => (d.code === "no_claude" || rerun.has(d.switch)) && d.effect.length > 0).map((d) => d.switch))];
+        const hold = await finalCheckHoldsOf(sb, candNames, gateMode !== "off" ? (sw: string) => dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) : null);
+        const fin0 = planFinalChecks({ decisions, groups: finGroups, jobs: readFinalCheckJobs(Q, Date.now() - (FINAL_CHECK_LIMITS.recentDays + 1) * 86_400_000), nowMs: Date.now(), dayJst: day,
+          ledger: ledger0, hold: (sw) => hold.get(sw) ?? null, rerun });
         // 本番のブレインの送り先（最後の確かめの入口 llm-test-harness と同じ読み・積む案がある時だけ DB を読む）。OpenAI なら依頼に OpenAI の印＝積む時の関所が
         //   試験の OpenAI の晩の上限（$10・竹内さんの決め d2c52b34）に入れて数える。読めない時は積まない（理由は final-check-auto.finalCheckBrainRouteOf）
         let brain: FinalCheckBrainRoute = "unknown", brainLine = "積む案なし（読まない）";
@@ -297,25 +404,62 @@ const readRows = (p: string): ProbRow[] => {
           } catch (e) { brainLine = `読めない（${e instanceof Error ? e.message.slice(0, 80) : String(e)}）`; }
         }
         const fin: { plans: FinalCheckPlan[]; skips: FinalCheckSkip[] } = brain === "unknown" && fin0.plans.length
-          ? { plans: [], skips: [...fin0.skips, ...fin0.plans.map((p) => ({ switch: p.switch, why: `本番のブレインの送り先が読めない＝試験の OpenAI の晩の上限（d2c52b34）に数えられない（${p.label}・${brainLine.slice(0, 80)}）` }))] }
+          ? { plans: [], skips: [...fin0.skips, ...fin0.plans.map((p) => ({ switch: p.switch, why: `本番のブレインの送り先が読めない＝試験の OpenAI の晩の上限（d2c52b34）に数えられない（${p.label}・${brainLine.slice(0, 80)}）`, defer: true }))] }
           : fin0;
         if (fin.plans.length || fin.skips.length) console.log(`\n### 最後の確かめを積む（#2059・no_claude のスイッチ・${finMode === "on" ? "積む" : "案だけ"}）`);
         if (fin0.plans.length) console.log(`  本番のブレインの送り先: ${brain === "openai" ? "OpenAI＝依頼に EXAM_BRAIN_PROVIDER=openai（関所が試験の OpenAI の晩の上限 $10 に入れて数える）" : brain === "claude" ? "Claude＝印なし（Claude と DeepSeek の晩の上限で数える）" : "読めない＝積まない"}｜${brainLine.slice(0, 160)}`);
+        if (rerun.size) console.log(`  比べられなかった最後の確かめ（積み直しの候補・2本まで）: ${[...rerun].map(([sw, v]) => `${sw}（${v}）`).join("・")}`);
         for (const s of fin.skips) console.log(`  ・ ${s.switch}: 積まない（${s.why}）`);
         const nb = tonightJst22Iso(Date.now());
         const qa = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
+        const frameSec = Number(arg("frame-sec", String(FINAL_CHECK_FRAME_SEC_DEFAULT))) || FINAL_CHECK_FRAME_SEC_DEFAULT;
+        // ④ 積む前に作業ツリーを揃える（--add の関所「作業ツリーが origin/main より古い」で断られないように・試験の最中と対の後ろが待つ時はしない）
+        if (finMode === "on" && fin.plans.length && brain !== "unknown") { const al = alignBeforeFinalChecks(process.cwd()); if (al) console.log(`  ${al}`); }
         for (const p of fin.plans) {
           if (brain === "unknown") break; // 上で積む案を外している（型のための守り）
           const argv = finalCheckAddArgv(p, { cwd: process.cwd(), notBeforeIso: nb, brain });
           if (finMode === "shadow") { console.log(`  ◇ ${p.switch}: 積む案 ${p.label}（${p.why}）`); continue; }
-          // 1本 90秒まで（晩の初めの回の枠は 5分・ふだんの読みは 11〜17秒＝2本積んでも枠に収まる）
-          const ra = spawnSync("npx", ["tsx", "--env-file=.env.local", ...argv.map(qa)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 90_000 });
-          if (ra.status === 0) { finQueued.push(p.label); console.log(`  ◎ ${p.switch}: 積んだ ${p.label}（${p.only.length}問・今晩 22時から・${p.why}）`); }
-          else { finRefused.push(p.label); console.log(`  ⚠ ${p.switch}: --add が断った（${String(ra.stderr || ra.stdout || "").trim().split(/\r?\n/).filter(Boolean).slice(-1)[0]?.slice(0, 200) ?? `終わりの番号 ${ra.status}`}）`); }
+          const to = finalCheckAddTimeoutMs({ frameSec, startedMs: T0, nowMs: Date.now() });
+          if (to == null) { finOut.push({ switch: p.switch, label: p.label, kind: "deferred", why: `この回の時間の枠（${frameSec}秒）の残りが足りない＝次の回へ`, sec: null }); console.log(`  ⚠ ${p.switch}: 後回し ${p.label}（この回の時間の枠 ${frameSec}秒の残りが足りない＝次の回へ）`); continue; }
+          const t1 = Date.now();
+          const ra = spawnSync("npx", ["tsx", "--env-file=.env.local", ...argv.map(qa)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: to });
+          const sec = Math.round((Date.now() - t1) / 1000);
+          const timedOut = ra.status == null || !!ra.signal || (ra.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+          let seen = finalCheckLabelSeen(queueNamesNow(), p.label), refusal = refusalSince(p.label, t1);
+          // 打ち切りの後も --add が生きて依頼か断りを書く事がある（Windows の shell の下の node・12/31 と 01/01 の朝）＝少し待って列と断りの控えを見る
+          for (let k = 0; timedOut && !seen && !refusal && k < FINAL_CHECK_ADD_TIMEOUT.waitAfterSec / 2; k++) { sleepMs(2000); seen = finalCheckLabelSeen(queueNamesNow(), p.label); refusal = refusalSince(p.label, t1); }
+          const out = finalCheckAddOutcomeOf({ plan: p, status: ra.status, timedOut, stdout: String(ra.stdout ?? ""), stderr: String(ra.stderr ?? ""), sec, queuedFile: seen, refusal });
+          finOut.push(out);
+          if (out.kind === "queued") finQueued.push(p.label); else finRefused.push(p.label);
+          console.log(`  ${out.kind === "queued" ? "◎" : "⚠"} ${p.switch}: ${FINAL_CHECK_KIND_JA[out.kind]} ${p.label}（${out.why}・--add ${sec}秒${timedOut ? `・待ち ${Math.round(to / 1000)}秒で打ち切り` : ""}${out.kind === "queued" ? `・${p.only.length}問・今晩 22時から・${p.why}` : ""}）`);
         }
-        // 見張りの1行（記録だけ）: 積んだ・断られた・積まない訳の数（流れの点検と朝の1枚が同じ行を読める）
+        // 控え（名前・日・回数・訳・次に積み直す日）: 積んだ物と列・済みにある物は消す・後回しと止めた物は残す・判定から外れた物は閉じる（積む回だけ書く）
+        if (finMode === "on") {
+          for (const s of fin.skips) {
+            if (s.queued) finOut.push({ switch: s.switch, label: finalCheckLabelOf(s.switch, day), kind: "queued", why: s.why, sec: null });
+            else if (s.defer) finOut.push({ switch: s.switch, label: finalCheckLabelOf(s.switch, day), kind: "deferred", why: s.why, sec: null });
+            else if (s.hold) finOut.push({ switch: s.switch, label: finalCheckLabelOf(s.switch, day), kind: "held", why: s.why, sec: null, ...(s.alert ? { alert: true } : {}) });
+          }
+          const cand = new Set(candNames);
+          const close = Object.values(ledger0.rows).filter((r) => r.state === "open" && !cand.has(r.switch)).map((r) => {
+            const d = decisions.find((x) => x.switch === r.switch);
+            return { switch: r.switch, why: d ? `判定が ${d.code}（${d.why.slice(0, 80)}）` : "判定に出ない（前の24時間の組に無い）" };
+          });
+          const ledger1 = mergeFinalCheckOutcomes(ledger0, finOut, { day, nowMs: Date.now(), close });
+          const stuck = stuckFinalChecks(ledger1);
+          let wrote: string[] = [];
+          if (stuck.length && String(process.env.FINAL_CHECK_STUCK_LEDGER ?? "").trim().toLowerCase() !== "off") wrote = await writeFinalCheckStuckLines(sb, stuck, day);
+          for (const sw of wrote) ledger1.rows[sw] = { ...ledger1.rows[sw], reported: ledger1.rows[sw].count };
+          mkdirSync(dirname(ledgerPath), { recursive: true }); writeFileSync(ledgerPath, JSON.stringify(ledger1, null, 1));
+          const rows = Object.values(ledger1.rows);
+          finLedgerLine = `控え: 積み直す ${rows.filter((r) => r.state === "open" && FINAL_CHECK_RETRY_KINDS.has(r.kind)).length}・止めた ${rows.filter((r) => r.state === "open" && r.kind === "held").length}・閉じた ${rows.filter((r) => r.state === "closed").length}・台帳へ ${wrote.length}/${stuck.length}`;
+          console.log(`  ${finLedgerLine}（conductor-marks/final-check-refusals.json）`);
+          for (const r of rows.filter((x) => x.state === "open")) console.log(`    - ${r.switch}: ${FINAL_CHECK_KIND_JA[r.kind]} ${r.count}回（${r.firstDay}〜${r.lastDay}・次に積み直す日 ${FINAL_CHECK_RETRY_KINDS.has(r.kind) ? r.nextDay : "止めた"}）: ${r.why.slice(0, 120)}`);
+        }
+        // 見張りの1行（記録だけ）: 積んだ・断られた・積まない訳の数と、1本ずつの結果（種類・訳・--add の秒）と控えの数（流れの点検と朝の1枚が同じ行を読める）
         const { error: fe } = await sb.from("quality_daily").upsert({ day, metric: "auto_final_check_queue", scope: "all", value: finQueued.length, n: fin.plans.length + fin.skips.length,
-          detail: { mode: finMode, brain, queued: finQueued, refused: finRefused, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059）" }, { onConflict: "day,metric,scope" });
+          detail: { mode: finMode, brain, frameSec, queued: finQueued, refused: finRefused, outcomes: finOut.map((x) => ({ switch: x.switch, label: x.label, kind: x.kind, why: x.why.slice(0, 160), sec: x.sec })),
+            ledger: finLedgerLine, plans: fin.plans.map((p) => ({ switch: p.switch, label: p.label, only: p.only, ...(p.retry ? { retry: p.retry } : {}), ...(p.rerun ? { rerun: p.rerun } : {}) })), skips: fin.skips }, source: "scripts/audit-night-results.ts（統括役・#2059／作業員W2 01/02）" }, { onConflict: "day,metric,scope" });
         if (fe) console.log(`  最後の確かめの1行を書けない（${fe.message}）`);
       } catch (e) { console.log(`  最後の確かめを積めない（#2059: ${e instanceof Error ? e.message : String(e)}）`); }
     }

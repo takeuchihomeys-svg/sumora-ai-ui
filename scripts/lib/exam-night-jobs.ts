@@ -49,8 +49,11 @@ export function nightResultsMorningDue(last: { key?: string | null; complete?: b
 /** 朝の回の引数（晩の初めの回と同じ読みと --apply）。原因を分ける組の md への足し（--write-candidates）と学びの入口（--lessons-out）は晩の初めの回だけ（同じ組を2回足さない）。
  *  表は晩の初めの物と別の名にする（呼ぶ側が -night-results-morning.json を渡す＝晩の初めの表を上書きしない） */
 export function nightResultsMorningArgs(jsonPath: string): string[] {
-  return ["scripts/audit-night-results.ts", "--hours=24", "--apply", `--json=${jsonPath}`];
+  // 2027-01-02 作業員W2（出口の鎖③・統括役 01/02 OK）: 回の枠（係が朝の回を打ち切る 10分）を渡す＝最後の確かめの --add の待ちを枠の残りから決める
+  return ["scripts/audit-night-results.ts", "--hours=24", "--apply", `--json=${jsonPath}`, `--frame-sec=${NIGHT_RESULTS_MORNING_FRAME_MIN * 60}`];
 }
+/** 係が朝の回（前の晩の結果の読み）を打ち切る分（exam-conductor の spawnSyncBeat の timeout と同じ数・ここ1か所） */
+export const NIGHT_RESULTS_MORNING_FRAME_MIN = 10;
 /** 2026-12-26 作業員W1（台帳 #1786・#1770・統括役 12/26「exam-conductor の朝の鎖（nightResultsMorningArgs の並び）に同じ1行を足すのも OK（LLM 0・約3秒）」）:
  *  実際の外れの晩の組の新しい対で連携の4つを数える1行。晩の初め（22:05）と朝の回（前の晩の結果の読みの後）で同じ物を使う＝引数がずれない（試験が止める）。
  *  晩の初めの回は前の晩の対を、朝の回はその晩の対を読む（朝の報告が1晩早くなる）。読むのは結果とカセットだけ（LLM 0・DB 0） */
@@ -434,7 +437,7 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     { name: "試験の問題の場面（exam:scene_problems:*）", args: ["scripts/audit-exam-scene-coverage.ts", `--from=${jsonPath}`, "--write"], timeoutMin: 5 },
     // 2026-11-29 作業員A（竹内さんの決め 11/29「自動で on にしてよい」）: 前の晩の結果を組ごとに読む（ファイルだけ）・悪化した組の原因を分ける組を候補の md に・
     //   3つがそろったスイッチを最初の段で on（--apply は AUTO_STAGE_ON_FROM_EXAM=on の時だけ書く・既定 off）
-    { name: "前の晩の結果の読み（自動で on の候補・原因を分ける組）", args: ["scripts/audit-night-results.ts", "--hours=24", "--write-candidates", "--apply", `--json=${jsonPath.replace(/\.json$/, "")}-night-results.json`, `--lessons-out=${jsonPath.replace(/\.json$/, "")}-exam-lessons.json`], timeoutMin: 5 },
+    { name: "前の晩の結果の読み（自動で on の候補・原因を分ける組）", args: ["scripts/audit-night-results.ts", "--hours=24", "--write-candidates", "--apply", `--json=${jsonPath.replace(/\.json$/, "")}-night-results.json`, `--lessons-out=${jsonPath.replace(/\.json$/, "")}-exam-lessons.json`, "--frame-sec=300"], timeoutMin: 5 }, // 2027-01-02 W2: 回の枠（5分）を渡す
     // 2026-12-09 作業員D（竹内さん 12/09「試験もやり方悪ければ改善されていく土台つける」）: 前の晩の回を判断に使えなかった訳ごとに数え、直しの候補と翌晩の積み直しの案（exam-unusable.json・DB は EXAM_UNUSABLE_LOOP の時だけ）
     { name: "判断に使えなかった試験の訳（audit-exam-unusable）", args: ["scripts/audit-exam-unusable.ts"], timeoutMin: 3 },
     // 2026-12-09 作業員D（竹内さん 12/09「試験の質も上げていくように仕組み化する」）: 試験の質の物差し7つ（exam-quality.json・DB は EXAM_QUALITY_METRICS の時だけ quality_daily exam:* と台帳）

@@ -113,6 +113,7 @@ import { worthGate, loadOffPass } from "./lib/exam-worth";
 import { shadowGate, shadowGateOn, jobSwitchesOf } from "./lib/exam-shadow-gate";
 import { shadowVerdictOf, SHADOW_LINES, type ShadowVerdict, type ShadowRunLite } from "../app/lib/brain-shadow";
 import { nightZeroCostDue, nightZeroCostSteps, nightResultsMorningDue, nightResultsMorningArgs, nightResultsMorningSteps } from "./lib/exam-night-jobs";
+import { finalCheckReserveFor } from "./lib/final-check-auto"; // 2027-01-02 作業員W2（出口の鎖④・統括役 01/02）: 試験の OpenAI の晩の上限の中の最後の確かめの取り分（openaiAddGateOf の1か所で引く）
 import type { RealmissAutoMark, RealmissGateCounts, RealmissLeftPart } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）・12/31 #1918 ①
 import { smokeDue, smokeProblemOf, smokeVerdictOf, smokeHoldWhy, SMOKE_MARK_FILE, type SmokeMark } from "./lib/exam-night-smoke";
 import { runReachSplit, runReachOn } from "./lib/exam-preflight-reach";
@@ -615,8 +616,13 @@ function openaiAddGateOf(job: ExamJob, newCapUsd?: number): { go: boolean; why: 
   const cap = examOpenaiNightCapUsd();
   const mine = newCapUsd ?? job.capUsd ?? CMD_LINE_DEFAULT_USD;
   if (cap == null) return { go: true, why: "試験の OpenAI の晩の上限なし（EXAM_OPENAI_NIGHT_CAP_USD=off）", leftUsd: null };
-  const g = nightBudgetGate(openaiJobsForBudget(), mine, gateNowMsOf(job), cap);
-  return { go: g.go, why: `試験の OpenAI の晩（d2c52b34）: ${g.why}`, leftUsd: Math.max(0, cap - g.usedUsd - mine) };
+  // 2027-01-02 作業員W2（出口の鎖④・統括役 01/02「realmissReserveFor と同じ形・1か所で呼ぶ」）: まだ列に無い最後の確かめ（控えの積み直す物）の取り分を先に引いた上限で数える
+  //   （12/31 の晩は最後の確かめ2本が $9.61＋$0.60 ＞ $10 で断られた）。fin- の依頼そのものは取り分 0・読めない時は 0・止める FINAL_CHECK_RESERVE=off
+  const ls = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } };
+  const fr = finalCheckReserveFor({ label: job.label, nightMs: gateNowMsOf(job), env: process.env, names: [...ls(ROOT), ...ls(DONE), ...ls(RES)], cacheRoot: examCacheRoot() });
+  const capR = Math.max(0, cap - fr.usd);
+  const g = nightBudgetGate(openaiJobsForBudget(), mine, gateNowMsOf(job), capR);
+  return { go: g.go, why: `試験の OpenAI の晩（d2c52b34）: ${g.why}${fr.note}`, leftUsd: Math.max(0, capR - g.usedUsd - mine) };
 }
 /** 積む時: OpenAI を使う依頼に上限が無ければ積まない・今夜の OpenAI の依頼の上限の合計＋この依頼の上限が晩の上限を越えたら積まない（--force で越える） */
 function openaiAddGate(job: ExamJob): void {
