@@ -3,8 +3,11 @@
 import type { MissPick, PickFile } from "../exam-pick";
 import type { OneProblem, OneResult } from "../one-only";
 import {
-  missVerdictOf, nightScoreOf, nightsToScore, oneIndexOf, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, thoughtRefsOf, turnKeyOf, withNightScore,
+  missVerdictOf, nightScoreOf, nightsToScore, oneIndexOf, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, thoughtRefsOf, turnKeyOf, withNightScore, PICK_SCORE_WHYS,
+  type PickScoreLedger, type PickScoreWhy,
 } from "../pick-thought-score";
+import { thoughtColumnsToWrite } from "../thought-exam";
+import type { ThoughtScore } from "../thought-score";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note: unknown = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof note === "string" ? note : JSON.stringify(note)}`); } }
@@ -87,6 +90,42 @@ t("thoughtRefsOf: kind=thought だけ・重ねない", JSON.stringify(thoughtRef
   const line = pickScoreLineOf({ scored: [s], skipped: 1, files: 3, written: cols.rows.length, unknown: cols.unknown.length, dry: true });
   t("1行（数だけ）", line.includes("数えた晩 2027-01-02") && line.includes("良くなった 2") && line.includes("当たり 3・外れ 1") && line.includes("（dry）2行") && line.includes("表に無い考え 1"), line);
   t("1行: 読めない時は訳", pickScoreLineOf({ scored: [], skipped: 0, files: 0, written: 0, unknown: 0, dry: true, error: "壊れた控え" }).includes("読めない（壊れた控え）"));
+}
+
+// ── 同じ列（hit_n・miss_n）を2つの台本が書く（2027-01-02 統括役の決め ア）: 予想の採点（st2-loop 2c）と考えの試験（thought-exam.ts --score --write）の
+//    どちらが後に書いても、表の値は「予想の採点の控えの合計＋考えの試験の控えの合計」で同じ。outside_n は考えの試験だけが書く ──
+{
+  const exam: ThoughtScore[] = [
+    { id: "or:a", shown: 3, hit: 2, miss: 1, harm: 1, neutral: 0, gain: 1, noOff: 0 },
+    { id: "st:c", shown: 2, hit: 0, miss: 2, harm: 0, neutral: 1, gain: 0, noOff: 0 },
+    { id: "pr:none", shown: 0, hit: 0, miss: 0, harm: 0, neutral: 0, gain: 0, noOff: 0 },
+  ];
+  const zero = Object.fromEntries(PICK_SCORE_WHYS.map((w) => [w, 0])) as Record<PickScoreWhy, number>;
+  const led: PickScoreLedger = { v: 1, nights: {
+    "2027-01-01": { at: "2027-01-02T00:00:00Z", basedOn: "rt-main-0101", add: { "or:a": { hit: 1, miss: 0 }, "ax:b": { hit: 0, miss: 2 } }, counts: zero, misses: 2 },
+    "2027-01-02": { at: "2027-01-03T00:00:00Z", basedOn: "rt-main-0102", add: { "or:a": { hit: 0, miss: 1 } }, counts: zero, misses: 1 },
+  } };
+  const pick = pickTotalsOf(led);
+  type Cell = { hit_n: number; miss_n: number; outside_n: number };
+  const fresh = (): Map<string, Cell> => new Map(["or:a", "ax:b", "st:c", "pr:none"].map((id) => [id, { hit_n: 0, miss_n: 0, outside_n: 0 }] as [string, Cell]));
+  const byPick = (tb: Map<string, Cell>) => {
+    const cols = thoughtColumnsOf(pick, exam.map((x) => ({ id: x.id, hit: x.hit, miss: x.miss })), [...tb].map(([id, c]) => ({ id, hit_n: c.hit_n, miss_n: c.miss_n })));
+    for (const r of cols.rows) Object.assign(tb.get(r.id)!, { hit_n: r.hit_n, miss_n: r.miss_n });
+  };
+  const byExam = (tb: Map<string, Cell>, withPick = true) => {
+    const cols = thoughtColumnsToWrite(exam, new Set(tb.keys()), withPick ? pick : null);
+    for (const r of cols.rows) Object.assign(tb.get(r.id)!, { hit_n: r.hit_n, miss_n: r.miss_n, outside_n: r.outside_n });
+  };
+  const show = (tb: Map<string, Cell>) => JSON.stringify([...tb].sort(([a], [b]) => a.localeCompare(b)));
+  const t1 = fresh(); byPick(t1); byExam(t1);
+  const t2 = fresh(); byExam(t2); byPick(t2);
+  const want = { "or:a": { hit_n: 3, miss_n: 2, outside_n: 1 }, "ax:b": { hit_n: 0, miss_n: 2, outside_n: 0 }, "st:c": { hit_n: 0, miss_n: 2, outside_n: 0 }, "pr:none": { hit_n: 0, miss_n: 0, outside_n: 0 } };
+  t("同じ列: 予想の採点→考えの試験 と 考えの試験→予想の採点 で表の値が同じ", show(t1) === show(t2), { t1: show(t1), t2: show(t2) });
+  t("同じ列: 値は2つの控えの和（or:a 当たり 1＋2・外れ 1＋1／ax:b は予想だけ／st:c は考えの試験だけ）・当てすぎは考えの試験の数", show(t1) === show(new Map(Object.entries(want))), show(t1));
+  const t3 = fresh(); byPick(t3); byExam(t3);
+  t("同じ列: 2度目に同じ順で書いても変わらない（2度足しにならない）", (() => { const s = show(t3); byPick(t3); byExam(t3); return show(t3) === s; })());
+  const t4 = fresh(); byPick(t4); byExam(t4, false);
+  t("悪い入力: 予想の採点を足さない書き手（前の形）が後に書くと、予想の数が消える（この試験が止める形）", show(t4) !== show(t2) && t4.get("or:a")!.hit_n === 2 && t4.get("ax:b")!.miss_n === 2, show(t4));
 }
 
 console.log(`pick-thought-score: ${pass} passed, ${fail} failed`);

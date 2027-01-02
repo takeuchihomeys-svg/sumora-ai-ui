@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MissPick, PickFile } from "../exam-pick";
 import type { OneResult } from "../one-only";
-import { pickNightOf, readPickFiles, scorePickThoughts } from "../pick-thought-score-run";
+import { pickNightOf, pickScoreLedgerFileOf, readPickFiles, readPickScoreTotals, scorePickThoughts } from "../pick-thought-score-run";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note: unknown = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof note === "string" ? note : JSON.stringify(note)}`); } }
@@ -68,6 +68,19 @@ function fakeDb(rows: Row[]) {
     t("書く: 足した数（or:a 当たり 1＋1・外れ 0＋1／ax:b 外れ 1）と last_scored_at", a.hit_n === 2 && a.miss_n === 1 && b.hit_n === 0 && b.miss_n === 1 && !!a.last_scored_at && f.updates.length === 2, rows);
     const led = JSON.parse(readFileSync(r.ledgerFile, "utf8"));
     t("書く: 控えに晩を足す（01/01 だけ）", Object.keys(led.nights).join(",") === "2027-01-01" && led.nights["2027-01-01"].add["or:a"].hit === 1, led);
+    const pt = readPickScoreTotals(root);
+    t("控えの合計を読む（考えの試験の書き手が同じ列に足す数）: or:a 当たり1・ax:b 外れ1", r.ledgerFile === pickScoreLedgerFileOf(root) && pt.get("or:a")?.hit === 1 && pt.get("or:a")?.miss === 0 && pt.get("ax:b")?.miss === 1, [...pt]);
+    const other = mkdtempSync(join(tmpdir(), "pick-thought-score-bad-"));
+    const none = readPickScoreTotals(other).size === 0;
+    mkdirSync(join(other, "exam-brain"), { recursive: true });
+    writeFileSync(pickScoreLedgerFileOf(other), "{ 書きかけ");
+    let threw = false;
+    try { readPickScoreTotals(other); } catch { threw = true; }
+    writeFileSync(pickScoreLedgerFileOf(other), JSON.stringify({ v: 2, nights: {} }));
+    let threw2 = false;
+    try { readPickScoreTotals(other); } catch { threw2 = true; }
+    rmSync(other, { recursive: true, force: true });
+    t("控えの合計: 無ければ空・壊れた控えと形の違う控えは投げる（書き手は書かずに止まる＝和を崩さない）", none && threw && threw2);
     t("書く: 考えの試験の数（outside_n）には触らない", f.updates.every((u) => !("outside_n" in u.v)));
   }
   {

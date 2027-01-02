@@ -14,7 +14,7 @@ import { PICK_DIR, type PickFile } from "./exam-pick";
 import { readOneResults } from "./one-only-files";
 import { totalScoresOf, type ScoreLedger } from "./thought-exam";
 import { ST2_NOT_WORK_CS } from "./second-takeuchi-thoughts";
-import { nightScoreOf, nightsToScore, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, withNightScore, PICK_SCORE_FILE, PICK_SCORE_WINDOW_DAYS, type NightScore, type PickScoreLedger } from "./pick-thought-score";
+import { nightScoreOf, nightsToScore, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, withNightScore, PICK_SCORE_FILE, PICK_SCORE_WINDOW_DAYS, type NightScore, type PickScoreLedger, type ThoughtAdd } from "./pick-thought-score";
 
 export const THOUGHT_EXAM_SCORES = join("thought-exam", "scores.json");
 const jstDay = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -40,10 +40,22 @@ export function readPickFiles(cacheRoot: string): { files: PickFile[]; bad: numb
   return { files: files.sort((a, b) => a.night.localeCompare(b.night)), bad };
 }
 
+/** 予想の採点の控え（exam-brain/thought-score.json） */
+export const pickScoreLedgerFileOf = (cacheRoot: string): string => join(cacheRoot, PICK_DIR, PICK_SCORE_FILE);
+/**
+ * 予想の採点の控えの合計（考えごと）。考えの試験の書き手（scripts/thought-exam.ts --score --write）が同じ列に足すために読む（統括役の決め ア）。
+ *   控えが無ければ空。形が壊れていれば投げる（和を崩さない＝読む側は書かずに止まる）
+ */
+export function readPickScoreTotals(cacheRoot: string): Map<string, ThoughtAdd> {
+  const led = readJsonOr<PickScoreLedger>(pickScoreLedgerFileOf(cacheRoot));
+  if (led && (led.v !== 1 || !led.nights || typeof led.nights !== "object")) throw new Error(`予想の採点の控えの形が違う（${pickScoreLedgerFileOf(cacheRoot)}）`);
+  return pickTotalsOf(led);
+}
+
 export type PickScoreRun = { scored: NightScore[]; skipped: number; files: number; bad: number; written: number; unknown: string[]; dry: boolean; error: string | null; line: string; ledgerFile: string };
 
 export async function scorePickThoughts(sb: SupabaseClient, o: { cacheRoot: string; nowMs: number; write: boolean }): Promise<PickScoreRun> {
-  const ledgerFile = join(o.cacheRoot, PICK_DIR, PICK_SCORE_FILE);
+  const ledgerFile = pickScoreLedgerFileOf(o.cacheRoot);
   const base = { scored: [] as NightScore[], skipped: 0, files: 0, bad: 0, written: 0, unknown: [] as string[], dry: !o.write, ledgerFile };
   try {
     const { files, bad } = readPickFiles(o.cacheRoot);
