@@ -7,6 +7,7 @@
 // ここで作る: 【送った御見積書（記録・新しい順）】物件・号室・初期費用・送った日。同じ物件の出し直しは前の金額も並べる（割引の前と後）。
 // スイッチ BRAIN_ESTIMATE_RECORDS=on（既定 off）。事実だけ（道の言葉は書かない）。
 import { jstMD } from "./jst-date";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 export const estimateRecordsBlockOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_ESTIMATE_RECORDS ?? "").trim().toLowerCase() !== "off"; // 2026-11-21 作業員G: 既定 on（①の組 grp-brain-1121 で確かな悪化0・q159 を守りに入れて）。止める =off
@@ -25,7 +26,7 @@ export function costItemsText(v: unknown, source?: string | null): string {
  *   BRAIN_ESTIMATE_DISCOUNT=on（既定 off）で1行ごとに「割引 N円」を足す。BRAIN_ESTIMATE_REACTION=on（既定 off）で、新しい見積の後のお客様の通の型（費用の質問・比較・家族と相談 等）を1行
  */
 export const estimateDiscountOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_ESTIMATE_DISCOUNT ?? "").trim().toLowerCase() === "on";
-export const estimateReactionOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => (env.BRAIN_ESTIMATE_REACTION ?? "").trim().toLowerCase() === "on";
+export const estimateReactionOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("BRAIN_ESTIMATE_REACTION", env, STAGE_OFF); // 2027-01-02 統括役（#2253）: 段階で読む（env だけでは試験に通っても段の表で on に出来なかった・答えは今と同じ）
 /** 見積の後のお客様の通の型（決まった語だけ・scripts/audit-deal-followup と同じ） */
 export function reactionKindsOf(text: string | null | undefined): string[] {
   const t = String(text ?? "").normalize("NFKC");

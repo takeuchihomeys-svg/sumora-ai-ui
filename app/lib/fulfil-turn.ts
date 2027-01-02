@@ -10,10 +10,11 @@
 // スイッチ BRAIN_FULFIL_TURN（既定 off）。off の時は空文字＝プロンプトは1バイトも変わらない。
 // テスト: app/lib/__tests__/fulfil-turn.test.ts
 import type { OpenPromise, PromiseKind } from "./promise-tracker";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 export function brainFulfilTurnOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BRAIN_FULFIL_TURN ?? "").trim().toLowerCase() === "on";
+  return stagedOn("BRAIN_FULFIL_TURN", env, STAGE_OFF); // 2027-01-02 統括役（#2253）: 段階で読む（env だけでは試験に通っても段の表で on に出来なかった・答えは今と同じ）
 }
 
 /** その場で果たせる約束の種類 → 果たす AIX（名前は aix-catalog の action） */

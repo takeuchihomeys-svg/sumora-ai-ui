@@ -16,13 +16,14 @@
 import { switchDutyOf, type DutyLite, type OwnLite } from "./switch-duty-gate";
 
 export type DutyTableKind =
-  | "exempt" | "part" | "duty_parts"
+  | "exempt" | "part" | "duty_parts" | "placed"
   | "own_no_duty" | "mark_no_own" | "writer_mark" | "foundation_only" | "link_no_duty" | "markless_app" | "not_in_app";
-export const DUTY_TABLE_OK_KINDS: ReadonlySet<DutyTableKind> = new Set<DutyTableKind>(["exempt", "part", "duty_parts"]);
+export const DUTY_TABLE_OK_KINDS: ReadonlySet<DutyTableKind> = new Set<DutyTableKind>(["exempt", "part", "duty_parts", "placed"]);
 export const DUTY_TABLE_KIND_JA: Readonly<Record<DutyTableKind, string>> = {
   exempt: "関所の外（ブレインの材料ではない・MARK_EXEMPT）",
   part: "部品の表の行が土台の下にある",
   duty_parts: "受け持ち表の部品の名にある（CONDUCTOR_DUTY.parts）",
+  placed: "流れの置き場・連携の地図から自動で載せた（scripts/lib/duty-placed・2027-01-02）",
   own_no_duty: "部品の表に行はあるが、どの土台の下（partKeys）にも無い",
   mark_no_own: "材料の印はあるが、部品の表（OWN_ROWS）に行が無い",
   writer_mark: "書き手の表の印だけ（材料の印でない＝部品の表は材料の印で数える）",
@@ -55,6 +56,7 @@ export function dutyTableOf(sw: string, o: DutyTableOpts): DutyTable {
   const g = switchDutyOf(sw, { targetMark: o.targetMark, ownRows: o.ownRows, duty: o.duty, exempt: o.exempt });
   const mk = (k: DutyTableKind, duty: string | null, why: string): DutyTable => ({ sw, ok: DUTY_TABLE_OK_KINDS.has(k), kind: k, duty, gate: g.ok, why });
   if (o.exempt?.[sw]) return mk("exempt", null, g.why);
+  if (g.ok && o.duty.some((d) => (d.placed ?? []).includes(sw)) && /流れの置き場から自動/.test(g.why)) return mk("placed", g.duty, g.why);
   if (g.ok) return mk("part", g.duty, g.why);
   const dp = o.duty.find((d) => (d.parts ?? []).includes(sw));
   if (dp) return mk("duty_parts", dp.id, `受け持ち表 ${dp.id} の部品の名（段上げの関所は部品の表の行で見る＝${g.why}）`);

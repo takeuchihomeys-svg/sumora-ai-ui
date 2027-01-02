@@ -9,7 +9,8 @@
 //   warn  … 止めずに理由に ⚠ を付けて出す（1枚と点検に出る）。ただし 12/07 の名簿（switch-duty-baseline.json）に無い＝12/08 以降に作った新しいスイッチは止める
 //   block … 行の無いスイッチは全部止める（受け持ち表の載り率が9割を超えたら統括役が切り替える）
 //   off   … 関所を外す（前の3つの条件だけ）
-export type DutyLite = { id: string; partKeys?: readonly string[] };
+/** placed＝流れの置き場と連携の地図から自動で載せたスイッチの名（2027-01-02 統括役・scripts/lib/duty-placed） */
+export type DutyLite = { id: string; partKeys?: readonly string[]; placed?: readonly string[] };
 export type OwnLite = { key: string; name: string; mark: string | null };
 export type SwitchDuty = { sw: string; ok: boolean; mark: string | null; part: string | null; duty: string | null; why: string };
 
@@ -22,8 +23,13 @@ export function switchDutyOf(sw: string, o: { targetMark: Readonly<Record<string
   if (o.exempt?.[sw]) return { sw, ok: true, mark: null, part: null, duty: null, why: `関所の外（ブレインの材料ではない: ${o.exempt[sw].slice(0, 40)}）` };
   const mark = o.targetMark[sw] ?? o.ownRows.find((r) => namesSwitch(r.name, sw))?.mark ?? null;
   const part = o.ownRows.find((r) => (mark != null && r.mark === mark) || namesSwitch(r.name, sw)) ?? null;
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 手で書いた行が無ければ、流れの置き場から自動で載せた行で見る（作った時に置き場は必ず書く決まり＝同じ事を2回書かせない）
+  const placed = o.duty.find((x) => (x.placed ?? []).includes(sw)) ?? null;
+  const byPlace = (): SwitchDuty => ({ sw, ok: true, mark, part: part?.key ?? null, duty: placed!.id, why: `受け持ち表 ${placed!.id}（流れの置き場から自動）` });
+  if (!part && placed) return byPlace();
   if (!part) return { sw, ok: false, mark, part: null, duty: null, why: mark ? `部品の表に印 ${mark} の行が無い` : "材料の印も部品の表の行も無い" };
   const d = o.duty.find((x) => (x.partKeys ?? []).includes(part.key));
+  if (!d && placed) return byPlace();
   if (!d) return { sw, ok: false, mark, part: part.key, duty: null, why: `部品 ${part.key} がどの土台の下にも無い` };
   return { sw, ok: true, mark, part: part.key, duty: d.id, why: `受け持ち表 ${d.id} › ${part.key}` };
 }
