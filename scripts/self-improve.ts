@@ -531,6 +531,13 @@ async function main() {
     try { lines.push(...(await linkBreakBlock(sb as never))); } catch (e) { lines.push(`- 切れ目の物差し（つなぎ別）: 読めない（${String(e).slice(0, 60)}・作業員W1）`); }
     try { lines.push(...(await brainLossBlock(sb as never))); } catch (e) { lines.push(`- ブレインの手が文で消える型: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
     try { lines.push(...(await aixRootBlock(sb as never))); } catch (e) { lines.push(`- AIX のボタン・ピッカー（竹内さん vs ブレイン）: 読めない（${String(e).slice(0, 60)}・作業員D）`); }
+    // 2027-01-02 作業員W1（台帳 #1667 ⑤・統括役 01/02 15時台「朝の1枚の1行も次の sha に」）: 第2の竹内の輪（昨夜の st2-loop の ア〜エ・今晩書いた考え・エが 0 なら「まだ育っていない」）。
+    //   読むのは quality_daily の st2_loop:*（scope takeuchi・新しい2晩の8行だけ・軽い）。行が無ければ「書いていない」と出す（止まったのに気づく・止まりの赤は流れの点検の NIGHT_JOBS）
+    try {
+      const { ST2_LOOP_METRICS, loopMorningLineOf } = await import("./lib/st2-loop");
+      const { data: sq, error: se } = await sb.from("quality_daily").select("day,metric,value,n,detail").in("metric", Object.values(ST2_LOOP_METRICS)).eq("scope", "takeuchi").order("day", { ascending: false }).limit(8);
+      lines.push(se ? `- 第2の竹内の輪（#1667）: 読めない（${se.message.slice(0, 60)}・作業員W1）` : loopMorningLineOf((sq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>));
+    } catch (e) { lines.push(`- 第2の竹内の輪（#1667）: 読めない（${String(e).slice(0, 60)}・作業員W1）`); }
     // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
     try {
       const { data: vq } = await sb.from("quality_daily").select("day,metric,value,n,detail").like("metric", "viewing_sync:%").order("day", { ascending: false }).limit(12);
