@@ -2,7 +2,7 @@
 // 実行: npx tsx scripts/lib/__tests__/root-keys.test.ts
 // 鍵の形は本番の quality_daily の metric の形（root_layer:<層>:<型>・検出器 B21 等）だけを使う。題は作った文
 import assert from "node:assert/strict";
-import { rootKeyNorm, rootKeysMerge, detKeyOf, weakKeyOf, aixKeyOf, rootKeysTopOf, rootKeyOfLayerMetric, rootCountsOf, rootKeysFromText, missOfRow, ROOT_KEYS_MAX } from "../root-keys";
+import { rootKeyNorm, rootKeysMerge, detKeyOf, weakKeyOf, aixKeyOf, rootKeysTopOf, rootKeyOfLayerMetric, rootCountsOf, rootKeysFromText, missOfRow, turnKeyOf, ROOT_KEYS_MAX } from "../root-keys";
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`✗ ${name}`); throw e; } };
@@ -101,6 +101,16 @@ t("AIX の根（aix_root）: aix:<層>:<型>・検出器は返信と同じ det �
   assert.deepEqual(rootKeysFromText("内覧の誘いが返信に read:viewing_invite-to-reply", c), ["aix:read:read:viewing_invite-to-reply"]);
   assert.deepEqual(rootKeysMerge(["weak:reply.viewing_date_missing", "aix:read:read:viewing_invite-to-reply", "root:gen:gen:dropped_next", "det:B21"]),
     ["det:B21", "root:gen:gen:dropped_next", "aix:read:read:viewing_invite-to-reply", "weak:reply.viewing_date_missing"], "並びは det→root→aix→weak");
+});
+
+t("番の鍵 turn:<見張りの番>（竹内さんとの一致の外れ1番に結ぶ）: 数字だけ・1番＝外れ1件・型の数えに無くても数える", () => {
+  assert.equal(rootKeyNorm("turn:20613"), "turn:20613");
+  assert.equal(turnKeyOf(20613), "turn:20613");
+  for (const bad of ["turn:", "turn:12", "turn:020613", "turn:20613a", "turn:dd34f5b0", "turn:123456789"]) assert.equal(rootKeyNorm(bad), null, bad);
+  assert.deepEqual(rootKeysMerge(["turn:20613", "det:B21"], ["turn:20613", "turn:20967"]), ["det:B21", "turn:20613", "turn:20967"], "並びは最後・重ねない");
+  const counts = new Map([["det:B21", 7]]);
+  assert.deepEqual(missOfRow({ root_keys: ["turn:20613", "turn:20967", "det:B21"] }, counts), { n: 9, refs: ["det:B21", "turn:20613", "turn:20967"], keys: ["det:B21", "turn:20613", "turn:20967"], source: "column" });
+  assert.deepEqual(rootKeysFromText("番 20613 の外れ turn:20613", counts), [], "題の語からは番の鍵を当てない（番は結ぶ所で付ける）");
 });
 
 t("多い順に上限まで（束の行の鍵）: 字の順で切らない・重ねない・悪い鍵は飛ばす", () => {
