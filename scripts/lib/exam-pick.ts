@@ -91,13 +91,20 @@ export type SwitchCard = { sw: string; ledgerId: number | null; desc: string; /*
 const cardLine = (x: SwitchCard): string => (x.stop ? `- ${x.sw}：${clip(x.desc, 110)}｜止まっている訳: ${clip(x.stop, 60)}` : `- ${x.sw}：${clip(x.desc, 230)}｜結果: ${clip(x.result, 90)}`);
 const byId = <T,>(xs: readonly T[], k: (x: T) => string): T[] => [...xs].sort((a, b) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0));
 
+/** 「必ず読む物」の行（純関数・並びは id の順で固定＝プロンプトキャッシュが切れない）。試験のブレインと第2の竹内のブレインが同じ物を読む1か所（2027-01-02 竹内さん「第2の竹内にもブレインを…プロンプトキャッシュと RAG」） */
+export const headLines = {
+  p0: (rows: HeadInput["p0"]): string => byId(rows, (x) => x.id).map((x) => `- ${x.id.slice(0, 8)} ${clip(x.title, 200)}：${clip(x.insight, 420)}`).join("\n"),
+  thoughts: (rows: HeadInput["thoughts"]): string => byId(rows, (x) => x.id).map((x) => `- ${x.id} ${x.name}：${clip(x.statement, 260)}${x.when_yes ? `（当てはまる時: ${clip(x.when_yes, 100)}）` : ""}${x.when_no ? `（当てはまらない時: ${clip(x.when_no, 100)}）` : ""}${(x.hit_n ?? 0) + (x.miss_n ?? 0) ? `［これまで 当たり${x.hit_n ?? 0}・外れ${x.miss_n ?? 0}］` : ""}`).join("\n"),
+  aixMeta: (rows: HeadInput["aix"]): string => byId(rows, (x) => x.key).map((x) => `- ${x.key}（${x.button ?? ""}${x.picker_label ? `→${x.picker_label}` : ""}）${clip(x.meaning, 220)}｜使う時: ${clip(x.when_use, 160)}｜境目: ${clip(x.boundary, 260)}`).join("\n"),
+};
+
 /** 先頭を組む（純関数）。同じ材料なら1字も変わらない（並びは id の順・時刻を入れない）。欠けてはいけない物が空なら missing に出す＝呼ぶ側は聞かない */
 export function buildHead(h: HeadInput): { text: string; hash: string; sections: Array<{ key: HeadKey; n: number; chars: number }>; missing: HeadKey[] } {
   const body: Record<HeadKey, { n: number; text: string }> = {
     rules: { n: 1, text: PICK_RULES },
-    p0: { n: h.p0.length, text: byId(h.p0, (x) => x.id).map((x) => `- ${x.id.slice(0, 8)} ${clip(x.title, 200)}：${clip(x.insight, 420)}`).join("\n") },
-    thoughts: { n: h.thoughts.length, text: byId(h.thoughts, (x) => x.id).map((x) => `- ${x.id} ${x.name}：${clip(x.statement, 260)}${x.when_yes ? `（当てはまる時: ${clip(x.when_yes, 100)}）` : ""}${x.when_no ? `（当てはまらない時: ${clip(x.when_no, 100)}）` : ""}${(x.hit_n ?? 0) + (x.miss_n ?? 0) ? `［これまで 当たり${x.hit_n ?? 0}・外れ${x.miss_n ?? 0}］` : ""}`).join("\n") },
-    aix_meta: { n: h.aix.length, text: byId(h.aix, (x) => x.key).map((x) => `- ${x.key}（${x.button ?? ""}${x.picker_label ? `→${x.picker_label}` : ""}）${clip(x.meaning, 220)}｜使う時: ${clip(x.when_use, 160)}｜境目: ${clip(x.boundary, 260)}`).join("\n") },
+    p0: { n: h.p0.length, text: headLines.p0(h.p0) },
+    thoughts: { n: h.thoughts.length, text: headLines.thoughts(h.thoughts) },
+    aix_meta: { n: h.aix.length, text: headLines.aixMeta(h.aix) },
     digest: { n: h.digest ? 1 : 0, text: h.digest ?? "" },
     switches: { n: h.cards.length, text: [`【今夜試せる】`, ...byId(h.cards.filter((x) => !x.stop), (x) => x.sw).map(cardLine), `【今夜は試せない（直るなら名を書く）】`, ...byId(h.cards.filter((x) => x.stop), (x) => x.sw).map(cardLine)].join("\n") },
     calib: { n: h.calib?.length ?? 0, text: (h.calib ?? []).map((x) => `- ${x}`).join("\n") || "- まだ無い（今夜が初めて。控えめに付ける）" },

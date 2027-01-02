@@ -20,6 +20,7 @@ import { EXIT_JA, EXIT_PLAN_DIR, type ExitCode } from "./lib/exit-plan";
 import { EXIT_DAY_FROM, EXIT_DAY_TO } from "./lib/exit-plan-auto";
 import { ownerStandardIndex } from "./lib/exam-owner-standard";
 import { cardEmbeddingInput, cardOfProblem } from "./lib/exam-rag";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { maskFn } from "./lib/exam-rag-run";
 import { matchKb } from "./lib/exam-rag-store";
 import { loadPickSt2Detailed, pickSt2StatLine } from "./lib/pick-st2";
@@ -133,8 +134,8 @@ async function main(): Promise<void> {
     sb.from("system_design_thinking").select("id, title, insight").eq("is_current", true).eq("priority", 0).limit(200),
     sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, hit_n, miss_n").is("retired_by", null).limit(500),
     sb.from("aix_registry").select("key, button, picker_label, meaning, when_use, boundary").eq("is_current", true).limit(500),
-    sb.from("exam_problem_index").select("id, type, sub, words, answer, accept, embedding").in("id", ids).limit(1000),
-    sb.from("exam_problem_kb_links").select("problem_id, kb_id, score").in("problem_id", ask.map((x) => x.id)).limit(2000)]);
+    fetchAllRowsResult<IdxRow>((a, b) => sb.from("exam_problem_index").select("id, type, sub, words, answer, accept, embedding").in("id", ids).order("id").range(a, b), { label: "exam_problem_index" }),
+    fetchAllRowsResult<{ problem_id: string; kb_id: string; score: number }>((a, b) => sb.from("exam_problem_kb_links").select("problem_id, kb_id, score").in("problem_id", ask.map((x) => x.id)).order("problem_id").order("kb_id").range(a, b), { label: "exam_problem_kb_links" })]);
   for (const [n, r] of [["P0", p0], ["考え", th], ["AIX-META", ax], ["問題の索引", idx], ["近い決め", links]] as const) if (r.error) throw new Error(`${n}が読めない（${r.error.message}）`);
   // 送る文は1つずつ関所を見て、当たる物だけを外す（先頭の1つの行のせいで全部を止めない・外した名は出す）
   const dropped: string[] = [], pass = <T,>(kind: string, xs: readonly T[], idOf: (x: T) => string, text: (x: T) => string): T[] => xs.filter((x) => { const w = st2TextBlockReason(text(x), "deepseek"); if (w) dropped.push(`${kind} ${idOf(x)}（${w}）`); return !w; });
