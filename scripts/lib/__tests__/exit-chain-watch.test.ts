@@ -109,7 +109,7 @@ ok("流れの点検の行: 出口の数と仲間の試験のブレインの2行�
   assert.equal(rows[1].judge({ nowMs: MORNING, exitChain: facts() } as never).state, "unknown", "試験のブレインの控えを読んでいない事実は緑にしない");
 });
 
-// ─── 2027-01-02 作業員W2（台帳 #2233・統括役 01/02 17時の頼み）: 試験のブレインが使われた（赤 ①〜③・止まりは数だけ・出口の数の行に届く） ───
+// ─── 2027-01-02 作業員W2（台帳 #2233・統括役 01/02 17時の頼み）: 試験のブレインが使われた（赤 ①〜④・止まりは数だけ・出口の数の行に届く） ───
 const L = (sw: string) => oneLabelOf(sw, "0104");
 const bn = (night: string, x: Partial<ExamBrainNight> = {}): ExamBrainNight => ({ night, mode: "on", misses: 20, carried: 2, failed: 1, rank: ["A_SW", "B_SW"], headChars: 5000, ...x });
 const brain = (x: Partial<ExamBrainFacts> = {}): ExamBrainFacts => ({ nights: [bn("2027-01-03"), bn("2027-01-04")], broken: [], blocked: [], score: { night: "2027-01-03", n: 4, hit: 1 }, ...x });
@@ -130,6 +130,18 @@ ok("① 計画の晩に積んだのに控えが無い（読めない）＝赤・
   assert.match(examBrainBreak(bf({ nights: [bn("2027-01-03")], broken: ["2027-01-04"] }), MORNING) ?? "", /が読めない（書きかけか形が違う）/);
   assert.equal(examBrainBreak(bf({ nights: [bn("2027-01-03")] }, { queued: 0, queuedLabels: [] }), MORNING), null, "積まなかった晩は控えが無くても①にしない");
   assert.equal(examBrainBreak(bf({ nights: [bn("2027-01-03")] }, { atMs: MORNING - 40 * 3_600_000 }), MORNING), null, "古い計画は出口の数の行が「計画」で赤にする（ここでは見ない）");
+  // 計画が前の晩の控えで並べた晩（今夜の控えが無い時の3晩以内の控え）: 赤のまま・訳の字で分ける
+  assert.match(examBrainBreak(bf({ nights: [bn("2027-01-03")] }, { brainNight: "2027-01-03" }), MORNING) ?? "", /（01-04 の晩に積んだ 6本は 01-03 の控えの古い予想で並んだ＝その晩の外れを読んでいない）$/);
+  assert.match(examBrainBreak(bf({ nights: [bn("2027-01-03")] }, { brainNight: null }), MORNING) ?? "", /は試験のブレインの予想なしで並んだ）$/);
+});
+
+ok("④ 控えは on なのに、積んだ回が控え無しで並べた（計画の runs[].brain.night が空）＝赤・前の形の控え（brain が無い）と shadow は見ない", () => {
+  assert.match(examBrainBreak(bf({}, { brainNight: null }), MORNING) ?? "", /^01-04 の控えはあるのに、出口の計画が並べに使っていない（積んだ 6本の回の runs\[\]\.brain\.night が空/);
+  assert.match(exitChainVerdict(bf({}, { brainNight: null }), MORNING).why, /^切れた手: 試験のブレイン（01-04 の控えはあるのに/);
+  assert.equal(examBrainBreak(bf({}, { brainNight: "2027-01-04" }), MORNING), null, "その晩の控えで並べた");
+  assert.equal(examBrainBreak(bf(), MORNING), null, "前の形の控え（runs[].brain が無い）は見ない");
+  assert.equal(examBrainBreak(bf({ nights: [bn("2027-01-03"), bn("2027-01-04", { mode: "shadow" })] }, { brainNight: null, queuedLabels: [L("A_SW")] }), MORNING), null, "shadow は並べに使わない作り");
+  assert.equal(examBrainBreak(bf({}, { brainNight: null, queued: 0, queuedLabels: [] }), MORNING), null, "積まなかった晩は見ない");
 });
 
 ok("③ 外れを1番も読まない晩が2晩続く（控えの無い晩も0番）＝赤・1晩だけ・始めた晩より前は数えない", () => {
@@ -167,6 +179,13 @@ ok("試験のブレイン: 始めた晩の次の朝9時までは ？（赤にし
 ok("控えの読み: 計画の行の gate を止まりに・積んだ名を残す／試験のブレインの控え（壊れた物・答え合わせ・7晩まで）", () => {
   const p = exitChainPlanOf("2027-01-04", { runs: [{ at: "2027-01-04T18:00:00Z", mainReady: true, queued: [L("A_SW")] }, { at: "2027-01-04T19:00:00Z", mainReady: true, queued: [L("A_SW"), L("B_SW")] }], rows: [{ code: "gate", sw: "G_SW" }, { code: "stack", sw: "A_SW" }, { code: "gate" }] });
   assert.deepEqual([p?.queuedLabels, p?.gates], [[L("A_SW"), L("B_SW")], ["G_SW"]]);
+  assert.equal(p && "brainNight" in p, false, "前の形の控え（runs[].brain が無い）は brainNight を置かない");
+  // 積んだ回（queued のある一番新しい回）の runs[].brain.night: 晩の字だけ・null は控え無し・積まなかった後の回は見ない
+  const pb = (runs: unknown[]) => exitChainPlanOf("2027-01-04", { runs: runs as never, rows: [] })?.brainNight;
+  assert.equal(pb([{ at: "2027-01-04T18:00:00Z", queued: [L("A_SW")], brain: { night: "2027-01-03" } }, { at: "2027-01-04T22:00:00Z", queued: [], brain: { night: "2027-01-04" } }]), "2027-01-03");
+  assert.equal(pb([{ at: "2027-01-04T18:00:00Z", queued: [L("A_SW")], brain: { night: null } }]), null);
+  assert.equal(pb([{ at: "2027-01-04T18:00:00Z", queued: [L("A_SW")], brain: { night: "壊れた字" } }]), null);
+  assert.equal(pb([{ at: "2027-01-04T18:00:00Z", queued: [], brain: { night: "2027-01-04" } }]), undefined, "積んだ回が無ければ置かない");
   const root = mkdtempSync(join(tmpdir(), "exam-brain-"));
   try {
     mkdirSync(join(root, "exam-brain"));

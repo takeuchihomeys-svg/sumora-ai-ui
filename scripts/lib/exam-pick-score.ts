@@ -98,7 +98,7 @@ export function pickScoreLines(s: PickScore): string[] {
     const xs = cmp.filter((r) => r.p >= b.lo && r.p < b.hi);
     if (xs.length < 2) continue;
     const h = xs.filter((r) => r.moved).length, rate = h / xs.length, pm = meanOf(xs.map((r) => r.p)) ?? 0;
-    out.push(rate < pm - PICK_SCORE_CALIB_GAP ? `見込み ${b.ja} は ${xs.length}組中${h}組しか当たらなかった（付けすぎ）` : rate > pm + PICK_SCORE_CALIB_GAP ? `見込み ${b.ja} は ${xs.length}組中${h}組当たった（低すぎ＝もっと高く付けてよい）` : `見込み ${b.ja} は ${xs.length}組中${h}組当たった（合っている）`);
+    out.push(rate < pm - PICK_SCORE_CALIB_GAP ? `見込み ${b.ja}は ${xs.length}組中${h}組しか当たらなかった（付けすぎ）` : rate > pm + PICK_SCORE_CALIB_GAP ? `見込み ${b.ja}は ${xs.length}組中${h}組当たった（低すぎ＝もっと高く付けてよい）` : `見込み ${b.ja}は ${xs.length}組中${h}組当たった（合っている）`);
   }
   for (const r of cmp.filter((x) => x.why === "悪くなった").sort(byP).slice(0, 2)) out.push(`${r.id}: ${r.sw} ${pS(r.p)} → 悪くなった（直ると読んだ番を壊した＝このスイッチの説明を読み直す）`);
   const byLayer = new Map<string, typeof cmp>();
@@ -123,34 +123,38 @@ export function pickScoreFileOf(s: PickScore): PickScoreFile | null {
 }
 
 // ─── quality_daily exit_chain:brain_*（exit-plan.ts --write が朝に書く・1日の上書き） ───
-export type BrainQdScope = "brain_used" | "brain_hit" | "brain_build";
-export const BRAIN_QD_SCOPES: readonly BrainQdScope[] = ["brain_used", "brain_hit", "brain_build"];
-export type BrainQdRow = { metric: "exit_chain"; scope: BrainQdScope; value: number; n: number; detail: Record<string, unknown>; day?: string; source?: string };
+// 表の決まり quality_daily_scope_chk は scope が takeuchi・all・draft・employee だけ（app/lib/quality-daily-scope の QD_SCOPES）＝中身の名は物差しの名に入れ、scope は all
+//   （統括役 01/02 の決め「案イ」と同じ形・qdScopeIntoMetric の後と同じ名前）
+export type BrainQdKey = "brain_used" | "brain_hit" | "brain_build";
+export const BRAIN_QD_KEYS: readonly BrainQdKey[] = ["brain_used", "brain_hit", "brain_build"];
+export const BRAIN_QD_METRICS = BRAIN_QD_KEYS.map((k) => `exit_chain:${k}` as const);
+export type BrainQdRow = { metric: `exit_chain:${BrainQdKey}`; scope: "all"; value: number; n: number; detail: Record<string, unknown>; day?: string; source?: string };
 /**
- * 3行（純関数）。stackedLabels＝その晩に積んだ1本だけの組の名（oneLabelOf・exit-plan の oneTonight）。day と source を渡せばそのまま upsert できる形・渡さなければ呼ぶ側が足す。
+ * 3行（純関数）。stackedLabels＝その晩に積んだ1本だけの組の名（oneLabelOf・出口の計画の控えの runs[].queued）。day と source を渡せばそのまま upsert できる形・渡さなければ呼ぶ側が足す。
+ *   night＝積んだ晩（組の名の MMDD）。既定は控えの晩。計画が前の晩の控えで並べた時（今夜の控えが無い晩）は積んだ晩を渡す（渡さないと名が合わず 0 に見える）
  *   brain_used: value＝積んだ組のうち試験のブレインの並び（rank）にあるスイッチの組・n＝積んだ組（控えが無い晩は value 0 と訳）
  *   brain_hit: value＝予想した組のうち確かに直った組・n＝比べられた組（割合・brier・base・比べられない訳は detail）
  *   brain_build: value＝候補で直らない番の作る案の数（exam-pick.buildsOf）・n＝読んだ外れの番（作る案の中身は入れず、場所の札と番号だけ）
  */
-export function brainQdRowsOf(pick: PickFile | null | undefined, stackedLabels: Iterable<string>, score: PickScore, o: { day?: string; source?: string } = {}): BrainQdRow[] {
+export function brainQdRowsOf(pick: PickFile | null | undefined, stackedLabels: Iterable<string>, score: PickScore, o: { day?: string; source?: string; night?: string } = {}): BrainQdRow[] {
   const stacked = [...new Set([...stackedLabels].map(String))].sort();
-  const mmdd = pick ? pick.night.slice(5).replace("-", "") : "";
+  const stackNight = o.night ?? pick?.night ?? null, mmdd = stackNight ? stackNight.slice(5).replace("-", "") : "";
   const rankOf = new Map((pick?.rank ?? []).map((r) => [oneLabelOf(r.sw, mmdd), r] as const));
   const fromRank = stacked.filter((l) => rankOf.has(l)), builds = pick ? buildsOf(pick) : [];
   const where: Record<string, number> = {};
   for (const b of builds) { const k = clip(b.where, 40) || "（場所なし）"; where[k] = (where[k] ?? 0) + 1; }
-  const at = { ...(o.day ? { day: o.day } : {}), ...(o.source ? { source: o.source } : {}) };
+  const at = { ...(o.day ? { day: o.day } : {}), ...(o.source ? { source: o.source } : {}), scope: "all" as const };
   const lift = score.rateMoved != null && score.base != null ? r3(score.rateMoved - score.base) : null;
   return [
-    { ...at, metric: "exit_chain", scope: "brain_used", value: fromRank.length, n: stacked.length, detail: pick
-      ? { night: pick.night, mode: pick.mode, basedOn: pick.basedOn, misses: pick.misses.length, carried: pick.misses.filter((m) => m.carried).length, failed: pick.failed.length,
+    { ...at, metric: "exit_chain:brain_used", value: fromRank.length, n: stacked.length, detail: pick
+      ? { night: pick.night, ...(stackNight && stackNight !== pick.night ? { stackNight } : {}), mode: pick.mode, basedOn: pick.basedOn, misses: pick.misses.length, carried: pick.misses.filter((m) => m.carried).length, failed: pick.failed.length,
           rank: pick.rank.slice(0, 8).map((r) => ({ sw: r.sw, score: r.score, ids: r.ids.length })), fromRank, notFromRank: stacked.filter((l) => !rankOf.has(l)),
           head: { chars: pick.head.chars, hash: pick.head.hash, sections: pick.head.sections.length }, usage: pick.usage }
       : { pick: false, why: "控えが無い（試験のブレインが流れていない・EXAM_PICK=off・控えが壊れている）", notFromRank: stacked } },
-    { ...at, metric: "exit_chain", scope: "brain_hit", value: score.hit, n: score.n, detail: {
+    { ...at, metric: "exit_chain:brain_hit", value: score.hit, n: score.n, detail: {
       night: score.night, pMean: score.pMean, rateMoved: score.rateMoved, brier: score.brier, base: score.base, baseN: score.baseN, lift, worse: score.worse, carried: score.carried,
       notCompared: score.notCompared, notComparedBy: score.notComparedBy, rows: score.rows.slice(0, 60).map(({ sw, id, p, moved, why }) => ({ sw, id, p, moved, why })) } },
-    { ...at, metric: "exit_chain", scope: "brain_build", value: builds.length, n: pick?.misses.length ?? 0, detail: { night: pick?.night ?? null, byWhere: where, ids: builds.slice(0, 20).map((b) => b.id) } },
+    { ...at, metric: "exit_chain:brain_build", value: builds.length, n: pick?.misses.length ?? 0, detail: { night: pick?.night ?? null, byWhere: where, ids: builds.slice(0, 20).map((b) => b.id) } },
   ];
 }
 

@@ -8,8 +8,9 @@
 //     ③入れ物＝流れの点検の行は状態が3つ（緑・赤・？）だけ＝数は why の字に必ず出す（緑でも見える）。④言い直し:「毎朝、出口を何本通ったかを一番上に出し、1本も通っていなければ、どこで切れたかを言う」。
 // 2027-01-02 作業員W2（台帳 #2233・#2253・統括役 01/02 17時の頼み・竹内さん 01/02 17時台の決め KB cb9a0410「試験用のブレインをちゃんと使うっていうのがもう絶対・無くならないように」）:
 //   鎖の頭に「試験のブレイン」の手を足す（外れを1番ずつ読んで予想 → 控え exam-brain/pick-<晩>.json → 出口の計画の applyPicks がその並びで積む）。仲間の行 exam_brain_used（下）と、
-//   出口の数の行の「切れた手: 試験のブレイン」（must-see の本数を増やさずに、いつも出る exit_chain の行の中で見える）。赤は3つ（examBrainBreak）:
-//   ①計画の晩に1本だけの組を積んだのに控えが無い ②控えは on なのに積んだ組が1本も並び（rank）に無い ③外れを1番も読まない晩（控えの無い晩も）が2晩続く。
+//   出口の数の行の「切れた手: 試験のブレイン」（must-see の本数を増やさずに、いつも出る exit_chain の行の中で見える）。赤は4つ（examBrainBreak）:
+//   ①計画の晩に1本だけの組を積んだのに控えが無い（前の晩の控えで並べた晩も＝その晩の外れを読んでいない） ②控えは on なのに積んだ組が1本も並び（rank）に無い
+//   ③外れを1番も読まない晩（控えの無い晩も）が2晩続く ④控えは on なのに積んだ回が控え無しで並べた（計画の控えの runs[].brain.night が空）。
 //   止まり（直ると読んだのに計画の行が後の関所 gate で止まる物）は3本から行に名を出す（赤にしない）。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,6 +45,7 @@ export type ExitChainPlan = {
   counts: Partial<Record<ExitCode, number>>; total: number;
   /** 積んだ組の名（oneLabelOf の形・試験のブレインの並びと照らす） */ queuedLabels?: string[];
   /** 後の関所で止まる（code gate）スイッチの名（試験のブレインの止まりを数える） */ gates?: string[];
+  /** 積んだ回（一番新しい回）が並べに使った試験のブレインの控えの晩（runs[].brain.night）。null＝控え無しで並べた・無い＝積んでいないか前の形の控え */ brainNight?: string | null;
 };
 /** 試験のブレインの控え1晩分の数（字は持たない＝外れの訳や作る案の字を流れの点検に載せない） */
 export type ExamBrainNight = { night: string; mode: string; misses: number; carried: number; failed: number; /** 並び（点の順のスイッチの名） */ rank: string[]; /** 必ず読む物の字数 */ headChars: number };
@@ -69,14 +71,16 @@ const nightEndMs = (night: string, hour: number) => Date.parse(`${night}T00:00:0
 export const offOf = (p: Pick<ExitChainPlan, "counts" | "total">): number => p.total - (p.counts.live ?? 0);
 
 /** 控え（<晩>.json の中身）→ 事実（純関数） */
-export function exitChainPlanOf(night: string, j: { runs?: Array<{ at?: string; mainReady?: boolean; queued?: string[]; refused?: Array<{ sw: string; why: string }> }>; rows?: Array<{ code?: string; sw?: string }> } | null): ExitChainPlan | null {
+export function exitChainPlanOf(night: string, j: { runs?: Array<{ at?: string; mainReady?: boolean; queued?: string[]; refused?: Array<{ sw: string; why: string }>; brain?: { night?: string | null } | null }>; rows?: Array<{ code?: string; sw?: string }> } | null): ExitChainPlan | null {
   const runs = j?.runs ?? [], last = runs[runs.length - 1], atMs = Date.parse(String(last?.at ?? ""));
   if (!Number.isFinite(atMs)) return null;
   const counts: Partial<Record<ExitCode, number>> = {}, queued = new Set(runs.flatMap((r) => r.queued ?? [])), ref = new Map(runs.flatMap((r) => r.refused ?? []).map((r) => [r.sw, r.why]));
   for (const r of j?.rows ?? []) counts[r.code as ExitCode] = (counts[r.code as ExitCode] ?? 0) + 1;
   const isCap = (w: string) => /上限/.test(w);
+  const qRun = [...runs].reverse().find((r) => (r.queued ?? []).length > 0), qb = qRun?.brain && typeof qRun.brain === "object" ? qRun.brain : null;
   return { night, atMs, runs: runs.length, mainReady: runs.some((r) => !!r.mainReady), queued: queued.size, capRefused: [...ref.values()].filter(isCap).length, refused: [...ref].filter(([, w]) => !isCap(w)).map(([sw, why]) => ({ sw, why })), counts, total: (j?.rows ?? []).length,
-    queuedLabels: [...queued], gates: (j?.rows ?? []).filter((r) => r.code === "gate" && typeof r.sw === "string").map((r) => r.sw as string) };
+    queuedLabels: [...queued], gates: (j?.rows ?? []).filter((r) => r.code === "gate" && typeof r.sw === "string").map((r) => r.sw as string),
+    ...(qb ? { brainNight: typeof qb.night === "string" && /^\d{4}-\d{2}-\d{2}$/.test(qb.night) ? qb.night : null } : {}) };
 }
 
 /** 試験のブレインの控え（exam-brain/pick-<晩>.json と score-<晩>.json）を読む（ファイルだけ・DB 0）。止まりは計画の晩の控えと計画の行（gate）で数える */
@@ -151,12 +155,18 @@ export function examBrainBreak(f: ExitChainFacts, nowMs: number): string | null 
   const by = new Map(b.nights.map((x) => [x.night, x] as const)), p = f.plan;
   const fresh = !!p && nowMs - p.atMs <= EXIT_CHAIN_STALE_H * H && p.night >= from;
   // ① 積んだのに控えが無い（計画は控えを読まずに数の順で並べた）
-  if (p && fresh && p.queued > 0 && !by.has(p.night)) return `控え ${PICK_DIR}/pick-${p.night}.json が${b.broken.includes(p.night) ? "読めない（書きかけか形が違う）" : "無い"}（${p.night.slice(5)} の晩に積んだ ${p.queued}本は試験のブレインの予想なしで並んだ）`;
+  //   計画が前の晩の控えで並べた晩（scripts/exit-plan.ts は今夜の控えが無ければ3晩以内の一番新しい控えを使う）も赤＝その晩の外れを読んでいない。訳の字だけ分ける
+  if (p && fresh && p.queued > 0 && !by.has(p.night)) {
+    const old = p.brainNight && p.brainNight !== p.night ? p.brainNight : null;
+    return `控え ${PICK_DIR}/pick-${p.night}.json が${b.broken.includes(p.night) ? "読めない（書きかけか形が違う）" : "無い"}（${p.night.slice(5)} の晩に積んだ ${p.queued}本は${old ? ` ${old.slice(5)} の控えの古い予想で並んだ＝その晩の外れを読んでいない` : "試験のブレインの予想なしで並んだ"}）`;
+  }
   // ③ 外れを1番も読まない晩が続く（控えの無い晩も0番）
   const ended = endedNights(nowMs, from, EXAM_BRAIN_EMPTY_NIGHTS);
   if (ended.length >= EXAM_BRAIN_EMPTY_NIGHTS && ended.every((n) => !(by.get(n)?.misses))) return `${EXAM_BRAIN_EMPTY_NIGHTS}晩続けて外れを1番も読んでいない（${ended.map((n) => `${n.slice(5)} ${by.has(n) ? "外れ 0番" : b.broken.includes(n) ? "控えが読めない" : "控えなし"}`).join("・")}）`;
-  // ② 控えは on なのに、積んだ組が1本も並びに無い（shadow は並べに使わない作り＝見ない）
   const k = p && fresh ? by.get(p.night) : undefined, labels = p?.queuedLabels ?? [];
+  // ④ 控えは on であるのに、積んだ回が控え無しで並べた（計画の控えの runs[].brain.night が空＝計画が控えを読めなかったか、控えが計画より後にできた）
+  if (p && k && k.mode === "on" && p.queued > 0 && p.brainNight === null) return `${p.night.slice(5)} の控えはあるのに、出口の計画が並べに使っていない（積んだ ${p.queued}本の回の runs[].brain.night が空＝控えを読めなかったか、控えが計画より後にできた）`;
+  // ② 控えは on なのに、積んだ組が1本も並びに無い（shadow は並べに使わない作り＝見ない）
   if (p && k && k.mode === "on" && labels.length && !fromRankOf(p, k)) return `${p.night.slice(5)} の晩に積んだ ${labels.length}本のどれも試験のブレインの並びに無い（並び ${k.rank.length}本${k.rank.length ? `・頭 ${k.rank.slice(0, 3).join(",")}` : "＝予想が空"}）`;
   return null;
 }

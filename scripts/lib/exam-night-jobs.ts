@@ -137,7 +137,7 @@ export const EXAM_SHADOW_AGREE_MORNING_STEP: { name: string; args: string[]; tim
  *  quality_daily の上書きだけ。台本の中の門（nightOkJst＝JST 22時〜翌9時）の外は書かずに終わる（朝の鎖の窓 4〜8:59 と同じ）。止まったら quality-chain-health の NIGHT_JOBS が赤 */
 export const EXAM_TAKEUCHI_MORNING_STEP: MorningStep = { name: "竹内さんの番を試験の正解に分けたか（quality_daily exam_takeuchi:*・#2225）", args: ["scripts/audit-exam-takeuchi.ts", "--write"], timeoutMin: 5 };
 /** 2027-01-02 統括役（台帳 #2253・KB 180ef0ef・竹内さん 01/02「見つかったんやったら全部反映するまでせえへんとあかへん」）: 出口の数＝作ったまま off の全部に次の手を付けた計画の数
- *  （scripts/exit-plan.ts --write・quality_daily exit_chain・scope off／passable／stacked／results／code:<分かれ道>・1日の上書き）。積まない（--queue を付けない＝積むのは係の夜の手配だけ）。
+ *  （scripts/exit-plan.ts --write・quality_daily exit_chain:off／passable／stacked／results／code:<分かれ道>＋試験のブレインの brain_used／brain_hit／brain_build・scope は all・1日の上書き）。積まない（--queue を付けない＝積むのは係の夜の手配だけ）。
  *  朝に回す＝朝の判定（audit-night-results --apply）が控えを読み、段の表を動かした後の数。晩の初めには入れない（同じ日に2回書かない）。LLM 0・DB は台帳と段の表と影の行の軽い読みと
  *  quality_daily の十数行だけ。止まったら quality-chain-health の NIGHT_JOBS が次の朝に赤 */
 export const EXIT_PLAN_MORNING_STEP: MorningStep = { name: "出口の数（作ったまま off の次の手・quality_daily exit_chain・#2253）", args: ["scripts/exit-plan.ts", "--write"], timeoutMin: 4 };

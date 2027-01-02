@@ -7,9 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rankPicks, type MissPick, type PickFile } from "../exam-pick";
+import { isQdScope } from "../../../app/lib/quality-daily-scope";
 import { oneLabelOf, type OneProblem, type OneResult } from "../one-only";
 import {
-  brainQdRowsOf, BRAIN_QD_SCOPES, calibLinesOf, morningPickCheck, PICK_NOT_COMPARED, PICK_SCORE_LINE_MAX, PICK_SCORE_LINES_MAX, pickOfJson, pickScoreFileOf, pickScoreLines, pickScorePathOf, readPickFile, scorePicks, writePickScore, type PickScore,
+  brainQdRowsOf, BRAIN_QD_METRICS, calibLinesOf, morningPickCheck, PICK_NOT_COMPARED, PICK_SCORE_LINE_MAX, PICK_SCORE_LINES_MAX, pickOfJson, pickScoreFileOf, pickScoreLines, pickScorePathOf, readPickFile, scorePicks, writePickScore, type PickScore,
 } from "../exam-pick-score";
 
 let n = 0;
@@ -81,9 +82,14 @@ ok("次の晩の先頭の行: 付けすぎ・低すぎ・同じ層で直らな�
 ok("次の晩の先頭の行: 1組も比べられない晩は1行で訳を言う・予想が無い晩は何も言わない・8本と1本120字を超えない", () => {
   assert.deepEqual(pickScoreLines(scorePicks(PICK, [])), ["前の晩の予想 10組は1組も比べられなかった（組が無い 10）＝当たり外れはまだ分からない。見込みは控えめに付ける"]);
   assert.deepEqual(pickScoreLines(scorePicks(file([]), ONES)), []);
-  const long = "X".repeat(150), ms = Array.from({ length: 12 }, (_, i) => miss(`q${100 + i}`, [pk(`${long}${i}`, 0.5 + i / 100)]));
-  const lines = pickScoreLines(scorePicks(file(ms), ms.map((m) => R(m.picks[0].sw, [P(m.id, "良くなった")]))));
-  assert.equal(lines.length, PICK_SCORE_LINES_MAX);
+  // 段ごとの上限（悪くなった2・高い見込みの外れ2・直った3）の合計が8本を超える晩: 全体1＋見込みの段3＋悪くなった2＋外れ2＋直った3＝11本 → 8本で切る（並びの前から残す）
+  const long = "X".repeat(150), plan = [[0.9, "悪くなった"], [0.85, "悪くなった"], [0.8, "同じ"], [0.75, "同じ"], [0.7, "良くなった"], [0.65, "良くなった"], [0.6, "良くなった"], [0.3, "同じ"], [0.4, "同じ"], [0.1, "同じ"], [0.15, "同じ"]] as const;
+  const ms = plan.map(([p], i) => miss(`q${100 + i}`, [pk(`${long}${i}`, p)]));
+  const lines = pickScoreLines(scorePicks(file(ms), ms.map((m, i) => R(m.picks[0].sw, [P(m.id, plan[i][1])]))));
+  assert.equal(lines.length, PICK_SCORE_LINES_MAX, lines.join("\n"));
+  assert.ok(lines[0].startsWith("全体: 予想した 11組のうち直った 3組"), lines[0]);
+  assert.ok(["見込み 0.5 以上は ", "見込み 0.2〜0.5は ", "見込み 0.2 未満は "].every((x, i) => lines[1 + i].startsWith(x)), lines.slice(1, 4).join("\n"));
+  assert.ok(lines.slice(4, 6).every((l) => /^q10[01]: /.test(l) && l.length === PICK_SCORE_LINE_MAX), "悪くなった2本（長い名は120字で切る）");
   assert.ok(lines.every((l) => l.length <= PICK_SCORE_LINE_MAX), lines.map((l) => l.length).join(","));
 });
 
@@ -95,20 +101,26 @@ ok("控えの形: 決まった形（rows は sw・id・p・moved・why だけ・
   assert.equal(pickScoreFileOf(scorePicks(null, ONES)), null);
 });
 
-ok("quality_daily の3行: 使われた（積んだ組のうち並びにある組）・当たり・作る案（字は入れず場所と番号だけ）・日と出所を渡せばそのまま書ける形", () => {
+ok("quality_daily の3行: 使われた（積んだ組のうち並びにある組）・当たり・作る案（字は入れず場所と番号だけ）・日と出所を渡せばそのまま書ける形・scope は表の決まりの内（all）", () => {
   const withBuild = file([...PICK.misses, miss("q20", [pk("A_SW", 0.1)], { build: { what: "秘密の字を入れない物件名の案", where: "材料の段（資料の読み）" } }), miss("q21", [], { build: { what: "同じく入れない", where: "材料の段（資料の読み）" } })]);
   const s = scorePicks(withBuild, ONES), rows = brainQdRowsOf(withBuild, [oneLabelOf("A_SW", "0102"), oneLabelOf("Z_SW", "0102"), oneLabelOf("A_SW", "0102")], s, { day: "2027-01-03", source: "scripts/exit-plan.ts（統括役・#2253）" });
   assert.deepEqual(rows.map((r) => [r.metric, r.scope, r.value, r.n, r.day, r.source]), [
-    ["exit_chain", "brain_used", 1, 2, "2027-01-03", "scripts/exit-plan.ts（統括役・#2253）"], ["exit_chain", "brain_hit", s.hit, s.n, "2027-01-03", "scripts/exit-plan.ts（統括役・#2253）"], ["exit_chain", "brain_build", 2, withBuild.misses.length, "2027-01-03", "scripts/exit-plan.ts（統括役・#2253）"],
+    ["exit_chain:brain_used", "all", 1, 2, "2027-01-03", "scripts/exit-plan.ts（統括役・#2253）"], ["exit_chain:brain_hit", "all", s.hit, s.n, "2027-01-03", "scripts/exit-plan.ts（統括役・#2253）"], ["exit_chain:brain_build", "all", 2, withBuild.misses.length, "2027-01-03", "scripts/exit-plan.ts（統括役・#2253）"],
   ]);
-  assert.deepEqual(rows.map((r) => r.scope), [...BRAIN_QD_SCOPES]);
+  assert.deepEqual(rows.map((r) => r.metric), [...BRAIN_QD_METRICS]);
+  assert.ok(rows.every((r) => isQdScope(r.scope)), "表の決まり quality_daily_scope_chk の外の scope（01/01 の晩に audit-miss-layer が丸ごと断られた型）");
   assert.deepEqual((rows[0].detail as { fromRank: string[] }).fromRank, [oneLabelOf("A_SW", "0102")]);
   assert.deepEqual((rows[2].detail as { byWhere: Record<string, number>; ids: string[] }), { night: NIGHT, byWhere: { "材料の段（資料の読み）": 2 }, ids: ["q20", "q21"] });
   assert.ok(!JSON.stringify(rows).includes("秘密の字"), "作る案の中身（LLM の字）は quality_daily に入れない");
   assert.equal((rows[1].detail as { lift: number }).lift, -0.067);
   const none = brainQdRowsOf(null, [oneLabelOf("A_SW", "0102")], scorePicks(null, ONES));
-  assert.deepEqual(none.map((r) => [r.scope, r.value, r.n, "day" in r]), [["brain_used", 0, 1, false], ["brain_hit", 0, 0, false], ["brain_build", 0, 0, false]]);
+  assert.deepEqual(none.map((r) => [r.metric, r.value, r.n, "day" in r]), [["exit_chain:brain_used", 0, 1, false], ["exit_chain:brain_hit", 0, 0, false], ["exit_chain:brain_build", 0, 0, false]]);
   assert.equal((none[0].detail as { pick: boolean }).pick, false);
+  // 計画が前の晩の控えで並べた晩（今夜の控えが無い）: 組の名の MMDD は積んだ晩＝night を渡すと数が合う・渡さないと名が合わず 0
+  const older = brainQdRowsOf(withBuild, [oneLabelOf("A_SW", "0103")], s, { night: "2027-01-03" });
+  assert.deepEqual([older[0].value, older[0].n, (older[0].detail as { stackNight?: string }).stackNight], [1, 1, "2027-01-03"]);
+  assert.equal(brainQdRowsOf(withBuild, [oneLabelOf("A_SW", "0103")], s)[0].value, 0);
+  assert.equal((rows[0].detail as { stackNight?: string }).stackNight, undefined, "同じ晩の控えなら stackNight は書かない");
 });
 
 ok("控えの形の確かめ: 形が違う物は null・mode は on 以外を shadow に寄せる・壊れた予想の行を外す", () => {

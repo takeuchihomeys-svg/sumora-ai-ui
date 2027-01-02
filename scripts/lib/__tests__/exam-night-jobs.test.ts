@@ -304,7 +304,7 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
       "scripts/map-two-step-daily.ts": { sample: "map:promise:kept_true:two_step" },
       "scripts/exam-shadow-agree.ts": { sample: "exam_shadow_agree" },
       "scripts/audit-exam-takeuchi.ts": { sample: "exam_takeuchi:coverage" },
-      "scripts/exit-plan.ts": { sample: "exit_chain" },
+      "scripts/exit-plan.ts": { sample: "exit_chain:off" }, // 2027-01-02 W2（#2233）: 表の決まりの内の形（exit_chain:<中身>・scope all）
     };
     const undeclared = ms.map((s) => s.args[0]).filter((f) => !(f in MORNING_QD));
     t("#2225: 朝の段は全部、書く物差しか書かない訳を持つ（段を足したらここで決める）", undeclared.length === 0 && Object.keys(MORNING_QD).every((f) => ms.some((s) => s.args[0] === f)), undeclared);
