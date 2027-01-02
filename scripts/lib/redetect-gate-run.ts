@@ -17,9 +17,15 @@
 //   理由（統括役）: 済んだ行は柱の今・次・床・並べから全部外れる＝印だけでは再発した赤が柱の列に出ずにまた沈む。開き直した行は次の回から書き手が自分の開いた行として持つ。
 //   束の3本（決めの橋・弱い所・pillar-intake の束）は題に数と時刻が入る＝題の頭（記号を残して比べる）で済んだ行も照らす。pillar-intake は同じ柱の行だけ
 //   同じ晩の続き: 弱い所の束も開き直す側（統括役「済んだ束に止めた1行が付くだけだと、その分野が柱の列から外れて沈みます（KB 47a264e1）」）＝開き直すのは4本
+// 2027-01-02 16時台 統括役の答え（#2235 ア・「N回目の数え方: あなたの案でよい」「3回目からは「前に閉じた訳」を並べて、柱の子として一段上の根の行にまとめる候補として出す
+//   （自動で段は変えない）」）: 開き直す時に、同じ題の行（関所と同じ照らし方）の next_step を読み、また出た回数（同じ題の行の数 − 1 ＋ 再発の1行の数 ＋ 今回）と
+//   前に閉じた訳を1行の頭に書く（redetect-guard.ts の recurHeadOf・理解の書面もそこ）。3回目からは 土台の穴・柱 #P の子の根の行にまとめる候補・前に閉じた訳の並び。
+//   work_item_events の注にも回数（頭の「#2235 再発で開き直した」は変えない）。段・題・commits・kb_ids は今まで通り（段は todo に戻すだけ）。
+//   候補の一覧（loadRecurCandidates）は読むだけ（書かない）＝check-improve-flow --ledger が1行出す
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllRowsResult } from "./fetch-all-rows";
-import { insertGateOf, stopNoteOf, reopenNoteOf, mergeNoteOf, redoNoteOf, withHeadLine, redoneTonight, isReopenedDone, REDETECT_MERGE_MARK, REDETECT_STOP_MARK, type GuardRow, type StageRow, type InsertGateResult } from "./redetect-guard";
+import { insertGateOf, gateSameOf, stopNoteOf, reopenNoteOf, mergeNoteOf, redoNoteOf, withHeadLine, redoneTonight, isReopenedDone, recurTimesOf, closeReasonsOf, pillarViaOf, recurRootCandidatesOf, REDETECT_MERGE_MARK, REDETECT_STOP_MARK, RECUR_HOLE_MIN, RECUR_HOLE_MARK, type GuardRow, type StageRow, type InsertGateResult, type ParentInfo, type RecurCandidate, type RecurRow } from "./redetect-guard";
+export { recurLine } from "./redetect-guard";
 
 /** 柱の子を直に作る書き手（この名簿の外で柱の子を insert する書き手が増えたら試験が落ちる） */
 export const DIRECT_CHILD_WRITERS: ReadonlyArray<{ file: string; tool: string; reopenOnDone: boolean }> = [
@@ -40,15 +46,18 @@ export type GateCtx = {
   /** 試験で時刻を決める（無ければ呼んだ時の今） */
   nowMs?: number;
   error?: string;
-  counts: { create: number; merge: number; stop: number; reopen: number; redo: number };
-  /** 止めた・重ねた・開き直した行（id と先）＝書き手の1行の尾に出す */
-  log: Array<{ kind: Exclude<InsertGateResult["kind"], "create">; to: number }>;
+  /** hole＝開き直したうち、また出た回数が RECUR_HOLE_MIN 以上（土台の穴・根の行にまとめる候補）の数 */
+  counts: { create: number; merge: number; stop: number; reopen: number; redo: number; hole: number };
+  /** 止めた・重ねた・開き直した行（id と先・開き直しはまた出た回数 n）＝書き手の1行の尾に出す */
+  log: Array<{ kind: Exclude<InsertGateResult["kind"], "create">; to: number; n?: number }>;
+  /** 柱までの親（rows から1回だけ作る・開き直しの1行の柱） */
+  parents?: Map<number, ParentInfo>;
 };
 export function gateCtxOf(tool: string, opts: { reopenOnDone?: boolean; dry?: boolean; nowMs?: number } = {}): GateCtx {
   const w = DIRECT_CHILD_WRITERS.find((x) => x.tool === tool);
   return {
     tool, reopenOnDone: opts.reopenOnDone ?? w?.reopenOnDone ?? false, dry: !!opts.dry, rows: null, overrides: new Map(), skip: new Set(),
-    ...(opts.nowMs != null ? { nowMs: opts.nowMs } : {}), counts: { create: 0, merge: 0, stop: 0, reopen: 0, redo: 0 }, log: [],
+    ...(opts.nowMs != null ? { nowMs: opts.nowMs } : {}), counts: { create: 0, merge: 0, stop: 0, reopen: 0, redo: 0, hole: 0 }, log: [],
   };
 }
 const stampOf = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
@@ -79,32 +88,46 @@ async function appendLine(sb: SupabaseClient, id: number, line: string, onlyIf?:
 }
 const lastLineHas = (prev: string, mark: string) => (prev.split("\n").pop() ?? "").includes(mark);
 
+/** 柱までの親（ctx.rows から1回だけ作る） */
+function parentsOf(ctx: GateCtx): Map<number, ParentInfo> {
+  if (!ctx.parents) ctx.parents = new Map((ctx.rows ?? []).map((r) => [Number(r.id), { parent_id: r.parent_id ?? null, title: r.title ?? null }] as const));
+  return ctx.parents;
+}
+
 /**
  * 済んだ行を開き直す（測って閉じる書き手・統括役の選択 イ）: 段 todo・done_at 空・next_step の頭に再発の1行（頭が【線】なら線の次）。commits・kb_ids は触らない。
- * 1晩に1回まで（この晩にもう再発の1行があれば開き直さずに止めた1行）。段が済みでなくなっていた（誰かが先に開いた）時は重ねる。戻り値＝実際の結果
+ * 1晩に1回まで（この晩にもう再発の1行があれば開き直さずに止めた1行）。段が済みでなくなっていた（誰かが先に開いた）時は重ねる。戻り値＝実際の結果（開き直した時は n）
+ * 2027-01-02（#2235 ア）: same＝同じ題の行（関所と同じ照らし方・やめた行は入らない）。その next_step も1回で読み、また出た回数（＋今回）と前に閉じた訳を1行の頭に書く
  */
-async function redoDone(sb: SupabaseClient, ctx: GateCtx, done: GuardRow, redHead: string, nowMs: number): Promise<"redo" | "stop" | "merge" | "fail"> {
-  const { data, error } = await sb.from("work_items").select("id,stage,next_step,done_at").eq("id", done.id).range(0, 0);
-  if (error) return "fail";
-  const cur = ((data ?? [])[0] ?? null) as { stage?: string; next_step?: string | null; done_at?: string | null } | null;
-  if (!cur) return "fail";
+async function redoDone(sb: SupabaseClient, ctx: GateCtx, done: GuardRow, same: ReadonlyArray<GuardRow>, redHead: string, nowMs: number): Promise<{ kind: "redo" | "stop" | "merge" | "fail"; n?: number }> {
+  const ids = [...new Set([Number(done.id), ...same.map((r) => Number(r.id))])];
+  const { data, error } = await sb.from("work_items").select("id,stage,next_step,done_at").in("id", ids);
+  if (error) return { kind: "fail" };
+  const got = (data ?? []) as Array<{ id: number; stage?: string | null; next_step?: string | null; done_at?: string | null }>;
+  const cur = got.find((x) => Number(x.id) === Number(done.id)) ?? null;
+  if (!cur) return { kind: "fail" };
   const prev = cur.next_step ?? "";
   if (cur.stage !== "done") {
     if (!lastLineHas(prev, `${REDETECT_MERGE_MARK}（${ctx.tool}`)) await appendLine(sb, done.id, mergeNoteOf(stampOf(nowMs), ctx.tool));
-    return "merge";
+    return { kind: "merge" };
   }
   if (redoneTonight(prev, nowMs)) {
     if (!lastLineHas(prev, `${REDETECT_STOP_MARK}（${ctx.tool}`)) await appendLine(sb, done.id, stopNoteOf(stampOf(nowMs), ctx.tool, "この晩はもう開き直した＝1晩に1回まで"));
-    return "stop";
+    return { kind: "stop" };
   }
-  const line = redoNoteOf(stampOf(nowMs), ctx.tool, mmddOf(cur.done_at ?? done.done_at), redHead);
+  // また出た回数＝同じ題の行の数 − 1（関所の前の作り直し）＋ 再発の1行の数 ＋ 1（今回）・前に閉じた訳（新しい順）・根の行を立てる柱
+  const live = got.filter((x) => String(x.stage ?? "") !== "dropped");
+  const n = recurTimesOf(live.map((x) => ({ stage: String(x.stage ?? ""), next_step: x.next_step ?? null }))) + 1;
+  const reasons = closeReasonsOf(live.map((x) => ({ id: Number(x.id), next_step: x.next_step ?? null })));
+  const pillar = pillarViaOf(Number(done.id), parentsOf(ctx))?.pillar ?? null;
+  const line = redoNoteOf(stampOf(nowMs), ctx.tool, mmddOf(cur.done_at ?? done.done_at), redHead, { n, reasons, pillar });
   const iso = new Date(nowMs).toISOString();
   const { error: ue } = await sb.from("work_items").update({ stage: "todo", done_at: null, next_step: withHeadLine(prev, line), updated_at: iso } as never).eq("id", done.id).eq("stage", "done");
-  if (ue) return "fail";
-  await sb.from("work_item_events").insert({ item_id: done.id, from_stage: "done", to_stage: "todo", actor: ctx.tool, note: `#2235 再発で開き直した（同じ題の赤がまた出た）` } as never).then(() => undefined, () => undefined);
+  if (ue) return { kind: "fail" };
+  await sb.from("work_item_events").insert({ item_id: done.id, from_stage: "done", to_stage: "todo", actor: ctx.tool, note: `#2235 再発で開き直した（同じ題の赤がまた出た・また出た ${n}回目${n >= RECUR_HOLE_MIN ? `・${RECUR_HOLE_MARK}` : ""}）` } as never).then(() => undefined, () => undefined);
   const r = ctx.rows?.find((x) => x.id === done.id);
   if (r) { r.stage = "todo"; r.done_at = null; }
-  return "redo";
+  return { kind: "redo", n };
 }
 
 /**
@@ -129,20 +152,25 @@ export async function gateAllowsInsert(sb: SupabaseClient, ctx: GateCtx, next: {
   if (ctx.dry) { ctx.counts[g.kind]++; ctx.log.push({ kind: g.kind, to }); return false; }
   const ts = stampOf(nowMs);
   let kind: Exclude<InsertGateResult["kind"], "create"> = g.kind;
+  let recurN: number | undefined;
   if (g.kind === "merge") {
     await appendLine(sb, g.open.id, mergeNoteOf(ts, ctx.tool), (prev) => !lastLineHas(prev, `${REDETECT_MERGE_MARK}（${ctx.tool}`));
   } else if (g.kind === "redo") {
     const redHead = (next.why ?? "").split("\n")[0].trim().slice(0, 40);
-    const r = await redoDone(sb, ctx, g.done, redHead, nowMs);
-    if (r === "fail") { ctx.counts.create++; ctx.error = `#${g.done.id} を開き直せなかった＝作る`; return true; }
-    kind = r;
+    // 同じ題の行＝関所と同じ照らし方（この回で閉じる行 skip は入らない）。また出た回数と前に閉じた訳の材料（#2235 ア）
+    const sg = gateSameOf(next, { head: opts.head, parentId: opts.parentId });
+    const same = sg ? rows.filter((x) => sg.same(x)) : [g.done];
+    const r = await redoDone(sb, ctx, g.done, same, redHead, nowMs);
+    if (r.kind === "fail") { ctx.counts.create++; ctx.error = `#${g.done.id} を開き直せなかった＝作る`; return true; }
+    kind = r.kind;
+    if (r.kind === "redo") { recurN = r.n; if ((r.n ?? 0) >= RECUR_HOLE_MIN) ctx.counts.hole++; }
   } else if (g.kind === "reopen") {
     await appendLine(sb, g.done.id, reopenNoteOf(ts, ctx.tool, g.switchName), (prev) => !isReopenedDone({ stage: "done", next_step: prev }));
   } else {
     await appendLine(sb, g.done.id, stopNoteOf(ts, ctx.tool), (prev) => !lastLineHas(prev, `${REDETECT_STOP_MARK}（${ctx.tool}`));
   }
   ctx.counts[kind]++;
-  ctx.log.push({ kind, to });
+  ctx.log.push({ kind, to, ...(recurN != null ? { n: recurN } : {}) });
   return false;
 }
 
@@ -216,9 +244,33 @@ export function directChildInsertSites(src: string): Array<{ line: number; gated
   return out;
 }
 
-/** 書き手の1行の尾（止めた・重ねた数） */
+/** 書き手の1行の尾（止めた・重ねた数・開き直しはまた出た回数と 3回目からの数） */
 export function gateTail(ctx: GateCtx): string {
   const c = ctx.counts;
   if (!c.merge && !c.stop && !c.reopen && !c.redo && !ctx.error) return "";
-  return `・入口（#2235）: 重ねた ${c.merge}・止めた ${c.stop}・開いた扱い ${c.reopen}${c.redo ? `・再発で開き直した ${c.redo}` : ""}${ctx.log.length ? `（→#${ctx.log.slice(0, 6).map((x) => x.to).join("・#")}）` : ""}${ctx.error ? `・${ctx.error}` : ""}`;
+  const hole = c.hole ? `（うち${RECUR_HOLE_MIN}回目から＝土台の穴 ${c.hole}）` : "";
+  return `・入口（#2235）: 重ねた ${c.merge}・止めた ${c.stop}・開いた扱い ${c.reopen}${c.redo ? `・再発で開き直した ${c.redo}${hole}` : ""}${ctx.log.length ? `（→#${ctx.log.slice(0, 6).map((x) => (x.n != null ? `${x.to} ${x.n}回目` : String(x.to))).join("・#")}）` : ""}${ctx.error ? `・${ctx.error}` : ""}`;
+}
+
+/**
+ * 根の行にまとめる候補の読み（#2235 ア・読むだけ・書かない・段を変えない）: 題が prefix の行（改善の流れの詰まり・済んだ行も）と、再発の1行を持つ行（束の書き手）、
+ * それに柱までの親（4段まで）。数えと並べは recurRootCandidatesOf（純関数）。読めなければ list は null と訳
+ */
+export async function loadRecurCandidates(sb: SupabaseClient, prefix: string): Promise<{ list: RecurCandidate[] | null; error?: string }> {
+  const cols = "id,title,stage,parent_id,next_step,done_at";
+  const a = await fetchAllRowsResult<RecurRow>((x, y) => sb.from("work_items").select(cols).like("title", `${prefix}%`).neq("stage", "dropped").order("id").range(x, y) as never, { label: "また出た回数（題の行）", enabled: true });
+  if (a.error || !a.data) return { list: null, error: `台帳を読めない（${a.error?.message ?? "?"}）` };
+  const b = await fetchAllRowsResult<RecurRow>((x, y) => sb.from("work_items").select(cols).like("next_step", "%再発]%").neq("stage", "dropped").order("id").range(x, y) as never, { label: "また出た回数（再発の1行）", enabled: true });
+  if (b.error || !b.data) return { list: null, error: `台帳を読めない（${b.error?.message ?? "?"}）` };
+  const rows = [...new Map([...a.data, ...b.data].map((r) => [Number(r.id), r] as const)).values()];
+  const parents = new Map<number, ParentInfo>(rows.map((r) => [Number(r.id), { parent_id: r.parent_id ?? null, title: r.title ?? null }] as const));
+  let need = [...new Set(rows.map((r) => r.parent_id).filter((p): p is number => p != null && !parents.has(Number(p))).map(Number))];
+  for (let round = 0; round < 4 && need.length; round++) {
+    const { data, error } = await sb.from("work_items").select("id,parent_id,title").in("id", need);
+    if (error) return { list: null, error: `親の行を読めない（${error.message}）` };
+    const got = (data ?? []) as Array<{ id: number; parent_id: number | null; title: string | null }>;
+    for (const p of got) parents.set(Number(p.id), { parent_id: p.parent_id ?? null, title: p.title ?? null });
+    need = [...new Set(got.map((p) => p.parent_id).filter((p): p is number => p != null && !parents.has(Number(p))).map(Number))];
+  }
+  return { list: recurRootCandidatesOf(rows, parents) };
 }

@@ -49,7 +49,7 @@ import { matMissLegFacts } from "./lib/exam-matmiss-legs"; // 2026-12-27 作業�
 import { ledgerIdsOfRef, latestStampOf, blockerQuestionPairs, staleQuestionBlockers } from "./lib/owner-answer-flow"; // 2026-12-26 統括役（#1888・KB 79dca53b）: 答えた問いの台帳の行
 import { planFlowLedger, FLOW_LEDGER_PREFIX } from "./lib/flow-ledger-sync";
 import { closeNextStep } from "./lib/flow-ledger-sync"; // 2026-12-31 統括役: 閉じる時に前の next_step を消さない・別の1行
-import { gateCtxOf, gateAllowsInsert, gateTail } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 済んだ同じ題の出し直しを入口で止める・別の1行
+import { gateCtxOf, gateAllowsInsert, gateTail, loadRecurCandidates, recurLine } from "./lib/redetect-gate-run"; // 2027-01-01 作業員W1（#2235・統括役の選択 ア）: 済んだ同じ題の出し直しを入口で止める・別の1行
 import { outsidePillars, closedWithoutMeasure, closedWaiting, closedBeforeLine, intakeLine, type PillarLedgerRow } from "./lib/pillar-intake";
 import { LOOP_JUNCTIONS, type JunctionRow } from "./lib/loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b）: 自律の輪のつなぎ目
 import { BACKLOG_QUEUES, backlogDaysOf } from "./lib/backlog-queues"; // 2027-01-01 統括役（#2234・KB 2fc83c3a）: 放置の地図の数を行列ごとに分ける
@@ -1698,6 +1698,12 @@ if (process.argv[1]?.endsWith("check-improve-flow.ts")) {
       }
       if (!r) console.log("- 台帳: 読めなかったので入れていない");
       else if (r.gate) console.log(`- 台帳の入口${r.gate.replace(/^・入口/, "")}`);
+      // 2027-01-02 作業員W1（#2235 ア・統括役「3回目からは「前に閉じた訳」を並べて、柱の子として一段上の根の行にまとめる候補として出す（自動で段は変えない）」）:
+      //   開いた行のうち同じ題がまた出た回数が 3 以上の物を1行に出す（読むだけ・書かない）
+      if (r) {
+        const rc = await loadRecurCandidates(sb, FLOW_LEDGER_PREFIX).catch((e) => ({ list: null, error: e instanceof Error ? e.message : String(e) }));
+        console.log(recurLine(rc.list, rc.error));
+      }
       if (r) console.log(`- 台帳: 赤を新しく ${r.created.length}行${r.created.length ? `（${r.created.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}・緑に戻って閉じた ${r.closed.length}行${r.closed.length ? `（${r.closed.map((x) => `#${x.id} ${x.flowId}`).join("・")}）` : ""}${r.linked.length ? `・数を作る作業の行に結んだ ${r.linked.length}行（${r.linked.map((x) => `#${x.id} ← ${x.flowId}`).join("・")}）` : ""}`);
     }
   }).catch((e) => { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); });
