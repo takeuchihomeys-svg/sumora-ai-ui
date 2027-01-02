@@ -281,7 +281,7 @@ t("読む行: 回す外れなし＝外れは全部流す・回らない晩・前
 // つながり（#2225）: 係の組み方が外れの前の晩・今夜の晩・直した印を渡し、比べのファイルに次の晩へ回した外れを残す
 t("つながり: realmiss-table-run が lastMissIncluded（外れの部）・night・fixed（直した印の札）を渡し、比べに deferredMisses を残す", (() => {
   const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8");
-  return run.includes('lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay()') && run.includes('(r.kind === "miss" && (r.tags ?? []).includes(FIXED_TAG) ? { fixed: true } : {})') && run.includes("deferredMisses: plan?.missRot?.deferred ?? []") && run.includes("parts?: { guard?: string[]; miss?: string[] }");
+  return run.includes('lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay()') && run.includes('(r.kind === "miss" && (r.tags ?? []).includes(FIXED_TAG) ? { fixed: true } : {})') && run.includes("deferredMisses: plan?.missRot?.deferred ?? []") && run.includes("parts?: { guard?: string[]; miss?: string[]; added?: string[] }"); // 2027-01-02 W2（#2297）: 持ち越しは足した問題の部も読む
 })());
 
 console.log(`realmiss-plan ok ${n}`);

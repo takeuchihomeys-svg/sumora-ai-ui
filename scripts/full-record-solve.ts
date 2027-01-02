@@ -20,7 +20,7 @@ import {
   solveNightEnvOf, solvePairLineOf, solvePairOf, solveProviderOf, type SolveProvider,
   costPerTurnOf, examCostSamplesOf, planCostOf, readFullRecordSummary, readFullRecordTurns, readNowButtonActs, readSolveRows, routeAgreeMorningLine, withNowButtonActs,
   NOW_BUTTON_TURNS_FILE, type SolveTurnIn,
-  solveCapOf, solveCostPickOf, SOLVE_COST_MIN_ROWS, SOLVE_BOTH_DROP_JA, solveBothTurnsOf, solveEligible, solveKeyOf, solveMorningLine, latestSolvedOf, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
+  solveCapOf, solveCostPickOf, agreeOfRow, rowProviderOf, solveAgreeOf, solveTwoStageOn, solveM8Of, solveM8On, type SolveM8Problem, SOLVE_COST_MIN_ROWS, SOLVE_BOTH_DROP_JA, solveBothTurnsOf, solveEligible, solveKeyOf, solveMorningLine, latestSolvedOf, solveNightGuardOf, solvePlanFileOf, solvePlanOf, solveSummaryOf, upcomingNightKeyOf,
   readSolveTonightRuns, solvePartOf as solvePartNameOf, solveTonightKeysOf,
 } from "./lib/full-record-solve";
 
@@ -125,6 +125,13 @@ async function summarize(): Promise<void> {
     console.log(`  場面ごとの 返信か AIX か: ${sc.map(([k, v]) => `${k} ${v.route.pct ?? "—"}%（${v.n}）`).join(" ／ ")}`);
     console.log(`  版: ${s.refs.map((r) => `${r.ref} ${r.keys}番`).join("・")}｜解いた道: ${s.models.map((m) => `${m.model} ${m.keys}番`).join("・")}（DeepSeek で解いた数は本番の Claude の一致ではない）｜2択 ${s.twoChoice}番｜表に無い鍵 ${s.orphan}｜費用 $${s.usd.total}（1番 ${s.usd.perTurn == null ? "—" : `$${s.usd.perTurn}`}）`);
     console.log(`  学びに渡す名簿（当てる組だけ）: 外れの番 ${s.missKeys.length}・前の版より悪くなった番 ${s.worseKeys.length}`);
+    // 2027-01-02 作業員W2（#2247・決まり9）: 本番の見張りの two_stage_fulfilled で合いにした番の数（EXAM_SOLVE_TWO_STAGE=off で今までの数え）
+    const Lr = [...latestSolvedOf(rows.filter((r) => rowProviderOf(r) === PROVIDER)).values()];
+    const tsN = Lr.filter((r) => agreeOfRow(r).route === true && solveAgreeOf(r.gold, r.brain, { replyKind: r.replyKind, text: r.text, twoStage: false }).route === false).length;
+    console.log(`  2段の約束を果たした番（本番の見張りの two_stage_fulfilled・竹内さん 10/07）: ${solveTwoStageOn() ? `合いにした ${tsN}番` : "数えない（EXAM_SOLVE_TWO_STAGE=off）"}`);
+    // 2027-01-02 作業員W2（#2247）: 本番の見張りの M8 と同じ条件で数えなかった番（EXAM_SOLVE_M8=off で今までの数え）
+    const m8Rows = Lr.filter((r) => r.m8 === true), m8Na = m8Rows.filter((r) => agreeOfRow(r).route === null).length;
+    console.log(`  前の約束を果たすだけの押し（本番の見張りの M8・この番に文なし・結果の AIX・約束が会話にある）: 印 ${m8Rows.length}番${solveM8On() ? `・ブレインが返信の道で外れた ${m8Na}番を数えない` : "（EXAM_SOLVE_M8=off＝数える）"}`);
   }
   // 同じ番の送り先の比べ（両方の置き場の行を札で分けて読む・1つの数に混ぜない）
   const pair = solvePairLineOf(solvePairOf(readSolveRows(root, "deepseek").rows, readSolveRows(root, "openai").rows));
@@ -161,7 +168,12 @@ async function collect(): Promise<void> {
   const run = pr.run;
   if (rowProviderOfRun(run) !== PROVIDER) { console.error(`番の表の送り先（${rowProviderOfRun(run)}）と --provider（${PROVIDER}）が違う（混ぜない）`); process.exitCode = 2; return; }
   if (!existsSync(run.problemsFile)) { console.error(`問題の置き場が無い（${run.problemsFile}）`); process.exitCode = 2; return; }
-  const staff = new Map((JSON.parse(readFileSync(run.problemsFile, "utf8")) as Array<{ id: string; staffText?: string | null }>).map((p) => [p.id, p.staffText ?? null] as const));
+  const probs = JSON.parse(readFileSync(run.problemsFile, "utf8")) as Array<{ id: string } & SolveM8Problem>;
+  const staff = new Map(probs.map((p) => [p.id, p.staffText ?? null] as const));
+  // 2027-01-02 作業員W2（#2247・統括役 01/02 11時台）: 本番の見張りの M8 と同じ条件の番（問題の置き場の staffText・context・customer と正解の AIX の種類から・本文は行に入れない）
+  const goldKindOf = new Map(run.items.map((x) => [x.id, x.gold.route === "aix" ? x.gold.kind : null] as const));
+  const probOf = new Map(probs.map((p) => [p.id, p] as const));
+  const m8Of = (id: string) => solveM8Of(probOf.get(id) ?? null, goldKindOf.get(id) ?? null);
   // 2027-01-02 作業員W2（#2247 ②・統括役 01/01 22時台「正解に竹内さんの組（conductor_turn_vectors writer=takeuchi の actual.shape・番の鍵で結ぶ）」）:
   //   表の写し shapes-<晩>[-<part>].json（scripts/full-record-solve-shapes.ts が問題の会話だけ読み、お客様の束の最初の通で結んで書く）があれば番の鍵で引く＝ここは DB を読まない。
   //   写しが無い・読めない・--no-shape の時は結ばない（正解に組の欄を持たない＝今までの形）
@@ -192,7 +204,7 @@ async function collect(): Promise<void> {
   if (!blk.has) { try { const lf = arg("blocked-log") || join(root, "exam-queue", "results", `${run.label}.out.log`); if (existsSync(lf)) blk = solveBlockedOfLog(readFileSync(lf, "utf8")); } catch { blk = solveBlockedOf(null); } }
   const blockedOf = blk.has ? (id: string) => solveBlockedTagsOf(blk, id) : null;
   const { rows: existing } = readSolveRows(root, PROVIDER);
-  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null, goldShapeOf: gsr.shapes ? (it) => solveGoldShapeOf(it, gsr.shapes!) : null, matMissNamesOf: mm.named ? mm.names : null, blockedOf });
+  const out = solveRowsOf(run, results, { staffTextOf: (id) => staff.get(id) ?? null, usdOf: (id) => (Number.isFinite(Number(byTag[id]?.realUsd)) ? Math.round(Number(byTag[id]!.realUsd) * 10_000) / 10_000 : null), existing, nowIso: new Date().toISOString(), matMissOf: mm.has ? mm.of : null, goldShapeOf: gsr.shapes ? (it) => solveGoldShapeOf(it, gsr.shapes!) : null, matMissNamesOf: mm.named ? mm.names : null, blockedOf, m8Of });
   const models = [...new Set(out.rows.map((r) => r.model ?? "不明"))].join("・") || "—";
   const tmN = out.rows.filter((r) => r.brain && r.brain.tm !== undefined);
   const usd = Math.round(out.rows.reduce((a, r) => a + (Number(r.usd) || 0), 0) * 10_000) / 10_000;
@@ -220,8 +232,8 @@ async function collect(): Promise<void> {
     : `  止めた呼び出し（#1835・${blk.src === "json" ? `${run.label}.blocked.json` : `係の口のログ ${run.label}.out.log（レーンで結んだ）`}）: ${blk.total}回・問題 ${blProblems}/${run.items.length}${blk.unassigned ? `・⚠ 問題に当てられなかった ${blk.unassigned}回` : ""}＝行に名札（blocked）・止まった段に頼る物差しだけ数えない`);
   // もう書いた同じ回の行の印を揃える（#1698・統括役 08:1x「書き済みの34行は、控えを取ってから印だけ付け直す」・#1835 の名札も同じ）。新しい行は上で印が付いている
   const sf = SOLVES_FILE(root, PROVIDER);
-  if ((mm.has || blk.has) && existsSync(sf)) {
-    const rm = remarkSolveLines(readFileSync(sf, "utf8"), run, { ...(mm.has ? { matMiss: mm.of } : {}), ...(mm.named ? { matMissNames: mm.names } : {}), ...(blockedOf ? { blocked: blockedOf } : {}) });
+  if (existsSync(sf)) {
+    const rm = remarkSolveLines(readFileSync(sf, "utf8"), run, { ...(mm.has ? { matMiss: mm.of } : {}), ...(mm.named ? { matMissNames: mm.names } : {}), ...(blockedOf ? { blocked: blockedOf } : {}), m8: m8Of });
     if (!rm.changed) { if (rm.seen) console.log(`  書いた行の印はもう揃っている（${rm.seen}行）`); }
     else if (!flag("write")) console.log(`  書いた行の印の付け直し: ${rm.changed}/${rm.seen}行（見るだけ・書く時は --write）`);
     else {

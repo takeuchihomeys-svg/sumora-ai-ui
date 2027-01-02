@@ -36,7 +36,9 @@ import { nullGroupsOf, nullGroupsSourceLine, type NullGroup, type NullRow } from
 import { maskProblemScreening } from "./lib/exam-screening-mask";
 import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/exam-openai-spare";
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
-import { REALMISS_GATE_HOLD_CODE, tablePriorityArg, type RealmissGateCounts } from "./lib/realmiss-auto";
+import { nightLabelsOf, REALMISS_GATE_HOLD_CODE, tablePriorityArg, type RealmissGateCounts } from "./lib/realmiss-auto";
+import { carryOf, carryOn, type CarryPair, type CarryRec } from "./lib/realmiss-carry"; // 2027-01-02 W2（#2297）: 前の晩に消えた問の持ち越し
+import { partStopOf } from "./lib/realmiss-night"; // 2027-01-02 W2（#2297）: 持ち越しの上限の訳（統括役の 52fe61558 と同じ import の行を触らない）
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
 import { ownerStandardIndex, ownerStandardOn, type OwnerStdIndex } from "./lib/exam-owner-standard"; // 2026-12-30 W2（#1649）
 import { FIXED_TAG } from "./lib/realmiss-table"; // 2027-01-01 W2（#2225）: 直した印の外れは回さず先に流す
@@ -265,7 +267,7 @@ function planProblems(): PlanProblem[] {
   for (const r of addedRows()) { const s = specs.get(r.id)!; const m = meta[r.id]; const w = stageWhyOf({ accept: s.accept, mustNot: s.mustNot ?? [] }, m?.ai || m?.staff ? { ai: m.ai, staff: m.staff } : null); rows.push({ id: r.id, part: "added", scene: r.scene, draft: w.draft, why: w.why }); }
   return rows;
 }
-function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[]; miss?: string[] }; addedDeferred?: Array<{ id: string }> }> {
+function earlierPlans(day = nightDay()): Array<{ night: string; parts?: { guard?: string[]; miss?: string[]; added?: string[] }; addedDeferred?: Array<{ id: string }>; carry?: CarryRec }> {
   if (!existsSync(planDir())) return [];
   const me = `${day.replace(/-/g, "")}-plan.json`;
   return readdirSync(planDir()).filter((f) => /^\d{8}-plan\.json$/.test(f) && f < me).map((f) => readJson<PlanFile>(join(planDir(), f))).filter((p): p is PlanFile => !!p?.night);
@@ -285,13 +287,46 @@ function ratioNights(dir = RESULTS_DIR): RatioNightIn[] {
   } catch { return []; }
   return ratioNightsOf(notes, (label) => partDoneCount(label, dir), (ms) => nightDay(new Date(ms)));
 }
+/**
+ * 2027-01-02 W2（#2297・親 #2296・KB a8d62af4・統括役 01/02 11時台）: 前の晩に消えた問の持ち越し（決まりは scripts/lib/realmiss-carry.ts）。
+ *   前の晩＝一番新しい前の組み方の晩。比べ＝その晩の全部 on の組の比べのファイル（results/<on>.realmiss-compare.json・問ごとの訳）。無い時は
+ *   exam-cache/realmiss-uncomparable.json（全部 on の組の名が同じ時だけ・ids だけ＝訳なし・段の違いは数だけ）。どちらも無い＝比べていない＝丸ごと。
+ *   晩の控え（realmiss-night/<晩>.json）の lost は訳ごとの数だけ（id が無い）＝問を決めるのには使わない（どちらも uncomparableOf の同じ pairs から）。
+ *   組の名は晩の控え（realmiss-night/<晩>.json の labels）・無ければ rt-main|on-MMDD。上限＝その晩の組の控え（<label>.realmiss.json）の回のうち
+ *   上限で止まった／流さなかった回の問（組ごと）。残高切れの印＝組の口（係の out.log）の「Insufficient Balance」の行の数（並べて残すだけ）。止める: EXAM_REALMISS_CARRY=off
+ */
+function carryFromPrev(before: ReturnType<typeof earlierPlans>, tonight: ReadonlySet<string>): CarryRec | null {
+  if (!carryOn()) return null;
+  const prev = [...before].sort((x, y) => x.night.localeCompare(y.night)).pop();
+  if (!prev) return null;
+  let labels = nightLabelsOf(prev.night) as { main: string; on: string };
+  try { const r = readRealmissNight(examCacheRoot(), prev.night); if (r?.labels?.main && r.labels.on) labels = r.labels; } catch { /* 控えが読めない＝名の既定 */ }
+  const cmp = readJson<{ pairs?: CarryPair[] }>(compareFile(labels.on));
+  const unc = readJson<{ on?: string; ids?: string[]; stage?: number }>(join(examCacheRoot(), UNCOMPARABLE_FILE));
+  const capIdsOf = (label: string): Set<string> => {
+    const note = readJson<RunNote>(noteFile(label)); const log = queueLogOf(label); const out = new Set<string>();
+    for (const p of note?.parts ?? []) if (partStopOf(p, log ? partMarksOfLog(log, p.label) : null) === "cap") for (const id of p.ids ?? []) out.add(id);
+    return out;
+  };
+  const balanceOf = (label: string): number | null => { const log = queueLogOf(label); return log === null ? null : (log.match(/Insufficient Balance/g) ?? []).length; };
+  const mark = readJson<{ status?: string }>(join(examCacheRoot(), "realmiss-auto", `${prev.night}.json`));
+  return carryOf({
+    night: prev.night, planned: [...(prev.parts?.miss ?? []), ...(prev.parts?.added ?? []), ...(prev.parts?.guard ?? [])],
+    pairs: cmp?.pairs?.length ? cmp.pairs : null,
+    uncomparable: unc?.on === labels.on && Array.isArray(unc.ids) ? { ids: unc.ids, stage: Number(unc.stage) || 0 } : null,
+    wholeWhy: `比べのファイルが無い（関所で止めた・列から外した・流れていない）${mark?.status ? `・係の印 ${mark.status}` : ""}`,
+    prev: prev.carry ?? null, tonight, capIds: { main: capIdsOf(labels.main), on: capIdsOf(labels.on) }, balance: { main: balanceOf(labels.main), on: balanceOf(labels.on) },
+  });
+}
 function buildPlan(): PlanFile {
   const a = planArgs();
   const before = earlierPlans();
+  const problems = planProblems();
+  const carry = carryFromPrev(before, new Set(problems.map((x) => x.id)));
   // 2026-12-30 W2（#1918 (b)）: 上限は main 1 : 全部 on 比（前の3晩の外れの回の1問あたりの額の比の中ほど・無ければ 1.3）で分ける
   const onRatio = onCostRatioOf(ratioNights(), nightDay());
   // 2027-01-01 W2（#2225・統括役 01/01 18時台 ア）: 外れも場面ごとに回す（前の晩の外れの部で「入った最後の晩」・直した印と新しい外れは先に流す）
-  const p = planNight({ problems: planProblems(), capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before), onRatio, lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay() });
+  const p = planNight({ problems, carry, capUsd: a.capUsd, groups: a.groups, reps: a.reps, lastIncluded: lastIncludedOf(before), deferAdded: a.deferAdded, prevAddedDeferred: prevAddedDeferredOf(before), onRatio, lastMissIncluded: lastIncludedOf(before, "miss"), night: nightDay() });
   return { ...p, night: nightDay(), at: new Date().toISOString(), head: head(), args: planArgsText(a) };
 }
 /**
