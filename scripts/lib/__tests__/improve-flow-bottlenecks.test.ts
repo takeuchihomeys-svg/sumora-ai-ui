@@ -2564,6 +2564,14 @@ t("地図の案と柱4 の子: 浮いた案 0・7日動かない子 0＝緑・�
   assert.equal(sc.state, "bad"); assert.ok(sc.why.includes("7日動かない柱4 の子 2") && sc.why.includes("#658 作業員W2 40日") && sc.why.includes("#1762 時刻なし"), sc.why);
   assert.equal(sc.ledgerItem, 2006);
   assert.equal(st({ ...green, mapPillar: { ...base, children: { ...base.children, all: 0, open: 0, closed: 0, done: 0 } } }, C).state, "unknown", "子が無い");
+  // 2027-01-02 作業員W1（#2235）: 動いていない地図の穴の行は、段を変えず訳の後ろに日数付きで出す（穴のまま・行だけ・新しい行は作らない）
+  const idle = [{ id: 701, owner: "作業員W1", days: 38 }, { id: 704, owner: null, days: 38 }, { id: 642, owner: null, days: null }, { id: 708, owner: null, days: 30 }, { id: 709, owner: null, days: 30 }];
+  const gi2 = st({ ...green, mapPillar: { ...base, idleHoles: idle } }, C);
+  assert.equal(gi2.state, "ok", "柱4 の子が動いていれば緑のまま（段は変えない）");
+  assert.ok(gi2.why.includes("地図の穴の行で動いていない todo 5（#701 38日・#704 38日・#642 時刻なし・#708 30日 ほか1本）＝穴のまま・行だけ") && gi2.why.includes("新しい行は作らない"), gi2.why);
+  const sc2 = st({ ...green, mapPillar: { ...base, children: stale, idleHoles: idle.slice(0, 1) } }, C);
+  assert.equal(sc2.state, "bad"); assert.ok(sc2.why.includes("#658 作業員W2 40日") && sc2.why.includes("動いていない todo 1（#701 38日）"), sc2.why);
+  assert.ok(!st({ ...green, mapPillar: { ...base, idleHoles: [] } }, C).why.includes("地図の穴の行"), "0本なら出さない");
   for (const k of [I, C]) {
     assert.equal(st({ ...green, mapPillar: null }, k).state, "bad", `${k}: 台帳が読めない`);
     assert.equal(st({ ...green, mapPillar: undefined }, k).state, "unknown", `${k}: 読んでいない`);

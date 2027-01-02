@@ -387,6 +387,52 @@ t("採った証拠が先頭・ほかに当たった証拠も順に残す（#906:
   assert.deepEqual(p.evidence.slice(0, 2).map((e) => e.type), ["redetect_done", "bundle_parent"]);
 });
 
+t("地図の穴の行（01/02 夜 統括役の分け）: 証拠 0＝根の行の表に当たる葉は根の行へ束ねる・根の行そのものは残す・先が済めば次の証拠へ", () => {
+  // 題の葉の鍵は作った値（形だけ本番と同じ: 根の metric＋/dim=値）。#701・#1966 は根の行の表の番号
+  const equip = (f: string) => `地図の穴: pickup:understand/kind=equip/field=${f}`;
+  const rows = [
+    row({ id: 1846, title: "束: 「地図の穴」9 本（柱 #1778 の分）", parent_id: 1778, created_at: at("12-26T16:37") }),
+    row({ id: 1854, title: "束: 「地図の穴」10 本（柱 #1779 の分）", parent_id: 1779, created_at: at("12-26T16:37") }),
+    row({ id: 701, title: equip("aa"), parent_id: 1846, created_at: at("11-25T06:43") }),
+    row({ id: 702, title: equip("bb"), parent_id: 1846, created_at: at("11-25T06:43") }),
+    row({ id: 1966, stage: "testing", title: "駅の進みの根の行（作った文）", created_at: at("12-28T09:00") }),
+    row({ id: 704, title: "地図の穴: route:progress_60d/station=st1", parent_id: 1854, created_at: at("11-25T06:43") }),
+  ];
+  const c = ctxOf(rows);
+  const p701 = planOf(701, c);
+  assert.deepEqual([p701.action, p701.target, p701.basis], ["keep", null, "map_hole_root"], "根の行は止まった束へ入れず残す");
+  assert.deepEqual(p701.evidence.slice(0, 2).map((e) => e.type), ["map_hole_root", "bundle_parent"], "束の中の証拠も並びに残す");
+  const p702 = planOf(702, c);
+  assert.deepEqual([p702.action, p702.target, p702.basis, p702.certainty, p702.authority], ["bundle", 701, "map_hole_root", "仮説", "reversible_only"],
+    "統括役の分けは竹内さんの決めでない＝仮説・戻せる手だけ");
+  const p704 = planOf(704, c);
+  assert.deepEqual([p704.action, p704.target, p704.basis], ["bundle", 1966, "map_hole_root"]);
+  const c2 = ctxOf(rows.map((r) => (r.id === 1966 ? { ...r, stage: "done" } : r)));
+  assert.deepEqual([planOf(704, c2).action, planOf(704, c2).target, planOf(704, c2).basis], ["bundle", 1854, "bundle_parent"], "根の行が済んだら使わない");
+  const other = planOf(705, ctxOf([...rows, row({ id: 705, title: "地図の穴: situation:match/scene=made", parent_id: 1854 })]));
+  assert.notEqual(other.basis, "map_hole_root", "表に無い葉は証拠 0 を使わない");
+});
+
+t("地図の穴の行は やめる を採らない（やめると次の朝に同じ鍵の行が立つ）・やめるの証拠は並びに残す・地図の穴でない行は今まで通りやめる", () => {
+  const done = (id: number, title: string) => row({ id, stage: "done", title, created_at: at("11-20T06:45"), done_at: at("11-22T06:45") });
+  const rows = [
+    row({ id: 1854, title: "束: 「地図の穴」10 本（柱 #1779 の分）", parent_id: 1779, created_at: at("12-26T16:37") }),
+    row({ id: 730, title: "地図の穴: situation:match/scene=made", parent_id: 1854, created_at: at("12-02T06:45") }), done(600, "地図の穴: situation:match/scene=made"),
+    row({ id: 731, title: "作った文の行", parent_id: 1854, created_at: at("12-02T06:45") }), done(601, "作った文の行"),
+    row({ id: 732, title: "地図の穴: situation:match/scene=made2", parent_id: null, created_at: at("12-02T06:45") }), done(602, "地図の穴: situation:match/scene=made2"),
+  ];
+  const c = ctxOf(rows);
+  const p730 = planOf(730, c);
+  assert.deepEqual([p730.action, p730.target, p730.basis], ["bundle", 1854, "bundle_parent"], "やめるを飛ばして次の証拠へ");
+  assert.deepEqual(p730.evidence.slice(0, 2).map((e) => `${e.type}:${e.ref}`), ["bundle_parent:#1854", "redetect_done:#600"]);
+  assert.match(p730.reason, /地図の穴の行はやめない.*redetect_done は採らない/);
+  const p731 = planOf(731, c);
+  assert.deepEqual([p731.action, p731.target, p731.basis], ["drop", 601, "redetect_done"], "地図の穴でない行は今まで通り");
+  const p732 = planOf(732, c);
+  assert.deepEqual([p732.action, p732.basis], ["ask", "none"], "やめるしか無ければ 聞く（材料なし）");
+  assert.ok(p732.evidence.some((e) => e.type === "redetect_done" && e.ref === "#602"));
+});
+
 t("自己点検: 悪い入力を止める（語の重なりの線・題の無い行・親の無い行）", () => {
   assert.deepEqual(overlapHits([{ q: "内覧" }], (x) => x.q, ["内覧", "申込"]), [], "語1つは当たりにしない");
   const p = planOf(1, ctxOf([row({ id: 1, title: null, parent_id: null })]));

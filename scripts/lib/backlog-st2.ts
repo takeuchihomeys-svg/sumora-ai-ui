@@ -11,6 +11,9 @@
 //      動ける範囲は closeAuthority（名簿の ledger の actOn）をそのまま使う＝この係で線を引き直さない
 //   ④ 言い直し: 第2の竹内が決定論の証拠だけで閉じ方を見立て、確かさが統括役の一人で動ける範囲を決める。分からない物と仮説のやめるは週1の選択式（#2227）へ問いの下書きにする
 // 証拠の順（先に当たった物を採る）:
+//   0 map_hole_root 地図の穴の行（題「地図の穴: <葉の鍵>」）で、葉の鍵が根の行の表（ST2_MAP_HOLE_ROOTS・統括役 01/02 の分け）に当たる → 根の行へ束ねる（根の行そのものは残す）
+//     2027-01-02 作業員W1（統括役「「地図の穴」の行は、毎日の数が見張っていても、やめると次の朝に新しい行が立つ＝やめるでなく根の行へまとめる」）:
+//     地図の穴の行は やめる を採らない（1〜3 のやめるは証拠の並びに残し、見立ては次の証拠へ）。地図の点検（mapDaily）は行の無い穴に毎朝行を足すので、やめると同じ鍵の行が立つ
 //   1 kb_retired   行が指す竹内さんの決め（kb_ids・題の「KB xxxxxxxx」）が全部退役 → やめる（上書き済み）
 //   2 redetect_done 同じ題の行がこの行を作る前に済んでいる → やめる（済んだ行の出し直し）
 //   3 switch_*     題のスイッチ名: 台帳で on/済み → やめる（前提が古い）／やめた → やめる／開いた行 → 束ねる（その行で進める）
@@ -30,6 +33,7 @@
 import { closeAuthority, st2CertaintyOf, st2ConfidenceOf, auditSampleOf, BACKLOG_QUEUES, type CloseAction, type CloseAuthority, type St2Certainty, type St2Evidence } from "./backlog-queues";
 import { askKeywordsOf, overlapScore, ASK_STOPWORDS } from "./ask-second-takeuchi";
 import { isOwnerRequestRow } from "./stall-detectors";
+import { HOLE_TITLE_HEAD, leafKeyOfTitle } from "./weak-leaf-ledger";
 
 const D = 86_400_000;
 const msOf = (s: string | null | undefined) => { const v = s ? Date.parse(s) : NaN; return Number.isFinite(v) ? v : null; };
@@ -57,6 +61,11 @@ export const ST2_HOLD_ACT_KB: ReadonlyArray<string> = ["e5927f92", "09fb006e"];
 export const ST2_MISS_PER = 5;
 /** 「同じ型は束ねる」の竹内さんの決め（束ねる見立ての段はこの行の今の段を読む） */
 export const ST2_BUNDLE_RULE_KB = "e237c114";
+/** 地図の穴の行の根の行（統括役 01/02 の分け「駅の進みは #1966、設備の欄は #701 へ #702 を」）。葉の鍵の頭 → 束ねる先。先が済み・やめた時は使わない */
+export const ST2_MAP_HOLE_ROOTS: ReadonlyArray<{ head: string; target: number; why: string }> = [
+  { head: "route:progress_60d/station=", target: 1966, why: "駅の進み（結果の数・直す手は駅の読みと一手の側）" },
+  { head: "pickup:understand/kind=equip/", target: 701, why: "設備の欄が無い（同じ型・一番多い葉）" },
+];
 /** 台帳の行で語の重なりに効かない語（どの行にも出る） */
 export const ST2_LEDGER_STOPWORDS: ReadonlySet<string> = new Set([...ASK_STOPWORDS, "返信", "確認", "番", "行", "欠け", "穴", "直し", "直す", "数え", "本番", "試験"]);
 
@@ -91,7 +100,7 @@ export type St2Ctx = {
 
 export type St2EvidenceType =
   | "kb_retired" | "redetect_done" | "switch_closed" | "switch_dropped" | "switch_open" | "bundle_parent" | "bundle_match" | "same_head"
-  | "kb_current" | "redetect_dropped" | "records" | "switch_absent" | "none" | "thoughts" | "track" | "miss_root";
+  | "kb_current" | "redetect_dropped" | "records" | "switch_absent" | "none" | "thoughts" | "track" | "miss_root" | "map_hole_root";
 export type St2EvidenceItem = { type: St2EvidenceType; ref: string };
 export type St2PlanRow = {
   id: number; parent_id: number | null; ageDays: number;
@@ -194,6 +203,16 @@ export function st2LedgerPlanRow(r: St2LedgerRow, ctx: St2Ctx, idx?: { bundles: 
   const parent = r.parent_id != null ? byId.get(r.parent_id) : undefined;
   const picks: Pick1[] = [];
 
+  // 0 地図の穴の行の根（2027-01-02 W1・統括役の分け）: 根の行の表に当たる葉は根の行へ束ねる（根の行そのものは残す＝ここへ束ねる）
+  const isHoleRow = title.startsWith(HOLE_TITLE_HEAD);
+  const holeLeaf = isHoleRow ? leafKeyOfTitle(title) : null;
+  const holeRoot = holeLeaf ? ST2_MAP_HOLE_ROOTS.find((x) => holeLeaf.startsWith(x.head)) : undefined;
+  if (holeRoot) {
+    const tgt = byId.get(holeRoot.target);
+    if (holeRoot.target === r.id) picks.push({ action: "keep", target: null, reason: `地図の穴の根の行（${holeRoot.why}・同じ型の穴の行をここへ束ねる）`, basis: "map_hole_root", direct: true, kb: [] });
+    else if (tgt && WORKING_STAGES.has(tgt.stage)) picks.push({ action: "bundle", target: tgt.id, reason: `地図の穴の根の行 #${tgt.id}（${holeRoot.why}）へ束ねる（やめると次の朝に同じ鍵の行が立つ）`, basis: "map_hole_root", direct: true, kb: [] });
+  }
+
   // 1 上書き済みの決め
   const kbKnown = kbRefs.map((k) => ({ k, v: kbOf(k) })).filter((x) => x.v);
   if (kbKnown.length && kbKnown.every((x) => !x.v!.current)) {
@@ -262,9 +281,12 @@ export function st2LedgerPlanRow(r: St2LedgerRow, ctx: St2Ctx, idx?: { bundles: 
   for (const x of th) evidence.push({ type: "thoughts", ref: id8Of(x.row.id) });
   if (tr.length) evidence.push({ type: "track", ref: `当たり ${tr.filter((x) => x.row.hit).length}・外れ ${tr.filter((x) => !x.row.hit).length}（${tr.slice(0, 3).map((x) => id8Of(x.row.id)).join("・")}）` });
 
-  const chosen: Pick1 = picks[0] ?? { action: "ask", target: null, reason: "材料なし（決め・前例・考え・台帳のどれも当たらない）", basis: "none", direct: false, kb: [] };
+  // 地図の穴の行は やめる を採らない（やめると次の朝の地図の点検が同じ鍵の行を立てる・2027-01-02 W1）。やめるの証拠は証拠の並びに残す
+  const dropsSkipped = isHoleRow ? picks.filter((p) => p.action === "drop") : [];
+  const base: Pick1 = picks.find((p) => !dropsSkipped.includes(p)) ?? { action: "ask", target: null, reason: "材料なし（決め・前例・考え・台帳のどれも当たらない）", basis: "none", direct: false, kb: [] };
+  const chosen: Pick1 = dropsSkipped.length ? { ...base, reason: `${base.reason}（地図の穴の行はやめない: やめると次の朝に同じ鍵の行が立つ・やめるの証拠 ${dropsSkipped.map((p) => p.basis).join("・")} は採らない）` } : base;
   // 採った証拠を先頭に、ほかに当たった証拠を順に（統括役が訳を読めるように全部残す）
-  evidence.unshift(...[chosen, ...picks.slice(1)].map((p) => ({ type: p.basis, ref: p.target != null ? `#${p.target}` : p.kb.join("・") || "-" })));
+  evidence.unshift(...[chosen, ...picks.filter((p) => p !== base)].map((p) => ({ type: p.basis, ref: p.target != null ? `#${p.target}` : p.kb.join("・") || "-" })));
   const miss = ctx.missOf?.(r) ?? { n: 0, refs: [] };
   if (miss.n > 0) evidence.push({ type: "miss_root", ref: `${miss.n}件（${miss.refs.slice(0, 3).join("・")}）` });
   const rank = Math.round(ctx.rankOf?.(r) ?? 0);

@@ -84,6 +84,26 @@ t("根3: 柱なしは 聞く のまま", shadowClassOf(plan(31, { action: "ask",
 t("根3: スイッチ名が無い（switch_absent）は 聞く のまま", shadowClassOf(plan(13, { action: "ask", basis: "switch_absent" }), PIL, byId).cls === "聞く");
 t("表が無ければ v1 と同じ", shadowClassOf(plan(13, { action: "ask", basis: "none" }), PIL).rule === "v1");
 
+console.log("分け v2（根4 地図の穴はやめない・01/02 夜 統括役）");
+// 地図の穴の行（題「地図の穴: 」）: 51＝止まった束 10 の中（柱 1 は作り中）・52＝親なし・53＝済んだ柱 2 の子
+const byIdH = new Map<number, ShadowCtxRow>([...ctxRows,
+  { id: 51, title: "地図の穴: situation:match/scene=つくった場面", parent_id: 10, stage: "todo", progress_at: null },
+  { id: 52, title: "地図の穴: situation:match/scene=つくった場面の二", parent_id: null, stage: "todo", progress_at: null },
+  { id: 53, title: "地図の穴: situation:match/scene=つくった場面の三", parent_id: 2, stage: "todo", progress_at: null },
+].map((r) => [r.id, r]));
+const g41 = shadowClassOf(plan(51, { action: "drop", target: 5, basis: "switch_dropped" }), PIL, byIdH);
+t("根4: 地図の穴の行のやめる → 生きている柱へまとめる", g41.cls === "まとめる" && g41.target === 1 && g41.rule === "根4 地図の穴はやめない" && g41.why.includes("同じ鍵の行が立つ"), JSON.stringify(g41));
+const g42 = shadowClassOf(plan(52, { action: "keep", basis: "records" }), NONE, byIdH);
+t("根4: 効き目なしの残す（v1 でやめる）も、柱が無ければ 聞く", g42.cls === "聞く" && g42.target === null && g42.rule === "根4 地図の穴はやめない", JSON.stringify(g42));
+const g43 = shadowClassOf(plan(53, { action: "drop", target: 5, basis: "kb_retired" }), PIL, byIdH);
+t("根4: 柱が済んでいれば 聞く（済んだ柱へはまとめない）", g43.cls === "聞く" && g43.target === null && g43.rule === "根4 地図の穴はやめない", JSON.stringify(g43));
+const g44 = shadowClassOf(plan(51, { action: "drop", target: 5, basis: "redetect_done" }), PIL, byIdH);
+t("根1 が先に当たる物は根1 のまま（根4 は やめる に残った物だけ）", g44.rule === "根1 閉じた後にまた出た" && g44.target === 1, JSON.stringify(g44));
+t("地図の穴でない行のやめるはそのまま", shadowClassOf(plan(13, { action: "drop", target: 5, basis: "switch_dropped" }), PIL, byIdH).cls === "やめる");
+const g45 = shadowClassOf(plan(51, { action: "bundle", target: 1966, basis: "map_hole_root" }), PIL, byIdH);
+t("地図の穴の行のまとめる（根の行へ）は触らない", g45.cls === "まとめる" && g45.target === 1966 && g45.rule === "v1", JSON.stringify(g45));
+t("表が無ければ 根4 も当てない（v1 のまま）", shadowClassOf(plan(51, { action: "drop", target: 5, basis: "switch_dropped" }), PIL).cls === "やめる");
+
 console.log("一覧の並びと上限・数え");
 const rows = [plan(13, { ageDays: 30 }), plan(11, { ageDays: 40, action: "bundle", target: 10, basis: "bundle_parent" }), plan(12, { ageDays: 40, action: "bundle", target: 10, basis: "bundle_parent" }),
   plan(14, { ageDays: 10, action: "drop", target: 5, basis: "redetect_done" }), plan(31, { ageDays: 50, ownerRequest: true }), plan(15, { ageDays: 35, action: "ask", basis: "none" })];

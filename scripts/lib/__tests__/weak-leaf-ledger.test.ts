@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isLeafKey, leafKeyOfTitle, holeLeafBackfill, holeLeafBackfillSql, weakLeafOwnerOf, weakLeafRowsOf, leafCoveredByOpen, weakLeafMorningLine, WEAK_LEAF_TITLE_HEAD, HOLE_TITLE_HEAD, mapHoleLedgerClose, mapHoleCloseOn, MAP_HOLE_CLOSE_MIN_AGE_DAYS, type HoleOpenRow, type HoleTree } from "../weak-leaf-ledger";
+import { isLeafKey, leafKeyOfTitle, holeLeafBackfill, holeLeafBackfillSql, weakLeafOwnerOf, weakLeafRowsOf, leafCoveredByOpen, weakLeafMorningLine, WEAK_LEAF_TITLE_HEAD, HOLE_TITLE_HEAD, mapHoleLedgerClose, mapHoleCloseOn, MAP_HOLE_CLOSE_MIN_AGE_DAYS, idleHoleRowsOf, type HoleOpenRow, type HoleTree } from "../weak-leaf-ledger";
 import { rankLeaves, holesOf, HOLE_MISSES, type MapNode, type ForecastItem } from "../../../app/lib/metric-map";
 import { AUTO_GAP_CLOSE_RE } from "../pattern-book"; // 2026-12-31 統括役（#2162）: done の文が4点の門の「点検が自分で閉じた印」に当たる
 import { DROP_REASON_RE } from "../stall-detectors";
@@ -204,5 +204,29 @@ t("朝の1行", () => {
     assert.ok(mms.includes("fresh: built || prev.day === day") && mms.includes("...weak.map((w) => w.key)") && mms.includes("return { lines, fix, qd, holes, weakLeaves, holeTrees };"));
   });
 }
+
+// 2027-01-02 作業員W1（#2235）: 動いていない地図の穴の行（流れの点検の地図の行に「穴のまま・行だけ」と出す物）
+t("動いていない地図の穴の行: todo で progress_at が空か14日より古い物だけ・日数の多い順・段が todo でない行と地図の穴でない行は出さない", () => {
+  const NOW = Date.parse("2027-01-02T11:00:00.000Z");
+  const ago = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
+  const rows = [
+    { id: 701, title: HOLES[0].title, stage: "todo", owner: "作業員W1", progress_at: null, created_at: ago(38) },
+    { id: 704, title: HOLES[2].title, stage: "todo", owner: null, progress_at: ago(20), created_at: ago(38) },
+    { id: 721, title: HOLES[1].title, stage: "todo", owner: null, progress_at: ago(3), created_at: ago(38) },
+    { id: 911, title: HOLES[3].title, stage: "building", owner: null, progress_at: null, created_at: ago(38) },
+    { id: 990, title: HOLES[6].title, stage: "todo", owner: null, progress_at: null, created_at: ago(38) },
+    { id: 642, title: HOLES[4].title, stage: "todo", owner: null, progress_at: null, created_at: null },
+    { id: 900, title: HOLES[5].title, stage: "todo", owner: null, progress_at: null, created_at: ago(0.2) },
+  ];
+  assert.deepEqual(idleHoleRowsOf(rows, NOW), [
+    { id: 701, owner: "作業員W1", days: 38 },
+    { id: 704, owner: null, days: 20 },
+    { id: 900, owner: null, days: 0 },
+    { id: 642, owner: null, days: null },
+  ], "14日以内に進んだ #721・作り中の #911・地図の穴でない #990 は出さない／作ったばかりの行も進んでいなければ出す（0日）／時刻が読めない行は日数 null");
+  assert.deepEqual(idleHoleRowsOf([], NOW), []);
+  const flow = readFileSync(join(__dirname, "..", "..", "check-improve-flow.ts"), "utf8");
+  assert.ok(flow.includes("idleHoles: idleHoleRowsOf(rows, nowMs)") && flow.includes('import { idleHoleRowsOf } from "./lib/weak-leaf-ledger"'), "配線: 柱の読みの1回の行から数える（DB を2回読まない）");
+});
 
 console.log(`weak-leaf-ledger ok ${n}`);
