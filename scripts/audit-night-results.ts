@@ -20,7 +20,7 @@ import { cmdPairsOf, pairVerdictOf, cmdPairsOn, cmdPairSkipCounts, pairKeyOf, CM
 import type { RowLite } from "./lib/exam-conductor-core";
 import { STAGED_SWITCHES } from "../app/lib/switch-stage";
 import { switchDutyOf, dutyGateMode, dutyGateDecision, loadDutyBaseline, DUTY_BASELINE_FILE } from "./lib/switch-duty-gate";
-import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
+import { SWITCH_TARGET_MARK, rowMarksOf } from "./lib/exam-snapshot-need";
 import { OWN_ROWS } from "../app/lib/conductor-ownership";
 import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
 import { MARK_EXEMPT } from "./audit-switch-marks";
@@ -96,7 +96,8 @@ const readRows = (p: string): ProbRow[] => {
   const out: ProbRow[] = [];
   for (const line of readFileSync(p, "utf8").split(/\r?\n/)) {
     if (!line.trim()) continue;
-    try { const x = JSON.parse(line) as { id: string; score?: { pass?: boolean }; brain?: { material_marks?: Record<string, unknown> }; error?: unknown }; out.push({ id: x.id, pass: !!x.score?.pass, marks: x.brain?.material_marks ?? null, ...(x.error ? { err: true } : {}) }); } catch { /* 壊れた行は飛ばす */ }
+    // 2027-01-02 作業員W2（#2253 Q4）: 印はブレインの段・下書き・書き手の印を合わせて読む（rowMarksOf・旧は brain.material_marks だけ＝書き手の部品の印が届かなかった）
+    try { const x = JSON.parse(line) as { id: string; score?: { pass?: boolean }; brain?: { material_marks?: Record<string, unknown> }; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null; error?: unknown }; out.push({ id: x.id, pass: !!x.score?.pass, marks: rowMarksOf(x), ...(x.error ? { err: true } : {}) }); } catch { /* 壊れた行は飛ばす */ }
   }
   return out;
 };
@@ -162,7 +163,7 @@ const readRows = (p: string): ProbRow[] => {
   }
   groups.sort((a, b) => a.at.localeCompare(b.at));
   console.log(`### 前の ${hours}時間の試験の組（${groups.length}組・ブレインの試験だけ${cmdPairStat ? `・うち作業員の対 ${cmdPairStat.read}組` : `・作業員の対は読まない（${CMD_PAIRS_SWITCH}=off）`}）`);
-  for (const g of groups) console.log(`${g.guardWorse?.length ? "  ⚠ 守りが悪くなった " + g.guardWorse.join(",") + "（次の行の組）\n" : ""}- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
+  for (const g of groups) console.log(`${g.offMarked?.length ? "  ⚠ on の時だけ立つ印が off の側に立った " + g.offMarked.slice(0, 8).join(",") + "（次の行の組・印の作りの外れ＝効いた問題は当てにならない・#2253 Q4）\n" : ""}${g.guardWorse?.length ? "  ⚠ 守りが悪くなった " + g.guardWorse.join(",") + "（次の行の組）\n" : ""}- ${g.label}［${g.switch}${g.onSwitches.length > 1 ? `＋${g.onSwitches.length - 1}` : ""}${g.claude ? "・Claude" : ""}］${g.kind}・効いた ${g.effect.join(",") || "—"}・印の届いた ${g.reached.length}問・守り 合格 ${g.guardsPass.length}／不合格 ${g.guardsFail.join(",") || "0"}${g.worse.length ? `・悪化 ${g.worse.join(",")}` : ""}${g.worseFlaky.length ? `・揺れ（判断に使わない） ${g.worseFlaky.join(",")}` : ""}`);
   if (skipped.length) console.log(`  （読まない組 ${skipped.length}: ${skipped.slice(0, 8).join("・")}）`);
   // 2026-12-24 #1640（KB 2cea51db）: 竹内さんの基準の1行と、参考に回した問題（組ごと・id だけ）
   const refG = groups.filter((g) => (g.worseRef?.length ?? 0) + (g.effectRef?.length ?? 0) + (g.guardWorseRef?.length ?? 0) > 0);

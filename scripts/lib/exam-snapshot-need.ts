@@ -179,6 +179,12 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
   COMPANY_FACT_VIEWING_AREA: "company_fact:viewing_area", // 2026-12-02 作業員A（会社の事実が材料に出た番の印 company_fact:<id>・f0c86c712）
   COMPANY_FACT_WHERE_AGENCY: "company_fact:other_company_viewing", // 2026-12-02 作業員A（広げた網で他社の内覧の事実が材料に出た番）
   BRAIN_DEMOTE_ANSWERABLE_DIRECT: "answerable_direct_fired", // 2026-11-28 届いた＝決め打ちが動いた番（食い違った番だけの demote_answerable_direct は差の印・11/27 の晩は印0で届いたか分からなかった）
+  // 2027-01-02 作業員W2（#2253 Q4・統括役の決め イ）: 印なしだけが欠けの部品の印。on の時だけ立つ（off では立たない・app/lib/switch-acted-marks の表と two-stage）
+  TURN_ELAPSED_TWO_CHOICE: "turn_elapsed_line", APPLY_READINESS_WIDE: "apply_readiness_wide", MATERIAL_PRIORITY: "material_priority_moved",
+  BRAIN_READ_CANDIDATES: "read_candidates_on", TIMELINE_VIEWING_HOLD: "timeline_viewing_hold", BROUGHT_SCREENING_NO_PROMISE: "brought_screening_no_promise",
+  CONTRACT_TERMS_PARKING_REQUEST: "contract_terms_parking", BRAIN_OWNER_BOOK_ONLY_BASE: "owner_book_only_base", VIEWING_NO_VIEW_ONE_PROPERTY_APPLY: "viewing_no_view_apply", APPLY_INTENT_CHECK_FIRST: "apply_check_first", VIEWING_LAPSED_FROM_HISTORY: "lapsed_from_history", ESTIMATE_CHECK_FIRST_WIDE: "estimate_check_first_wide",
+  BRAIN_DEMOTE_SEARCH_EXHAUSTED: "demote_search_exhausted",
+  BRIEF_FILL_FROM_TYPE: "brief_fill_from_type", // 2027-01-02 作業員W2（#2253 Q4・#465）: 答案の brain.conductor_brief から取る印（ROW_DERIVED_MARKS・on の枝だけが type_table を書く・CONDUCTOR_BRIEF が off なら指示書が無い＝届かない） // 2027-01-02 作業員W2（#2253 Q4・#40）: スイッチ自身が出し切りの上書きを下げた番だけ（off では立たない・override-demote の ownOnly）
   BRAIN_DEMOTE_SIGNAL_GUARANTOR: "guarantor_signal_fired", // 2026-12-16 作業員W1（保証会社の問いの信号が当たった番・記録だけ）
   BRAIN_DEMOTE_BROUGHT_ESTIMATE: "brought_estimate_material", // 2026-12-16 作業員W1（持ち込みの見積の材料を渡した番）
   BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "room_photo_signal_fired", // 2026-12-16 作業員W1（室内写真の信号が当たった番）
@@ -218,10 +224,20 @@ export const SWITCH_TARGET_MARK: Record<string, string> = {
 };
 /** 結果の行の印（brain.material_marks と、書き手の側の draft.marks を合わせる・純関数）。2026-11-29 作業員L（#884）
  *  2026-11-30 作業員L（統括役の頼み・A の #152）: 答案の row.writerMarks（下書きの段で書き手が読んだ数・例 promise_read_unified）も合わせる */
+/** 2027-01-02 作業員W2（#2253 Q4・統括役の決め「off の時に印が立たない事を確かめる」）: on の時だけ立つ作りの印（switch-acted-marks の表・two-stage・override-demote の ownOnly）。
+ *  朝の読み（night-results.readGroup）が、比べる元（off の側）の答案にこの印が立っていたら offMarked に出す＝作りの外れを晩ごとに見張る */
+export const ON_ONLY_MARKS: ReadonlySet<string> = new Set(["turn_elapsed_line", "apply_readiness_wide", "material_priority_moved", "read_candidates_on", "timeline_viewing_hold", "brought_screening_no_promise", "demote_search_exhausted", "apply_check_first", "lapsed_from_history", "estimate_check_first_wide", "contract_terms_parking", "owner_book_only_base", "viewing_no_view_apply", "brief_fill_from_type"]);
+/** 2027-01-02 作業員W2（#2253 Q4・統括役の決め イ＝meta から取る汎用の印）: 答案に既にある欄から取る印（本番のコードに口を足さない・答案の読みだけ）。
+ *  brief_fill_from_type＝統括の指示書の要点・中期を型の表で埋めた番（conductor-brief の BRIEF_FILL_FROM_TYPE=on の枝だけが keyPointFrom／midFrom に type_table を書く） */
+export const ROW_DERIVED_MARKS: Readonly<Record<string, (brain: Record<string, unknown>) => number>> = {
+  brief_fill_from_type: (b) => { const aim = ((b.conductor_brief ?? null) as { aim?: { keyPointFrom?: unknown; midFrom?: unknown } } | null)?.aim; return aim && (aim.keyPointFrom === "type_table" || aim.midFrom === "type_table") ? 1 : 0; },
+};
 export function rowMarksOf(r: { brain?: { material_marks?: Record<string, unknown> | null } | null; draft?: { marks?: Record<string, unknown> | null } | null; writerMarks?: Record<string, unknown> | null }): Record<string, unknown> | null {
   const a = r.brain?.material_marks ?? null, b = r.draft?.marks ?? null, c = r.writerMarks ?? null;
-  if (!a && !b && !c) return null;
-  return { ...(a ?? {}), ...(b ?? {}), ...(c ?? {}) };
+  const d: Record<string, number> = {};
+  if (r.brain) for (const [k, f] of Object.entries(ROW_DERIVED_MARKS)) { try { const n = f(r.brain as Record<string, unknown>); if (n > 0) d[k] = n; } catch { /* 印だけ */ } }
+  if (!a && !b && !c && !Object.keys(d).length) return null;
+  return { ...(a ?? {}), ...(b ?? {}), ...(c ?? {}), ...d };
 }
 /** 2026-12-01 作業員L（統括役の頼み）: A の書き手の印の表（scripts/lib/writer-marks-table.ts の SWITCH_WRITER_MARK＝スイッチ→{ mark, path: draft|aix }）も読む。
  *  A のコミットが入るまで表が無い枝では空（require を包む＝無くても落ちない）。印は答案の row.writerMarks（rowMarksOf が合わせる） */

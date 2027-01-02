@@ -9,6 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { conditionTiersLine, type ConditionTiers } from "./condition-tiers";
 import { DRAFT_SKIP_STATUSES } from "./conversation-status";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 
 type Env = Record<string, string | undefined>;
 export const replyConditionTiersOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("REPLY_CONDITION_TIERS", env, STAGE_OFF);
@@ -35,7 +36,7 @@ export async function replyConditionTiersNote(sb: SupabaseClient, conversationId
     const { loadConditionTiers } = await import("./condition-tiers-server");
     const t = await loadConditionTiers(sb, row as never, env);
     const note = replyTiersNoteOf(t);
-    if (note) console.log(JSON.stringify({ tag: "reply:condition-tiers", conversationId, chars: note.length }));
+    if (note) { console.log(JSON.stringify({ tag: "reply:condition-tiers", conversationId, chars: note.length })); noteWriterMark("reply_condition_tiers"); } // 書き手の印（on の時だけここに来る）
     return note;
   })().catch(() => "");
   return Promise.race([work, new Promise<string>((r) => setTimeout(() => r(""), REPLY_TIERS_TIMEOUT_MS))]);

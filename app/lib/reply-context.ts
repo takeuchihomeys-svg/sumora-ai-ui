@@ -2439,7 +2439,7 @@ export function pairBrainFirstApplies(ruleId: string | null | undefined, env: Re
   if (!ruleId) return false;
   if (stagedOnGlobal("PAIR_BRAIN_FIRST", env)) {
     const cells = (env.PAIR_BRAIN_FIRST_CELLS ?? PAIR_BRAIN_FIRST_CELLS_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean);
-    if (cells.includes(ruleId)) return true;
+    if (cells.includes(ruleId)) { noteWriterMark("pair_brain_first"); return true; } // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
   }
   // 2026-12-21 PAIR_BRAIN_FIRST_WIDE（既定 off）: 上書きの多い6型（PAIR_BRAIN_FIRST とは別に入れ外しできる）
   return PAIR_BRAIN_FIRST_WIDE_CELLS.includes(ruleId) && stagedOnGlobal("PAIR_BRAIN_FIRST_WIDE", env);

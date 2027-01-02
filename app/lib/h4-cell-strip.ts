@@ -29,6 +29,7 @@ import { stagedOn, STAGE_OFF } from "./switch-stage";
 import { auditDraftAgainstContract, type TurnContract } from "./turn-contract";
 import { findConfirmPromiseSentence } from "./final-check-brain-align";
 import { cellFirst } from "./root-cause-diff";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 
 type Env = Record<string, string | undefined>;
 export const h4CellStripOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("H4_CELL_STRIP", env, STAGE_OFF);
@@ -86,5 +87,6 @@ export function h4CellStrip(i: {
   const text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!text.replace(/\s/g, "")) return null;
   if (i.cellId !== "ANY_FAREWELL" && text.split("\n").every(isAckOnlyLine)) return null; // 消した後が挨拶・受け止めだけ＝中身の無い下書きになる
+  noteWriterMark("h4_cell_strip", removedLines.length); // 書き手の印（on で消した行の数・off は先頭で null）
   return { text, removed: removedLines[0], removedLines };
 }

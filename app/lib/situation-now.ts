@@ -13,6 +13,7 @@ import type { ExchangeLedger } from "./exchange-ledger";
 import type { MaterialClash } from "./material-clash";
 import { PROMISE_OF_DONE } from "./promise-close-link";
 import { jstMD } from "./jst-date";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 
 type Env = Record<string, string | undefined>;
 /** off / shadow（既定・記録だけ）/ on（今は shadow と同じ＝記録だけ。書き手・AIX に渡す形は試験の後に作る） */
@@ -141,7 +142,9 @@ export function situationWriterNote(sn: unknown, nowMs: number, env?: Env): stri
   }
   if (situationWriterTimelinePromisesOn(env)) {
     const dayStart = Date.parse(new Date(nowMs + 9 * 36e5).toISOString().slice(0, 10) + "T00:00:00+09:00");
-    for (const p of (s.timeline?.promises ?? []).filter((x) => Date.parse(x.at) >= dayStart).slice(0, 3)) lines.push(`- カレンダーの約束と連絡の日: ${jstMD(p.at)}（${TL_TYPE_JA[p.type] ?? p.type}）`);
+    const addP = (s.timeline?.promises ?? []).filter((x) => Date.parse(x.at) >= dayStart).slice(0, 3);
+    if (addP.length) noteWriterMark("situation_writer_timeline_promises", addP.length); // 書き手の印（on の枝の中・足した行の数）
+    for (const p of addP) lines.push(`- カレンダーの約束と連絡の日: ${jstMD(p.at)}（${TL_TYPE_JA[p.type] ?? p.type}）`);
   }
   for (const p of (s.promises_open ?? []).slice(0, 3)) lines.push(`- 開いているこちらの約束: ${p.kind === "confirmation_promised" ? `確認${p.object ? `（${p.object}）` : ""}` : p.kind === "pickup_declared" ? "物件のピックアップ" : p.kind === "estimate_declared" ? "御見積書" : p.kind}・${jstMD(p.at)}にした約束（まだ果たしていない）`);
   for (const c of (s.checked ?? []).slice(-3)) if (c.props.length) lines.push(`- 確かめた結果（${jstMD(c.at)}にお送り済み）: ${c.props.slice(0, 3).join("・")}${c.result.length ? `＝${c.result.slice(0, 3).map((r) => STATUS_JA[r] ?? r).join("・")}` : ""}`);

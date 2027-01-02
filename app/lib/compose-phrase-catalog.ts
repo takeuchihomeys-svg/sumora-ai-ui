@@ -12,6 +12,7 @@
 
 import { stagedOnGlobal } from "./staged-global"; // 2026-12-09 作業員D（統括役の決め 12/09・built_off ①の6本）: 段階で読む（既定 off・env の =on／未設定の答えは今と同じ）
 import { PHRASE_CATALOG_BUILT } from "./compose-phrase-catalog-data";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 // 2026-11-15 作業員I: 表は版を選んで読む（COMPOSE_PHRASE_CATALOG_V2=on で竹内さんの LINE から作った2版・既定 off＝1版のまま）
 import { phraseTables } from "./compose-phrase-catalog-tables";
 import { ROLE_LABEL, type SentenceRole } from "./takeuchi-anatomy-roles";
@@ -80,6 +81,7 @@ export function phraseCatalogNote(o: { scene: string | null; mainRole: SentenceR
   if (t && t.shares.length) L.push(`- 信頼の作り方（竹内さんの同じ場面×主の役目 ${t.n}番）: ${t.shares.slice(0, 3).map(([k, s]) => `${TRUST_JA[k] ?? k} ${pct(s)}`).join("・")}`);
   const ends = [...new Set(o.roles)].filter((r) => r !== "greet").map((r) => { const e = endingsFor(o.scene, r, env); return e && e.top.length ? `${(ROLE_LABEL[r] ?? r).replace(/（.*$/, "")}＝${e.top.slice(0, 2).map(([f, s]) => `「${f}」${pct(s)}`).join("／")}` : null; }).filter(Boolean);
   if (ends.length) L.push(`- 文の終わりの言い方（竹内さんの場面×役目の割合・言い回しは毎回同じにしない）: ${ends.join("・")}`);
+  if (L.length) noteWriterMark("compose_phrase_catalog"); // 書き手の印（on の時だけここに来る・注記が空でない番）
   return L.join("\n");
 }
 export const PHRASE_CATALOG_VERSION = `phrase-catalog@${PHRASE_CATALOG_BUILT}`;

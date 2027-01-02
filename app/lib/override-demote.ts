@@ -130,6 +130,8 @@ export function applyOverride(list: DemotedOverride[], family: OverrideFamily, s
   const sub = subFamilyOf(family, src);
   if (sub) noteFired(list, sub);
   const fam: OverrideFamily = sub && overrideDemoted(sub, env) ? sub : family;
+  // 2027-01-02 作業員W2（#2253 Q4・#40）: その家族のスイッチ自身が下げた番（D案の核の勝ち・off の時は数えない）。印は FAMILY_MARKS の ownOnly の家族だけ
+  if (FAMILY_MARKS[fam]?.ownOnly && overrideDemoted(fam, env)) noteOwn(list, fam);
   if (!(list as DemotedList).coreWins && fam === family && !overrideDemoted(family, env)) return true;
   if ((would ?? null) !== (brain ?? null)) addDemoted(list, { family: fam, src, would: would ?? null, brain: brain ?? null });
   return false;
@@ -147,17 +149,29 @@ export function subFamilyOf(family: OverrideFamily, src: string): OverrideFamily
 }
 
 /** 子の家族の規則が当たった番（on/off どちらでも・記録だけ）。一覧に付ける＝番ごと（他の会話に漏れない） */
-type FiredList = DemotedOverride[] & { fired?: OverrideFamily[] };
+type FiredList = DemotedOverride[] & { fired?: OverrideFamily[]; own?: OverrideFamily[] };
 function noteFired(list: DemotedOverride[], f: OverrideFamily): void {
   const l = list as FiredList;
   if (!l.fired) l.fired = [];
   if (!l.fired.includes(f)) l.fired.push(f);
 }
-/** 届いた印（material_marks）の名前。<家族>_fired＝規則が当たった番／demote_<家族>＝下げてブレインと食い違った番 */
-const FAMILY_MARKS: Partial<Record<OverrideFamily, { fired: string; demoted: string }>> = {
+/** その家族のスイッチ自身が下げた番（applyOverride が on の時だけ付ける・記録だけ） */
+function noteOwn(list: DemotedOverride[], f: OverrideFamily): void {
+  const l = list as FiredList;
+  if (!l.own) l.own = [];
+  if (!l.own.includes(f)) l.own.push(f);
+}
+/** 届いた印（material_marks）の名前。<家族>_fired＝規則が当たった番／demote_<家族>＝下げてブレインと食い違った番。
+ *  ownOnly＝demote_ はその家族のスイッチ自身が下げた番だけ（同じ家族の名で記録だけの addDemoted を呼ぶ道があり、それは off でも立つため）。fired の無い家族は fired を書かない
+ *  2027-01-02 作業員W2（#2253 Q4・統括役の決め「override-demote の FAMILY_MARKS に search_exhausted を足す」・#40 BRAIN_DEMOTE_SEARCH_EXHAUSTED）:
+ *    出し切りの家族は brain-core の3か所（送付だけの印の全力サポート・出し切りの左右の返信→AIX の関所）で applyOverride を通る。on の時だけ demote_search_exhausted。
+ *    出し切りの後の条件の番（rule:exhausted_condition_reply・EXHAUSTED_CONDITION_BRAIN）と左右の記録（reply_to_aix,weak）は addDemoted で同じ家族の名を書くが、
+ *    スイッチに関わらず立つので印にしない（ownOnly）。on の全部の組・off/on の対のどちらでも、off の側に印が立たない＝効きを分けられる */
+const FAMILY_MARKS: Partial<Record<OverrideFamily, { fired?: string; demoted: string; ownOnly?: boolean }>> = {
   signal_guarantor: { fired: "guarantor_signal_fired", demoted: "demote_signal_guarantor" },
   customer_will_send_viewing: { fired: "cws_viewing_fired", demoted: "demote_cws_viewing" },
   signal_room_photo: { fired: "room_photo_signal_fired", demoted: "demote_signal_room_photo" },
+  search_exhausted: { demoted: "demote_search_exhausted", ownOnly: true },
 };
 
 /**
@@ -173,8 +187,9 @@ export function roomPhotoMaterialLine(env: Env = process.env): string {
 }
 /** brain-core の材料の印へ写す（既存の家族は今まで通り何も足さない） */
 export function markDemotedFamilies(marks: Record<string, number>, list: DemotedOverride[]): void {
-  for (const f of (list as FiredList).fired ?? []) { const m = FAMILY_MARKS[f]; if (m) marks[m.fired] = 1; }
-  for (const d of list) { const m = FAMILY_MARKS[d.family]; if (m) marks[m.demoted] = 1; }
+  for (const f of (list as FiredList).fired ?? []) { const m = FAMILY_MARKS[f]; if (m?.fired) marks[m.fired] = 1; }
+  for (const d of list) { const m = FAMILY_MARKS[d.family]; if (m && !m.ownOnly) marks[m.demoted] = 1; }
+  for (const f of (list as FiredList).own ?? []) { const m = FAMILY_MARKS[f]; if (m?.ownOnly) marks[m.demoted] = 1; }
 }
 
 /**

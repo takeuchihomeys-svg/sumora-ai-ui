@@ -46,6 +46,7 @@ import { currentPropertyExists, refineCurrentProperty, currentPropertiesOf } fro
 // 2026-10-13 竹内さん（ブレインの使い残し 4）: 決定論の上書きを「ブレインへの材料＋食い違いのログ」に下げる（家族ごとに戻す環境変数）
 import { ackFormBrainEnabled, ackFormFacts, ackFormMaterialLine, ackPickupAixPathGiven, ackFormCountWithAixOn } from "@/app/lib/repeat-brain-align";
 import { markCoreWins, applyOverride, customerWillSendOverrides, markDemotedFamilies, addDemoted, compactDemoted, overrideDemoted, pickupReadyMaterialLine, brainContractSaysDirectPropertyAix, brainContractPromisesPickup, brainContractRejectsPromise, twoStageSourceDemotable, rawContractRouteDigest, closedAckMaterialLine, viewingDayAckMaterialLine, pickupPromiseOpen, directPropertyNeedsPromise, staffPromiseMaterialLine, samePromiseFamily, isPromiseNudge, type DemotedOverride } from "@/app/lib/override-demote";
+import { switchActedMarks } from "@/app/lib/switch-acted-marks"; // 2027-01-02 作業員W2（#2253 Q4・印なしだけが欠けの部品の印・記録だけ）
 import {
   AIX_STAFF_NOTES,
   AIX_BUTTON_LABELS,
@@ -5902,7 +5903,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       customerWillSend: customerWillSendFirst,
       customerAckAfter: ackAfterForPromise,
       propertyInPlay: estimatePropertyInPlay,
-    }), messagesOldestFirst, conversationId);
+    }), messagesOldestFirst, conversationId, undefined, markSink);
     // 2026-09-17 竹内（慶次事例）: 探し続ける約束（オススメできるお部屋を随時確認→出次第お送り）は
     //   物件ピックアップ（複数）と物件オススメ（1件）の2つを並べる（どちらで送るかはスタッフが決める）
     let promiseAltAction: string | null = null;
@@ -8068,7 +8069,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       appeal_timing: appealTiming ? { kind: appealTiming.verdict.kind, level: appealTiming.verdict.level, reason: appealTiming.verdict.reason } : null,
       // 2026-11-27 作業員A: material_marks は返す物の最後に（上の欄を組む時に付けた印＝message_plan・conductor_todos も入る・欄の順は JSON の中身に関わらない）
       owner_book_cards: ownerBookCards, // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本で引いたカードの id
-      material_marks: Object.keys(materialMarks).length ? { ...materialMarks } : undefined, // aims_after は作業員M の meta.turn_aims_after（APPLY_ROUTE_RECORD）が同じ計算で既に残す＝重ねない
+      material_marks: switchActedMarks(materialMarks, { turn_elapsed_line: turnElapsedNow, apply_readiness_wide: { wide: applyReadinessWide, typed: typedMessages, now: applyReadiness }, material_priority_moved: materialPriorityRec, read_candidates_on: readCandParsed, timeline_viewing_hold: situationTimelineRec, contract_terms_parking: contractTerms, owner_book_only_base: ownerBookCards, viewing_no_view_apply: { text: unrepliedTurn.text, currentProperty } }), // 2027-01-02 作業員W2（#2253 Q4）: 作ったまま off の部品が効いた番の印（switch-acted-marks・on の時だけ・値を渡すだけ＝分かれ道は部品の表の中）。 // aims_after は作業員M の meta.turn_aims_after（APPLY_ROUTE_RECORD）が同じ計算で既に残す＝重ねない
     };
   } catch (e) {
     console.warn(`[brain-core] Haiku analysis failed: conv=${conversationId}`, e instanceof Error ? e.message : e);

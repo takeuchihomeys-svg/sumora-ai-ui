@@ -21,6 +21,7 @@ import { endingOf, endingsFor, trustFor, TRUST_JA, trustSubsOfText } from "./com
 import { headWordOf, HEAD_WORD_JA } from "./compose-head";
 import { strengthFromSeven } from "./next-move-types";
 import { focusSubOfTakeuchiText } from "./conductor-focus";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 import { composeBriefRolesOn, applyNextConcreteToRows } from "./compose-brief-roles";
 import { PRIORITY_ROWS, PRIORITY_WHY_TO_V2, type PriorityRow, type PriorityWhy } from "./priority-table";
 import type { ComposeFact } from "./compose-asks-facts";
@@ -347,6 +348,7 @@ const SUB_JA: Partial<Record<V2Sub, string>> = { support: "サポートの姿勢
 export function planRowsV2Note(rows: ReadonlyArray<PlanRowV2>, env?: Env): string {
   if (!composePlanRowsV2On(env) || !rows.length) return "";
   const L = rows.map((r, k) => `  ${k + 1}. ${V2_ROLE_JA[r.role]}（${SUB_JA[r.sub] ?? HEAD_WORD_JA[r.sub as keyof typeof HEAD_WORD_JA] ?? r.sub}）${r.uses.filter((u) => u.field !== "our.sent").length ? `: ${r.uses.filter((u) => u.field !== "our.sent").map((u) => u.value).join("・")}` : ""}${r.certainty === "needs_check" ? "（言い切らない・確認の約束）" : r.certainty === "basically" ? "（基本的に）" : ""}${r.how ? `／型「${r.how}」` : ""}／${WHY_JA[r.why_order]}${r.length === "short" ? "・短く" : ""}${r.stand.some((s) => s.startsWith("no_full_repeat")) ? "・前の条件を全部繰り返さず変わった点だけ" : ""}${r.embeds?.length ? `・この文の中で${r.embeds.map((e) => TRUST_EMBED_JA[e.kind]).join("・")}` : ""}${r.stand.filter((x) => x.startsWith("no_touch:")).map((x) => `・触れない: ${x.slice(9)}`).join("")}${r.stand.filter((x) => x.startsWith("repeat_scope:")).map((x) => `・繰り返さない: ${x.slice(13)}`).join("")}${r.stand.filter((x) => x.startsWith("priority_row_missing:")).map((x) => `・優先度の表の行が引けない（${x.slice(21)}）`).join("")}`);
+  noteWriterMark("compose_plan_rows_v2"); // 書き手の印（on で行がある番だけここに来る）
   return `- 1文ずつの設計図（竹内さんの同じ場面の並び・この行以外の文は足さない）:\n${L.join("\n")}`;
 }
 export { endingOf };

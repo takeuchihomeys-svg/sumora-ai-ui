@@ -15,6 +15,7 @@
 //     - 画面の約束文の「重要なポイント（エリア・条件変更…）を1〜2文追加」は「今回新しく変わった条件・今の気持ちだけ1文」に読み替える
 //   30日（line_watch_turns 460番）: 1行目のこだまは下書き1（この番だけ・✨）・実送信0。✨の番は 18（うち T3 が 7）。
 import { stagedOn, STAGE_OFF } from "./switch-stage";
+import { noteWriterMark } from "./writer-mark"; // 2027-01-02 作業員W2（#2253 Q4・統括役の決め: 印なしだけが欠けの部品の印・今夜の形（ア）＝部品の中の口）
 
 type Env = Record<string, string | undefined>;
 export const replyHintRespectSaidOn = (env: Env = typeof process !== "undefined" ? process.env : {}) => stagedOn("REPLY_HINT_RESPECT_SAID", env, STAGE_OFF);
@@ -40,6 +41,7 @@ export function buildReplyHintNote(replyHint: string, opts: { templateNote?: str
 【本質】お客様のメッセージを一言で受け止め → 指定通りのアクションを宣言 → 完結させる（3ステップのみ）。
 指定内容: ${replyHint}`;
   }
+  noteWriterMark("reply_hint_respect_said"); // 書き手の印（respectSaid＝REPLY_HINT_RESPECT_SAID の答え・on の枝だけ）
   return `\n\n【🔴✨ 指定生成モード（形と行動の指定。上の【🧭 この番の本質】の「もう言った事」と安全の線は上書きしない）】
 以下の指定内容に従い返信を生成すること。フェーズ別の行動パターン・物件送る・ピックアップ・長い説明は一切不要。
 【長さ制限（絶対）】2〜3行に収めること。物件詳細・費用・比較・勧誘を書いてはいけない。
