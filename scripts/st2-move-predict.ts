@@ -21,6 +21,10 @@
 //     - 画面とファイルに出すのは、数・場面・符号・問題の id だけ。
 // 実行（夜だけ）: LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/st2-move-predict.ts [--rebuild] [--write] [--max=<呼ぶ数の上限>] [--model=deepseek-flash|gpt-6-luna] [--max-usd=1] [--conc=4] [--json=<出力>]
 //   費用の見込みと0円の物差しだけ（LLM なし・DB なし・いつでも）: npx tsx scripts/st2-move-predict.ts --dry [--labels-from-materials]
+//   2027-01-02 作業員W1（#2235 ブレイン v2・統括役 01/02）: --prompt=st2-move-v2 は第2の竹内のブレイン（scripts/lib/st2-brain-run.ts）で回す。
+//     頭＝P0 の決め・考え・AIX-META（キャッシュ）／後ろ＝竹内さんの近い番・近い決め・場面の割合（RAG・DB を読む＝--dry も DB の材料で数える）。
+//     金の分け方はこの台本の v1 と同じ式（下の91〜100行）・v1 の道（問い・手本・採点）は1字も変えない。--compare=<v1 の --json> で同じ問題の比べ・--write で考えの採点（3つ目の元）
+//     実行（夜だけ・係の cmd）: LLM_TEST_MODE=deepseek-all npx tsx --env-file=.env.local scripts/st2-move-predict.ts --prompt=st2-move-v2 [--max=] [--conc=4] [--max-usd=] [--json=] [--compare=] [--write]
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { problemHash, validLabelOf, writerFromMaterials, type ExamWriter, type ExamWriterLabelsFile } from "./lib/exam-writer-labels";
@@ -30,6 +34,7 @@ import {
   assertPriorOnly, ST2_PROMPT_VERSION, type St2Answer, type St2EvalRow, type St2Problem, type St2SilverFile, type St2SilverRow,
 } from "./lib/st2-move-predict";
 import { ST2_LINE_DRAFT } from "./lib/st2-move-baseline";
+import { ST2_BRAIN_VERSION } from "./lib/st2-brain";
 import { st2CapUsdOf, st2Plan, st2Send, ST2_BUDGET, ST2_REAL_TRANSPORTS } from "./lib/st2-llm";
 import { st2GateLine, st2GateTally, st2PoolFor, st2ProviderOf, st2WhyHeadCounts, ST2_GATE_VERSION } from "./lib/st2-send-gate";
 import { applicationMaterialReason } from "../app/lib/test-pii-guard";
@@ -47,6 +52,8 @@ const maxCalls = Math.max(0, Number(arg("max") ?? 0) || 0);
 /** OpenAI の回の上限の額（$・3 まで）。DeepSeek の回には効かない */
 const maxUsd = st2CapUsdOf(arg("max-usd"), process.env.EXAM_MAX_USD); // ③b: --max-usd と係の EXAM_MAX_USD（依頼の --cap-usd）の小さい方
 const dry = has("dry"), rebuild = has("rebuild"), write = has("write");
+/** 問いの版（既定 v1・st2-move-v2＝第2の竹内のブレイン）。知らない版は止める */
+const promptVer = (arg("prompt") ?? ST2_PROMPT_VERSION).trim();
 /** 続けて読めない・呼べない回がこの数になったら止める（API の止まり・形の崩れ） */
 const STOP_AFTER_FAILS = 5;
 const jstHour = Number(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", hour12: false }).format(new Date())) % 24;
@@ -72,6 +79,8 @@ async function pool<T, R>(items: ReadonlyArray<T>, n: number, fn: (x: T, i: numb
 }
 
 async function main() {
+  if (promptVer !== ST2_PROMPT_VERSION && promptVer !== ST2_BRAIN_VERSION) { console.error(`知らない問いの版: ${promptVer}（${ST2_PROMPT_VERSION} か ${ST2_BRAIN_VERSION}）`); process.exit(1); }
+  if (promptVer === ST2_BRAIN_VERSION && rebuild) { console.error(`${ST2_BRAIN_VERSION} は金の当てだけ（--rebuild は v1 で）`); process.exit(1); }
   if (!existsSync(problemsPath)) { console.error(`問題の置き場が無い: ${problemsPath}`); process.exit(1); }
   const problems = JSON.parse(readFileSync(problemsPath, "utf8")) as Prob[];
   const labels: ExamWriterLabelsFile | null = existsSync(labelsPath) ? JSON.parse(readFileSync(labelsPath, "utf8")) as ExamWriterLabelsFile : null;
@@ -97,6 +106,16 @@ async function main() {
     if (role === "gold") gold.push(p);
     else if (role === "target") targets.push(p);
     else bump(REBUILD_SKIP_JA[role]);
+  }
+  // 2027-01-02 W1（#2235 ブレイン v2）: 金の分け方はここまで v1 と同じ。ここから先は v2 の道（v1 の道は下のまま）
+  if (promptVer === ST2_BRAIN_VERSION) {
+    const answerKb8 = new Map(Object.entries(labels?.labels ?? {}).map(([id, l]) => [id, (l.answerKb ?? []).map(String)] as const));
+    const { runSt2BrainV2 } = await import("./lib/st2-brain-run");
+    await runSt2BrainV2({
+      problems: problems.length, gold, targets: targets.length, skipped, answerKb8, labelsNote: labels ? "" : "｜札は材料の印だけ",
+      model, conc, maxCalls, maxUsd, dry, write, json: arg("json") ?? null, compare: arg("compare") ?? null, forceDay: has("force-day"), scoreLabel: arg("score-label") ?? null, mask,
+    });
+    return;
   }
   const sys = moveSystemPrompt();
   // 2027-01-01 W2（#1639・統括役 01/01 02:4x）: 送り先はモデルの名前で決める（分からない名前は止める）。

@@ -100,11 +100,36 @@ export function nightsToScore(nights: readonly string[], ledger: PickScoreLedger
   return [...new Set(nights)].filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n) && n < tonight && !ledger?.nights?.[n] && Number.isFinite(t) && t - dayMs(n) <= windowDays * 86_400_000).sort();
 }
 
+// ─── 3つ目の採点の元: 第2の竹内のブレイン（scripts/lib/st2-brain.ts・#2235 v2）の控え。回の名で置き換え＝同じ問題を毎晩回しても2度数えない ─────────────
+export const ST2_BRAIN_SCORE_DIR = "st2-brain";
+export const ST2_BRAIN_SCORE_NAME = "thought-score.json";
+export type BrainScoreLedger = { v: 1; runs: Record<string, { at: string; model: string; prompt: string; n: number; add: Record<string, ThoughtAdd> }> };
+export function withBrainRun(led: BrainScoreLedger | null | undefined, label: string, run: BrainScoreLedger["runs"][string]): BrainScoreLedger {
+  return { v: 1, runs: { ...(led?.runs ?? {}), [label]: run } };
+}
+export function brainTotalsOf(led: BrainScoreLedger | null | undefined): Map<string, ThoughtAdd> {
+  const out = new Map<string, ThoughtAdd>();
+  for (const r of Object.values(led?.runs ?? {})) for (const [id, a] of Object.entries(r.add ?? {})) {
+    const t = out.get(id) ?? { hit: 0, miss: 0 };
+    out.set(id, { hit: t.hit + (a.hit ?? 0), miss: t.miss + (a.miss ?? 0) });
+  }
+  return out;
+}
+
+/** 2つの足しの和（考えごと） */
+export function addThoughtTotals(a: ReadonlyMap<string, ThoughtAdd>, b: ReadonlyMap<string, ThoughtAdd> | null | undefined): Map<string, ThoughtAdd> {
+  const out = new Map<string, ThoughtAdd>(a);
+  for (const [id, x] of b ?? []) { const t = out.get(id) ?? { hit: 0, miss: 0 }; out.set(id, { hit: t.hit + x.hit, miss: t.miss + x.miss }); }
+  return out;
+}
 /**
  * 表に書く値: hit_n・miss_n＝この控えの合計＋考えの試験の控えの合計（同じ列を2つの採点が使う＝どちらが書いても足した数）。
  *   表に無い考えは書かない（unknown に返す）。今の値と同じ行は書かない（last_scored_at も動かさない）
+ *   2027-01-02 W1（#2235 ブレイン v2・統括役「考えの当たり外れを3つ目の採点の元に。同じ『どの順で書いても同じ和』の試験」）:
+ *   brain＝第2の竹内のブレインの採点の控え（<exam-cache>/st2-brain/thought-score.json）の合計も足す＝3つの台本のどれが後に書いても同じ和
  */
-export function thoughtColumnsOf(pick: ReadonlyMap<string, ThoughtAdd>, exam: ReadonlyArray<{ id: string; hit: number; miss: number }> | null, current: ReadonlyArray<{ id: string; hit_n?: number | null; miss_n?: number | null }>): { rows: Array<{ id: string; hit_n: number; miss_n: number }>; unknown: string[]; same: number } {
+export function thoughtColumnsOf(pick: ReadonlyMap<string, ThoughtAdd>, exam: ReadonlyArray<{ id: string; hit: number; miss: number }> | null, current: ReadonlyArray<{ id: string; hit_n?: number | null; miss_n?: number | null }>, brain?: ReadonlyMap<string, ThoughtAdd> | null): { rows: Array<{ id: string; hit_n: number; miss_n: number }>; unknown: string[]; same: number } {
+  pick = addThoughtTotals(pick, brain);
   const cur = new Map(current.map((c) => [c.id, c] as const));
   const ex = new Map((exam ?? []).map((x) => [x.id, x] as const));
   const ids = [...new Set([...pick.keys(), ...ex.keys()])].sort();

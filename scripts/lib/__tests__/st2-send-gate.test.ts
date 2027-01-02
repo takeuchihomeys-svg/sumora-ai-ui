@@ -178,6 +178,9 @@ async function main() {
   const iReal = llmCode.indexOf("export const ST2_REAL_TRANSPORTS"), iPlanFn = llmCode.indexOf("export function st2Plan");
   const iDs = llmCode.indexOf("callDeepSeekRead(");
   t("共通の口の中で DeepSeek を呼ぶのは本物の道の1か所だけ", iDs > iReal && iDs < iPlanFn && llmCode.split("callDeepSeekRead(").length === 2);
+  // 2027-01-02 W1（#2235 ブレイン v2）: 考えありの道（effort を渡した呼び出しだけ・callDeepSeek）も本物の部品の1か所だけ（st2EffortRead は call を受け取るだけ）
+  const iDsE = llmCode.indexOf("callDeepSeek(");
+  t("考えありの道（callDeepSeek）も本物の道の1か所だけ", iDsE > iReal && iDsE < iPlanFn && llmCode.split("callDeepSeek(").length === 2, String(llmCode.split("callDeepSeek(").length - 1));
   const sendBody = llmCode.slice(llmCode.indexOf("export async function st2Send"));
   t("st2Send は関所（st2Plan）の後でだけ道を呼ぶ", sendBody.indexOf("st2Plan(job, o)") > 0 && sendBody.indexOf("st2Plan(job, o)") < sendBody.indexOf("transports[plan.to]") && sendBody.indexOf("if (plan.status === \"blocked\") return plan;") < sendBody.indexOf("await tr"));
   const planBody = llmCode.slice(iPlanFn, llmCode.indexOf("export type St2SendOut"));

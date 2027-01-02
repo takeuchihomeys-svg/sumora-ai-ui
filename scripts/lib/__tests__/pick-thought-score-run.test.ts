@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MissPick, PickFile } from "../exam-pick";
 import type { OneResult } from "../one-only";
-import { pickNightOf, pickScoreLedgerFileOf, readPickFiles, readPickScoreTotals, scorePickThoughts } from "../pick-thought-score-run";
+import { brainScoreLedgerFileOf, pickNightOf, pickScoreLedgerFileOf, readBrainScoreLedger, readPickFiles, readPickScoreTotals, readSideScoreTotals, scorePickThoughts } from "../pick-thought-score-run";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note: unknown = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${typeof note === "string" ? note : JSON.stringify(note)}`); } }
@@ -98,6 +98,24 @@ function fakeDb(rows: Row[]) {
     const bad = { from: () => ({ select: () => ({ not: () => Promise.resolve({ data: null, error: { message: "繋がらない" } }) }) }) } as unknown as SupabaseClient;
     const r = await scorePickThoughts(bad, { cacheRoot: root, nowMs: Date.parse("2027-01-04T15:00:00Z"), write: true });
     t("表が読めない時: 訳を返す（止めない）・控えは変えない", r.error?.includes("繋がらない") === true && r.line.includes("読めない"), r);
+  }
+  // 2027-01-02 W1（#2235 ブレイン v2）: 3つ目の採点の元＝第2の竹内のブレインの控え（st2-brain/thought-score.json）も同じ列に足す
+  {
+    t("ブレインの控え: 無ければ null・外の採点の合計は予想の控えだけ", readBrainScoreLedger(root) === null && readSideScoreTotals(root).get("or:a")?.hit === 2);
+    mkdirSync(join(root, "st2-brain"), { recursive: true });
+    writeFileSync(brainScoreLedgerFileOf(root), JSON.stringify({ v: 1, runs: { "st2-move-v2:deepseek-flash:金": { at: "2027-01-04T14:00:00Z", model: "deepseek-flash", prompt: "st2-move-v2", n: 10, add: { "or:a": { hit: 2, miss: 1 }, "st:c": { hit: 0, miss: 2 } } } } }));
+    const side = readSideScoreTotals(root);
+    t("外の採点の合計（考えの試験の書き手が足す数）＝予想の控え＋ブレインの控え", side.get("or:a")?.hit === 4 && side.get("or:a")?.miss === 1 && side.get("st:c")?.miss === 2 && side.get("ax:b")?.miss === 1, [...side]);
+    const f = fakeDb(rows);
+    const r = await scorePickThoughts(f.sb, { cacheRoot: root, nowMs: Date.parse("2027-01-04T15:00:00Z"), write: true });
+    const a = rows.find((x) => x.id === "or:a")!, c = rows.find((x) => x.id === "st:c")!;
+    t("予想の採点の書き手もブレインの数を足して書く（or:a 当たり 2＋1＋2・外れ 0＋1＋1／st:c はブレインだけ）", r.error === null && a.hit_n === 5 && a.miss_n === 2 && c.hit_n === 0 && c.miss_n === 2 && f.updates.length === 2, { rows, line: r.line });
+    writeFileSync(brainScoreLedgerFileOf(root), JSON.stringify({ v: 2, runs: {} }));
+    let threw = false;
+    try { readBrainScoreLedger(root); } catch { threw = true; }
+    const f2 = fakeDb(rows);
+    const r2 = await scorePickThoughts(f2.sb, { cacheRoot: root, nowMs: Date.parse("2027-01-04T15:00:00Z"), write: true });
+    t("形の違うブレインの控え: 投げる・予想の採点の書き手は書かずに訳を返す（和を崩さない）", threw && f2.updates.length === 0 && (r2.error ?? "").includes("ブレイン") && rows.find((x) => x.id === "or:a")!.hit_n === 5, r2.line);
   }
   rmSync(root, { recursive: true, force: true });
   console.log(`pick-thought-score-run: ${pass} passed, ${fail} failed`);

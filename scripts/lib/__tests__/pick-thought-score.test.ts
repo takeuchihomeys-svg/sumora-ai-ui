@@ -3,8 +3,8 @@
 import type { MissPick, PickFile } from "../exam-pick";
 import type { OneProblem, OneResult } from "../one-only";
 import {
-  missVerdictOf, nightScoreOf, nightsToScore, oneIndexOf, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, thoughtRefsOf, turnKeyOf, withNightScore, PICK_SCORE_WHYS,
-  type PickScoreLedger, type PickScoreWhy,
+  addThoughtTotals, brainTotalsOf, missVerdictOf, nightScoreOf, nightsToScore, oneIndexOf, pickScoreLineOf, pickTotalsOf, thoughtColumnsOf, thoughtRefsOf, turnKeyOf, withBrainRun, withNightScore, PICK_SCORE_WHYS,
+  type BrainScoreLedger, type PickScoreLedger, type PickScoreWhy,
 } from "../pick-thought-score";
 import { thoughtColumnsToWrite } from "../thought-exam";
 import type { ThoughtScore } from "../thought-score";
@@ -126,6 +126,51 @@ t("thoughtRefsOf: kind=thought だけ・重ねない", JSON.stringify(thoughtRef
   t("同じ列: 2度目に同じ順で書いても変わらない（2度足しにならない）", (() => { const s = show(t3); byPick(t3); byExam(t3); return show(t3) === s; })());
   const t4 = fresh(); byPick(t4); byExam(t4, false);
   t("悪い入力: 予想の採点を足さない書き手（前の形）が後に書くと、予想の数が消える（この試験が止める形）", show(t4) !== show(t2) && t4.get("or:a")!.hit_n === 2 && t4.get("ax:b")!.miss_n === 2, show(t4));
+}
+
+// ── 同じ列を3つの台本が書く（2027-01-02 W1・#2235 ブレイン v2・統括役「考えの当たり外れを3つ目の採点の元に。同じ『どの順で書いても同じ和』の試験」）:
+//    予想の採点（st2-loop 2c）・考えの試験（thought-exam.ts --score --write）・第2の竹内のブレイン（st2-move-predict.ts --prompt=st2-move-v2 --write）。
+//    6つの書く順のどれでも、表の値は「3つの控えの和」で同じ。ブレインの控えは回の名で置き換え（同じ問題を毎晩回しても膨らまない） ──
+{
+  const exam: ThoughtScore[] = [
+    { id: "or:a", shown: 3, hit: 2, miss: 1, harm: 1, neutral: 0, gain: 1, noOff: 0 },
+    { id: "st:c", shown: 2, hit: 0, miss: 2, harm: 0, neutral: 1, gain: 0, noOff: 0 },
+  ];
+  const zero = Object.fromEntries(PICK_SCORE_WHYS.map((w) => [w, 0])) as Record<PickScoreWhy, number>;
+  const led: PickScoreLedger = { v: 1, nights: { "2027-01-01": { at: "2027-01-02T00:00:00Z", basedOn: "rt-main-0101", add: { "or:a": { hit: 1, miss: 0 }, "ax:b": { hit: 0, miss: 2 } }, counts: zero, misses: 2 } } };
+  const pick = pickTotalsOf(led);
+  const run = (add: Record<string, { hit: number; miss: number }>) => ({ at: "2027-01-02T14:00:00Z", model: "deepseek-flash", prompt: "st2-move-v2", n: 10, add });
+  let bl: BrainScoreLedger = withBrainRun(null, "st2-move-v2:deepseek-flash:金", run({ "or:a": { hit: 5, miss: 5 } }));
+  bl = withBrainRun(bl, "st2-move-v2:deepseek-flash:金", run({ "or:a": { hit: 2, miss: 0 }, "br:only": { hit: 1, miss: 1 } })); // 同じ名の回は置き換え
+  bl = withBrainRun(bl, "st2-move-v2:deepseek-flash:銀", run({ "or:a": { hit: 0, miss: 1 } }));
+  const brain = brainTotalsOf(bl);
+  t("ブレインの控え: 同じ名の回は置き換え・違う名の回は足す", brain.get("or:a")?.hit === 2 && brain.get("or:a")?.miss === 1 && brain.get("br:only")?.hit === 1 && Object.keys(bl.runs).length === 2, [...brain]);
+  t("2つの足しの和（片方が空でも同じ）", JSON.stringify([...addThoughtTotals(pick, brain)].sort()) === JSON.stringify([["ax:b", { hit: 0, miss: 2 }], ["br:only", { hit: 1, miss: 1 }], ["or:a", { hit: 3, miss: 1 }]]) && JSON.stringify([...addThoughtTotals(pick, null)]) === JSON.stringify([...pick]));
+  type Cell = { hit_n: number; miss_n: number; outside_n: number };
+  const fresh = (): Map<string, Cell> => new Map(["or:a", "ax:b", "st:c", "br:only"].map((id) => [id, { hit_n: 0, miss_n: 0, outside_n: 0 }] as [string, Cell]));
+  const cur = (tb: Map<string, Cell>) => [...tb].map(([id, c]) => ({ id, hit_n: c.hit_n, miss_n: c.miss_n }));
+  const examTotals = exam.map((x) => ({ id: x.id, hit: x.hit, miss: x.miss }));
+  // 予想の採点（pick-thought-score-run）: 予想の控え＋考えの試験＋ブレインの控え
+  const byPick = (tb: Map<string, Cell>) => { for (const r of thoughtColumnsOf(pick, examTotals, cur(tb), brain).rows) Object.assign(tb.get(r.id)!, { hit_n: r.hit_n, miss_n: r.miss_n }); };
+  // ブレイン（st2-brain-run）: 同じ式（予想の控え・考えの試験の控え・ブレインの控えの次の形）
+  const byBrain = (tb: Map<string, Cell>) => { for (const r of thoughtColumnsOf(pickTotalsOf(led), examTotals, cur(tb), brainTotalsOf(bl)).rows) Object.assign(tb.get(r.id)!, { hit_n: r.hit_n, miss_n: r.miss_n }); };
+  // 考えの試験（thought-exam）: 考えの試験の控え＋外の採点（予想＋ブレイン＝readSideScoreTotals）
+  const byExam = (tb: Map<string, Cell>, side: ReadonlyMap<string, { hit: number; miss: number }> | null = addThoughtTotals(pick, brain)) => {
+    for (const r of thoughtColumnsToWrite(exam, new Set(tb.keys()), side).rows) Object.assign(tb.get(r.id)!, { hit_n: r.hit_n, miss_n: r.miss_n, outside_n: r.outside_n });
+  };
+  const show = (tb: Map<string, Cell>) => JSON.stringify([...tb].sort(([a], [b]) => a.localeCompare(b)));
+  const writers = [byPick, byBrain, (tb: Map<string, Cell>) => byExam(tb)];
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const tables = orders.map((o) => { const tb = fresh(); for (const k of o) writers[k](tb); return show(tb); });
+  t("3つの書き手: 6つの書く順のどれでも表の値が同じ", tables.every((x) => x === tables[0]), tables);
+  const want = { "ax:b": { hit_n: 0, miss_n: 2, outside_n: 0 }, "br:only": { hit_n: 1, miss_n: 1, outside_n: 0 }, "or:a": { hit_n: 5, miss_n: 2, outside_n: 1 }, "st:c": { hit_n: 0, miss_n: 2, outside_n: 0 } };
+  t("3つの書き手: 値は3つの控えの和（or:a＝予想 1/0＋試験 2/1＋ブレイン 2/1・br:only はブレインだけ）・当てすぎは考えの試験の数", tables[0] === show(new Map(Object.entries(want))), tables[0]);
+  const again = fresh(); for (const k of [2, 1, 0]) writers[k](again); const once = show(again); for (const k of [0, 1, 2]) writers[k](again);
+  t("3つの書き手: もう一度書いても変わらない（2度足しにならない）", show(again) === once);
+  const old = fresh(); byBrain(old); byExam(old, pick);
+  t("悪い入力: ブレインを足さない前の形の考えの試験が後に書くと、ブレインの数が消える（この試験が止める形）", show(old) !== tables[0] && old.get("or:a")!.hit_n === 3 && old.get("or:a")!.miss_n === 1, show(old));
+  const old2 = fresh(); byExam(old2); for (const r of thoughtColumnsOf(pick, examTotals, cur(old2)).rows) Object.assign(old2.get(r.id)!, { hit_n: r.hit_n, miss_n: r.miss_n });
+  t("悪い入力: ブレインを足さない前の形の予想の採点が後に書いても、ブレインの数が消える", show(old2) !== tables[0] && old2.get("or:a")!.hit_n === 3, show(old2));
 }
 
 console.log(`pick-thought-score: ${pass} passed, ${fail} failed`);
