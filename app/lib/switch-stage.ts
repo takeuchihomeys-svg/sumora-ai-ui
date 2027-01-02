@@ -622,6 +622,15 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "MAP_TREE_LINE", defaultStage: { kind: "off" } }, // 2026-12-28 W1（台帳 #2004 ④・柱4・統括役 12/28 13時台の OK）: 地図の木（竹内さん本人の番の木 quality_daily route:map_tree の今の節〔駅→駅:場面→お客様の通・薄い段は上の段へ戻す〕と、その節の本人の一手の数）を地図の文に1行足す。数だけ・一手を勧めない（P0 9eb6aa9c）・同じ番に駅の想定の1行が出る時は次の駅を外す・申込への一番太い道は出さない（#2003）。off の時は地図の文も digest も1字も変わらない
   { name: "MAP_TREE_ROUTES_LINE", defaultStage: { kind: "off" } }, // 2026-12-28 W1（台帳 #2003・柱4・統括役 12/28 16時台の OK）: 逆算の道（竹内さん本人の番の木の今の節から申込まで、1手先の駅を k=3 通り・木の1つ目＋駅の段で埋める・道ごとに網の一番太い道と網の割合の積・その道の会話が実際に申込まで行った割合・今の駅の実際の申込の割合）を地図の文に1行足す。数だけ・どの道で進めるかはブレインが選ぶ（P0 9eb6aa9c）・同じ番に駅の想定の1行が出る時は1手先の割合を外す。off の時は地図の文も digest も1字も変わらない
   { name: "MAP_TREE_ROUTES_FIT", defaultStage: { kind: "off" } }, // 2026-12-29 W1（台帳 #2003 手5「当てはめて判断」・KB 5c06b451・3b3bacfb・統括役 12/29 19時台の OK）: 道の当てはめ（竹内さん本人の番の木の今の駅の次の駅の全部＝細分化した道を k 本に絞らず、今の節の数で 当てはまりそう〔割合 5% 以上〕／少ない／数で外せる〔今の節 10番以上と親の段の両方で 0〕に分ける）の1行を地図の文に足す。on の番は逆算の道の1行の代わり・数だけ・どの道が当てはまるかはブレインが会話と把握を読んで決める（P0 9eb6aa9c）・同じ番に駅の想定の1行が出る時は割合を外す・出た番は木の1行の次の駅を外す。off の時は地図の文も digest も1字も変わらない
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 作ったまま off で「段の名簿に無い」＝試験に通っても段の表で on に出来なかった物（読み手を stagedOn に替えた7本＋もう段で読んでいた BRAIN_MATERIAL_PARALLEL）
+  { name: "BACKPLAN_NEXT_STONE", defaultStage: { kind: "off" } },
+  { name: "BACKPLAN_TO_WRITER", defaultStage: { kind: "off" } },
+  { name: "STATION_STATE_LINE", defaultStage: { kind: "off" } },
+  { name: "BRAIN_ESTIMATE_REACTION", defaultStage: { kind: "off" } },
+  { name: "BRAIN_FULFIL_TURN", defaultStage: { kind: "off" } },
+  { name: "SUBSTATE_CONTEXT", defaultStage: { kind: "off" } },
+  { name: "SUBSTATE_MULTI_STATION", defaultStage: { kind: "off" } },
+  { name: "BRAIN_MATERIAL_PARALLEL", defaultStage: { kind: "off" } },
   { name: "BRAIN_ROUTE_FIT", defaultStage: { kind: "off" } }, // 2026-12-30 W1（台帳 #2003 L2 の2段目・KB 5c06b451・3b3bacfb・P0 9eb6aa9c・竹内さんの答え c3cdbbce＝最大5本まででよい・統括役 12/30 19時台の書面の OK）: 道の当てはめ（MAP_TREE_ROUTES_FIT）の1行の後ろに、ブレインが道ごとに判断する道（木の頭 最大4本＋竹内さんの似た番の次の駅の頭1・最大5本・app/lib/brain-route-fit）の名前を「／判断する道: ①…」で足し、詳しく書く道を4本にする。MAP_TREE_ROUTES_FIT が on で1行が出る番だけ効く・候補が無い番と off の時は地図の文も digest も1字も変わらない・入らない時は L1 の縮め方→段を落とす（印 brain_route_fit_dropped）
   { name: "NEAR_MAP_COLS_LATER_READ", defaultStage: { kind: "all" } }, // 2026-12-31 2時台 W1（台帳 #2003 L2 の3段目の戻すスイッチ・統括役 12/30 20時台の頼み・名前は 21時台の決め「既定は on（今の 68b6d3940 の形）。off の時は、前の URL（later・turn_at なし）で読む」）: on＝入口の意見の地図の段の列を turn_at・later つきで読む（BRAIN_ROUTE_FIT の on と off で同じ URL）／off＝前の URL で読み、判断する道の似た番の行を置き場に置かない（BRAIN_ROUTE_FIT が on でも置かない）。app/lib/brain-route-similar-store.ts
   { name: "BRAIN_READ_FIRST", defaultStage: { kind: "off" } }, // 2026-12-29 W1（台帳 #2064 案2・統括役 12/29 16:44 の決め・竹内さん KB P1 253a706b）: ブレインを2回呼ぶ（② 読む→③〜⑤ の数→一手・app/lib/brain-read-first.ts）。on の最初の1回だけ・1回目が使えない番は今の1回

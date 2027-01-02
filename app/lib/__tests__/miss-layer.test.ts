@@ -125,6 +125,8 @@ console.log("■ 台帳の行と持ち主・続いた朝");
   t("層だけの鍵も表で決まる（分からない → #2290）", missLayerOwnedBy({ key: "miss_layer/unknown", layer: "unknown" }, rows, tbl)?.id === 2290);
   t("葉（forecast_leaf）は表より先", missLayerOwnedBy(tree, [...rows, { id: 7, stage: "todo", owner: "統括役", title: "x", forecast_leaf: tree.key }], tbl)?.id === 7);
   t("既定の表: 鍵は重ならず・id は正の数・今の3つの型を持つ", new Set(MISS_LAYER_OWNER_ITEMS.map((x) => x.key)).size === MISS_LAYER_OWNER_ITEMS.length && MISS_LAYER_OWNER_ITEMS.every((x) => x.item > 0 && x.key.startsWith("miss_layer/")) && MISS_LAYER_OWNER_ITEM_IDS.length >= 3 && MISS_LAYER_OWNER_ITEMS.some((x) => x.key === "miss_layer/thinking/now_fulfillable:used"));
+  // 2027-01-02 作業員W1（#2289 の (a)）: 事実だけの外れを 出口・書き手 に付けた後の本番の一番多い型（書き手×反映）にも持ち主の行がある（#2301）
+  t("既定の表: 出口・書き手×反映 の鍵は missBreakKeyOf の形で #2301", MISS_LAYER_OWNER_ITEMS.find((x) => x.key === missBreakKeyOf("exit_writer", { part: "書き手", stage: "reflected" }))?.item === 2301);
   const h = [{ day: "2026-12-31", value: 1 }, { day: "2026-12-30", value: 1 }, { day: "2026-12-29", value: 0 }, { day: "2026-12-28", value: 1 }];
   t("続いた朝: 今日＋前の2日（途中の 0 で切れる）＝3", ownedDaysOf("2027-01-01", true, h) === 3);
   t("今日が無ければ 0", ownedDaysOf("2027-01-01", false, h) === 0);

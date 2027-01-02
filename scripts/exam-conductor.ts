@@ -94,7 +94,7 @@ import { fillProblemsFromShared, sharedProblemsEnabled } from "./lib/exam-proble
 import { bisectPlan } from "./lib/exam-bisect";
 import { checkEnvNames, formatUnread, missingPrereqs, prereqBlockLine, PREREQ_PASS_FLAG, sameAsDefault } from "./lib/exam-env-check";
 import { acquireAddLock, baseLabelOf as dupBaseLabelOf, findDuplicateJob, duplicateJobLine, isQueuedJobFile, type QueuedJobLite } from "./lib/exam-dup-guard";
-import { syncExamWorktree, followMainAllowed, decidePairPin, queuePairPin, pairPartnerLabels, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
+import { syncExamWorktree, followMainAllowed, decidePairPin, queuePairPin, sameVersionPartners, headOfCwd, type PairPartnerRun } from "./lib/exam-worktree-sync";
 import * as rl from "./lib/runner-lock"; // 2026-12-08 作業員C: 係の鍵（起動時刻・鼓動・レーン）
 import * as tg from "./lib/tsc-gh"; // 2026-12-11 作業員G: 型の点検を GitHub Actions へ（Vercel の組み立て代 $337/月の止め）・1日の上限
 import * as cl from "./lib/exam-claim-lock"; // 2026-12-09 作業員L2代目: 依頼の取り合いを排他に・済みへ移す時に元が無くても落ちない
@@ -1551,7 +1551,7 @@ const runHeadOf = new Map<string, string>();
 /** 対の相手（on／off／main を入れ替えた名）の結果から、流れた時刻と版を読む（無い・読めない相手は外す） */
 function pairPartnerRunsOf(label: string): PairPartnerRun[] {
   const out: PairPartnerRun[] = [];
-  for (const l of pairPartnerLabels(label)) {
+  for (const l of sameVersionPartners(label)) { // 2027-01-02 統括役（#2253）: 1本だけ on の組（one-…）は今夜の main の組と同じ版で
     try {
       const r = JSON.parse(readFileSync(join(RES, `${l}.json`), "utf8")) as Record<string, unknown>;
       out.push({ label: l, at: typeof r.at === "string" ? r.at : null, runHead: typeof r.runHead === "string" ? r.runHead : null });

@@ -13,6 +13,7 @@
 import type { RouteNodeId, RouteBranchId, ApplyRouteLocation } from "./apply-route-map";
 import type { ReplyScene } from "./reply-scene";
 import { stageOn } from "./rollout";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 type Env = Record<string, string | undefined>;
 // ⛔ 2026-11-12 凍結（統括役の決め・既定 off のまま・消すのは後でまとめて）: ブレインの材料に渡すと効かなかった。
@@ -215,7 +216,8 @@ export function substateAlsoHit(loc: Pick<ApplyRouteLocation, "node" | "branch">
 //   スイッチ SUBSTATE_MULTI_STATION: 既定 off（置き場の駅1つのまま＝substatesFor も今と同じ）
 export function substateMultiStationOn(env: Env = typeof process !== "undefined" ? process.env : {}): boolean {
   // 2026-11-27 作業員A（段階で読む・画面からも読まれうるので rollout.stageOn の同期の読み＝env と _STAGE・会話 id なし＝pct は off 扱い）
-  return stageOn("SUBSTATE_MULTI_STATION", null, env, []);
+  // 2027-01-02 統括役（#2253）: 画面（use client 44本）から辿れるファイルに入っていない事を数えて確かめた → 段の表の段が効く読み口へ（表に行が無ければ今と同じ答え）
+  return stagedOn("SUBSTATE_MULTI_STATION", env, STAGE_OFF);
 }
 /** 状態 → 置き場のほかに出てよい駅（駅の id・分かれ道の id） */
 export const SUBSTATE_ALSO_AT: Readonly<Record<string, readonly string[]>> = {

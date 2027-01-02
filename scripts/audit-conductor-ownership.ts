@@ -6,7 +6,9 @@
 //   --write は持つのある部品だけ own:<key>:delivered・own:<key>:lift と、全体の own:_reach:summary を足す（下書きは目印の照らしにだけ使い、出さない・書かない）
 // 実行: npx tsx --env-file=.env.local scripts/audit-conductor-ownership.ts [--days=7] [--write]
 import { createClient } from "@supabase/supabase-js";
-import { ownershipTable, ownershipLines, type OwnDecision, type OwnAix } from "../app/lib/conductor-ownership";
+import { ownershipTable, ownershipLines, OWN_ROWS, type OwnDecision, type OwnAix } from "../app/lib/conductor-ownership";
+import { placedOwnRows } from "./lib/duty-placed"; // 2027-01-02 統括役（#2253）
+import { SWITCH_TARGET_MARK } from "./lib/exam-snapshot-need";
 import { partMarkerCoverage, partReachLines, partReachSummary, partReachTable, PART_ROWS } from "../app/lib/part-reach";
 import { aixVocab, prodReachTurns, staffAixTypesOf, staticPartLines, type ProdDecision, type ProdWatch } from "./lib/part-reach-inputs";
 // 2026-12-30 統括役（#1770・#2066）: 部品を流れの手に置き、手ごとの4つを出す（試験の報告 audit-exam-part-reach と同じ関数・own:_reach:summary の detail.byPlace）
@@ -47,7 +49,8 @@ const arg = (k: string, d: string) => process.argv.find((a) => a.startsWith(`--$
     for (const r of (data ?? []) as Array<{ conversation_id: string; created_at: string; aix_type: string | null }>) ax.push({ conv: r.conversation_id, at: r.created_at, type: String(r.aix_type ?? "") });
     if ((data ?? []).length < 1000) break;
   }
-  const cs = ownershipTable(ds, ax);
+  // 2027-01-02 統括役（#2253）: 受け持ち表に自動で載せた行（流れの置き場から・印のある物）も同じ数えに入れる＝載せただけで数えない、を作らない
+  const cs = ownershipTable(ds, ax, [...OWN_ROWS, ...placedOwnRows(SWITCH_TARGET_MARK)]);
   const marked = ds.filter((d) => typeof d.digest.mtk === "string").length;
   console.log(ownershipLines(cs, ds.length, marked).join("\n"));
   for (const c of cs) if (c.gaps.length) console.log(`  欠け ${c.name}: ${c.gaps.join("／")}`);

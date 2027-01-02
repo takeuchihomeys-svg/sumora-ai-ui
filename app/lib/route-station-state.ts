@@ -4,6 +4,7 @@
 //   今ある材料の出所: customer-state（段・since・内覧の予定）・AIX の札（aix-state-card: 束・内覧・見積・確認・候補）・行動台帳（約束）・番の型（route type）。
 //   足りない物（駅に入ってからの日数・見積と束の後のお客様の通の有無）は STATION_STATE_LINE=on の時だけ材料の1行に（既定 off＝1文字も変わらない）。
 import type { AixStateCard } from "./aix-state-card";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 export type StationNeed = { key: string; label: string; source: string | null };
 /** 駅ごとの要る状態（source＝今ある材料の出所・null＝足りない＝この1行で埋める） */
@@ -32,7 +33,7 @@ export const STAY_MEDIAN_WON: Record<string, { median: number; p75: number; n: n
   viewing_scheduled: { median: 0.3, p75: 54, n: 17 }, viewed: { median: 4.7, p75: 61, n: 10 },
 };
 export function stationStateLineOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.STATION_STATE_LINE ?? "").trim().toLowerCase() === "on";
+  return stagedOn("STATION_STATE_LINE", env, STAGE_OFF); // 2027-01-02 統括役（#2253）: 段階で読む（env だけでは試験に通っても段の表で on に出来なかった・答えは今と同じ）
 }
 type Msg = { sender: string; createdAt: string };
 /** 足りない物を埋める1行（純関数・当たらない時は ""）。since＝customer-state の今の段階になった時刻・card＝AIX の札（無ければ見積の後の通は出さない） */

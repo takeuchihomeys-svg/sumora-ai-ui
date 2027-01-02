@@ -135,3 +135,65 @@ export function carryLine(c: CarryRec | null | undefined): string | null {
   const head = c.whole ? `前の晩 ${md(c.from)} は比べていない（${c.wholeWhy}）＝その晩の候補を丸ごと ${c.ids.length}問` : `前の晩 ${md(c.from)} に消えた ${c.ids.length}問（${whyText(c.byWhy)}）`;
   return `持ち越し（#2297）: ${head}を先頭に（続けて消えた晩の多い問から）${c.stageSkipped ? `・段の違い ${c.stageSkipped}問は入れない（わざと比べない）` : ""}${c.source === "uncomparable" ? `・⚠ 比べのファイルが無く realmiss-uncomparable.json の ids で読んだ（訳なし${c.stageUnknown ? `・段の違い ${c.stageUnknown}問を分けられない＝入れた` : ""}）` : ""}${c.again.length ? `・⚠ ${CARRY_AGAIN_NIGHTS}晩以上続けて消えた ${c.again.length}問（${whyText(c.againByWhy)}・一番長い ${Math.max(...c.again.map((id) => c.streak[id]))}晩）` : ""}${c.notInTable.length ? `・今夜の表に無い ${c.notInTable.length}問は持ち越さない` : ""}${bal}`;
 }
+
+/**
+ * 2027-01-02 W2（#2297・統括役 01/02 12時台「持ち越しで入った N問のうち比べられた M（訳ごと）の1行と比べのファイルの carryOutcome・
+ *   2晩続けて消えた問は訳と一緒に id も（朝に追えるように）・流れの点検の why にも要を」）: 持ち越しの結果（純関数）。
+ *   理解の書面: ① 形＝今夜の比べ（compareAndPrint）の後に1回だけ数える手（順に行う手の最後・分かれ道なし・比べも組み方も変えない）。
+ *   ② 前提: 入口は今夜の組み方の carry（前の版のファイル・持ち越し off の晩は無い＝null）と今夜の比べの pairs（今夜流した問だけ＝main の控えの ids）。
+ *      持ち越した問は3つに分かれる: 流して比べた／流したが消えた（今夜の訳＝次の晩の持ち越しと同じ lostWhyOf）／流していない（組み方の上限で次の晩へ・#2298 ③）。
+ *      段の違い（わざと比べない）は消えたに数えない（次の晩も持ち越さない）。流していない問で組み方の capDeferred に無い物は「結果なし」（訳の分からない外れを隠さない）。
+ *   ③ 入れ物: 比べのファイルの carryOutcome（問ごと）と晩の控えの carry（数と続けて消えた id・realmiss-night.nightCarryOf）＝流れの点検の why に要が出る。
+ *   ④ 続けて消えた晩＝持ち越しの streak（前の晩まで続けて消えた晩）＋1＝次の晩の持ち越しの streak と同じ数え（持ち越して今夜も消えた問は全部 2晩以上）。
+ */
+export type CarryOutcomeAgain = { id: string; prevWhy: CarryWhy; why: CarryWhy; nights: number };
+export type CarryOutcome = {
+  v: 1;
+  /** 持ち越しの元の晩 */ from: string;
+  /** 持ち越した問・そのうち今夜流した・比べた・段の違い（わざと比べない）・流していない */ n: number; ran: number; compared: number; stage: number; notRun: number;
+  /** 前の晩の訳ごとの持ち越した数と比べた数 */ byWhy: Partial<Record<CarryWhy, { n: number; compared: number }>>;
+  /** 今夜も消えた問の今夜の訳ごとの数 */ lostByWhy: Partial<Record<CarryWhy, number>>;
+  /** 今夜も消えた問（続けて消えた晩の多い順・同じ晩数は持ち越しの順） */ again: CarryOutcomeAgain[];
+};
+export function carryOutcomeOf(i: {
+  carry: Pick<CarryRec, "from" | "ids" | "whyOf" | "streak"> | null | undefined;
+  /** 今夜流した問（main の控えの ids＝比べの表） */ planned: ReadonlyArray<string>;
+  /** 今夜の比べの pairs */ pairs: ReadonlyArray<CarryPair>;
+  capIds?: CarryIn["capIds"];
+  /** 今夜の組み方が上限に入らず次の晩へ回した問（NightPlan.capDeferred の id） */ capDeferred?: ReadonlyArray<string> | null;
+}): CarryOutcome | null {
+  if (!i.carry || !Array.isArray(i.carry.ids)) return null;
+  const planned = new Set(i.planned), capDef = new Set(i.capDeferred ?? []);
+  const byId = new Map<string, CarryPair>();
+  for (const p of i.pairs) if (p?.id && !byId.has(p.id)) byId.set(p.id, p);
+  const byWhy: CarryOutcome["byWhy"] = {}, lostByWhy: CarryOutcome["lostByWhy"] = {}, again: CarryOutcomeAgain[] = [];
+  let ran = 0, compared = 0, stage = 0, notRun = 0;
+  const ids = [...new Set(i.carry.ids)];
+  for (const id of ids) {
+    const prevWhy: CarryWhy = i.carry.whyOf?.[id] ?? "訳なし";
+    const b = (byWhy[prevWhy] ??= { n: 0, compared: 0 });
+    b.n++;
+    let why: CarryWhy | null;
+    if (!planned.has(id)) { notRun++; why = capDef.has(id) ? "上限で次の晩へ" : "結果なし"; }
+    else {
+      ran++;
+      const p = byId.get(id);
+      if (p && p.move === CARRY_UNCOMPARABLE_MOVE && (p.why ?? "").startsWith(CARRY_STAGE_DIFF_WHY)) { stage++; continue; }
+      why = p ? lostWhyOf(p, i.capIds) : "結果なし";
+    }
+    if (!why) { compared++; b.compared++; continue; }
+    lostByWhy[why] = (lostByWhy[why] ?? 0) + 1;
+    again.push({ id, prevWhy, why, nights: Math.max(1, Number(i.carry.streak?.[id]) || 1) + 1 });
+  }
+  again.sort((x, y) => y.nights - x.nights);
+  return { v: 1, from: i.carry.from, n: ids.length, ran, compared, stage, notRun, byWhy, lostByWhy, again };
+}
+/** 持ち越しの結果の字（純関数・比べの口の1行と、今夜も消えた問の id の1行）。持ち越しの無い晩（前の版・off）は出さない・持ち越し 0 は 0 を見せる */
+export function carryOutcomeLines(o: CarryOutcome | null | undefined, k = 40): string[] {
+  if (!o) return [];
+  const bw = CARRY_WHYS.filter((w) => (o.byWhy[w]?.n ?? 0) > 0).map((w) => `${w} ${o.byWhy[w]!.compared}/${o.byWhy[w]!.n}`).join("・") || "0";
+  const head = `持ち越しの結果（#2297）: 前の晩 ${md(o.from)} から持ち越した ${o.n}問（今夜流した ${o.ran}${o.notRun ? `・流していない ${o.notRun}` : ""}）のうち比べた ${o.compared}（前の晩の訳ごとに 比べた/持ち越した: ${bw}）${o.stage ? `・段の違い ${o.stage}（わざと比べない）` : ""}・今夜も消えた ${o.again.length}${o.again.length ? `（${whyText(o.lostByWhy)}）` : ""}`;
+  if (!o.again.length) return [head];
+  const xs = o.again.slice(0, k).map((a) => `${a.id}（${a.prevWhy}→${a.why}・${a.nights}晩）`).join("、");
+  return [head, `⚠ ${CARRY_AGAIN_NIGHTS}晩以上続けて消えた ${o.again.length}問（一番長い ${o.again[0].nights}晩）: ${xs}${o.again.length > k ? ` ほか ${o.again.length - k}（比べのファイルの carryOutcome.again）` : ""}`];
+}

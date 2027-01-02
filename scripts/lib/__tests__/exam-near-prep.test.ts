@@ -553,6 +553,35 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
         if (prevPrevDays === undefined) delete process.env.EXAM_KEYED_PREV_DAYS; else process.env.EXAM_KEYED_PREV_DAYS = prevPrevDays;
       }
     });
+    // 2027-01-02 W2（統括役 01/02 12時台・8ca0c3ff2 #1698 (B) の対）: 既定（前の日 7日まで）のまま、2日目の鍵が要る読みは1日目の控えに当たる（欠け 0・hitPrevDay 1）。
+    //   上の2つ（EXAM_KEYED_PREV_DAYS=0＝日を分けて数える）と対。off に戻すと2日目は欠ける（止めるスイッチの確かめ）
+    await t("前の日の控え（既定 7日）: 1日目に解いた鍵が要る読みは2日目に欠けない（hitPrevDay 1）・EXAM_KEYED_PREV_DAYS=0 では2日目も欠ける", async () => {
+      const dir = join(root, "db-snapshot-prev-day");
+      const u = "https://x.supabase.co/rest/v1/rpc/match_conductor_focus";
+      const body = JSON.stringify({ query_embedding: "[0.2]", p_before: "2026-12-27T10:00:00Z", p_exclude_conv: "orig", p_exclude_pc: "pcA", match_count: 40, max_distance: 0.3, p_writer: "takeuchi" });
+      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY; const prevPrevDays = process.env.EXAM_KEYED_PREV_DAYS;
+      globalThis.fetch = (async () => new Response("[]", { status: 401 })) as typeof fetch;
+      try {
+        delete process.env.EXAM_KEYED_PREV_DAYS; // 既定
+        const st = installDbSnapshot({ dir, excludeIds: () => ["convA", "pcA"], keyHint: () => "q742" });
+        const keyed = () => Object.values(st.skipKeyed ?? {}).reduce((a, b) => a + b, 0);
+        const read = async (d: string) => { process.env.EXAM_DB_SNAPSHOT_DAY = d; const k0 = keyed(); await fetch(u, { method: "POST", body }); return keyed() - k0; };
+        const resolveAll = (d: string) => { const p = join(dir, d, "pending"); for (const f of existsSync(p) ? readdirSync(p) : []) { writeFileSync(join(dir, d, f), JSON.stringify({ status: 200, contentType: "application/json", contentRange: null, body: "[]", at: "x", table: "match_conductor_focus" })); unlinkSync(join(p, f)); } };
+        assert.equal(await read("2026-12-27"), 1, "1日目: 控えが無い＝欠けて頼みを残す");
+        resolveAll("2026-12-27");
+        assert.equal(await read("2026-12-27"), 0, "1日目: 解いた後は当たる");
+        const h0 = st.hitPrevDay ?? 0;
+        assert.equal(await read("2026-12-28"), 0, "2日目: 前の日の控えに当たる＝欠けない（持ち越しで測り直した材料の問が比べられる）");
+        assert.equal((st.hitPrevDay ?? 0) - h0, 1, "前の日で当たった回を数える（brain-exam の写しの1行）");
+        assert.ok(!existsSync(join(dir, "2026-12-28", "pending")) || readdirSync(join(dir, "2026-12-28", "pending")).length === 0, "前の日で当たった読みは今日のフォルダに頼みを作らない（両脚が同じ控えを読む）");
+        process.env.EXAM_KEYED_PREV_DAYS = "0";
+        assert.equal(await read("2026-12-29"), 1, "EXAM_KEYED_PREV_DAYS=0: 今日だけ＝新しい日は欠ける（今まで通り）");
+      } finally {
+        globalThis.fetch = orig;
+        if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;
+        if (prevPrevDays === undefined) delete process.env.EXAM_KEYED_PREV_DAYS; else process.env.EXAM_KEYED_PREV_DAYS = prevPrevDays;
+      }
+    });
     await t("つなぎ: 係・表の台本の2か所が今の版で数え、brain-exam が印に版と env を書く（名前だけの数えに戻さない）", () => {
       const cond = readFileSync("scripts/exam-conductor.ts", "utf8").replace(/\r\n/g, "\n");
       const fn = cond.slice(cond.indexOf("async function nearPrepInRun("), cond.indexOf("\n}\n", cond.indexOf("async function nearPrepInRun(")));

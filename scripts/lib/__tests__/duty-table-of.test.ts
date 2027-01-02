@@ -67,10 +67,10 @@ t("載っていない物の種類ごとの数（多い順・載っている物�
   const ts = ["SW_PART", "SW_EXEMPT", "SW_TOOL", "SW_NOWHERE", "SW_LINK_OK", "SW_NOOWN"].map((sw) => dutyTableOf(sw, base));
   assert.deepEqual(dutyTableCounts(ts), [{ kind: "markless_app", n: 2 }, { kind: "mark_no_own", n: 1 }, { kind: "not_in_app", n: 1 }]);
 });
-t("種類の字は全部ある・載っている種類は3つ", () => {
-  const all: DutyTableKind[] = ["exempt", "part", "duty_parts", "own_no_duty", "mark_no_own", "writer_mark", "foundation_only", "link_no_duty", "markless_app", "not_in_app"];
+t("種類の字は全部ある・載っている種類は4つ", () => {
+  const all: DutyTableKind[] = ["exempt", "part", "duty_parts", "placed", "own_no_duty", "mark_no_own", "writer_mark", "foundation_only", "link_no_duty", "markless_app", "not_in_app"];
   for (const k of all) assert.ok(DUTY_TABLE_KIND_JA[k].length > 0, k);
-  assert.deepEqual([...DUTY_TABLE_OK_KINDS].sort(), ["duty_parts", "exempt", "part"]);
+  assert.deepEqual([...DUTY_TABLE_OK_KINDS].sort(), ["duty_parts", "exempt", "part", "placed"]);
 });
 
 // 連携の点検（構造）: ② と段上げの本当の関所が同じ表を読む

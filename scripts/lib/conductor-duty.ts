@@ -16,7 +16,9 @@ export type DutyRow = { id: string; name: string; owner: string; have: string[];
   /** 2026-11-26 作業員A（#662・統括役の決め「受け持ち表は1つの題に」）: この土台の下の部品（app/lib/conductor-ownership の OWN_ROWS の key）＝毎朝の1枚で土台の段の下に部品ごとの番の数を1行 */
   partKeys?: string[];
   /** 2026-11-30 作業員A（統括役の決め）: 段には数えない物差しの行（受け持ち表は統括のつながりを数える物・物差しはここに残す） */
-  measure?: string[] };
+  measure?: string[];
+  /** 2027-01-02 統括役（#2253）: 流れの置き場と連携の地図から自動で載せたスイッチの名（scripts/lib/duty-placed・手で書いた partKeys が先） */
+  placed?: string[] };
 /**
  * 2026-11-30 作業員A（#662・統括役の決め）: 部品の表に無かった材料の印のうち A の分を土台の下へ（土台の行そのものは触らない・下で足す）。
  *   L の分 10（L の 7647f8d33 の振り分け）もここで受ける＝土台の行の partKeys は触らない（今夜の合わせで L の行の partKeys と重なっても数えるのは1回）。
@@ -40,6 +42,7 @@ export const PART_KEYS_1130: Readonly<Record<string, readonly string[]>> = {
   "n.lessons": ["owner_book_cards"], // 2026-12-01 作業員A（D の見つけ）: 竹内さんの考え方の本のカード
 };
 import { FOUNDATION_N } from "./foundation-table";
+import { placedByDuty } from "./duty-placed"; // 2027-01-02 統括役（#2253）: 受け持ち表の行を流れの置き場から自動で
 const CONDUCTOR_DUTY_BASE: readonly DutyRow[] = [
   { id: "n.promise", name: "約束", owner: "作業員L", have: ["read.overdue_promises"], use: ["conductor.our_side"], reflect: ["conductor.compose_roles"], parts: ["BRIEF_CARRY_TO_WRITER"], partKeys: ["check_promise_flow", "pickup_promise_flow", "now_fulfillable"] },
   { id: "n.chrono", name: "時系列", owner: "作業員L", have: ["read.timeline"], use: ["conductor.brief"], reflect: ["writer.situation"] },
@@ -107,7 +110,10 @@ export const PART_KEYS_1230: Readonly<Record<string, readonly string[]>> = {
 export const PART_KEYS_0102: Readonly<Record<string, readonly string[]>> = {
   "route.path": ["interest_leaf"], "n.promise": ["follows_promise_only"], "n.feeling": ["mindset_gap_leaf"],
 };
-export const CONDUCTOR_DUTY: readonly DutyRow[] = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N).map((r) => {
+const DUTY_ROWS_0 = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N);
+const PLACED = placedByDuty(DUTY_ROWS_0);
+export const CONDUCTOR_DUTY: readonly DutyRow[] = DUTY_ROWS_0.map((r0) => {
+  const r: DutyRow = PLACED.get(r0.id)?.length ? { ...r0, placed: PLACED.get(r0.id) } : r0;
   const add = [...(PART_KEYS_1130[r.id] ?? []), ...(PART_KEYS_RELATION_1201[r.id] ?? []), ...(PART_KEYS_1207[r.id] ?? []), ...(PART_KEYS_1225[r.id] ?? []), ...(PART_KEYS_1227[r.id] ?? []), ...(PART_KEYS_1228[r.id] ?? []), ...(PART_KEYS_1230[r.id] ?? []), ...(PART_KEYS_0102[r.id] ?? [])];
   return add.length ? { ...r, partKeys: [...new Set([...(r.partKeys ?? []), ...add])] } : r;
 });

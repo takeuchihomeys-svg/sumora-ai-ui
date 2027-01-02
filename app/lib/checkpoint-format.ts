@@ -42,6 +42,43 @@ export function escapeControlCharsInStrings(json: string): string {
 }
 
 /**
+ * escapeControlCharsInStrings の直しに加えて、文字列の外で } か ] の直前（間は JSON の空白だけ）にある末尾のカンマを外す。
+ *   2027-01-01 作業員W1（台帳 #2191・柱3）: 試験の録音の全部（01/01 に数えた）で DeepSeek のブレインの答え 64,132 のうち 22 が
+ *   末尾のカンマ1つだけで JSON が読めず、ブレインの判断が null になっていた（se1964 の q353＝ai_summary_json の末尾のカンマ1つ）。
+ *   統括役 01/01 の答えの守り: 「文字列の中のカンマは消さない・} と ] の直前のカンマだけ外す」。
+ *   ・文字列の中（\" の後も）のカンマ、要素の間のカンマは残す。文字列の見分けは JSON.parse と同じ（\ の次の字は飛ばす・" で出入り）。
+ *   ・正しい JSON には文字列の外に } か ] の直前のカンマが無い＝escapeControlCharsInStrings で読めていた答えは1字も変わらない
+ *     （外すカンマが無ければ、返す文字は escapeControlCharsInStrings の返す文字と同じ）。
+ *   ・カンマが2つ続く・カンマが抜けている・途中で切れている形は直さない（読めないまま）。
+ *   使う所は読みの正本 parseBrainJsonText の2回目の読みだけ（2027-01-02 #2193 の後: brain-core の tryParseBrainJson・brain-read-first・試験の録音の読めるかが通る。
+ *   セーブデータの読み parseCheckpointOutput と brain-core のほかの使い手は escapeControlCharsInStrings のまま）。
+ */
+export function repairJsonLoose(json: string): string {
+  const s = escapeControlCharsInStrings(json);
+  let out = "";
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      out += ch;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === ",") {
+      let j = i + 1;
+      while (j < s.length && (s[j] === " " || s[j] === "\n" || s[j] === "\r" || s[j] === "\t")) j++;
+      if (s[j] === "}" || s[j] === "]") continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
  * モデルの出力を読む。stopReason が max_tokens なら途中で切れている（保存しない）。
  * コードブロック・前後の説明文は外す。軽い崩れ（文字列内の生の改行）は直して読む。
  */
@@ -102,5 +139,7 @@ export function parseBrainJsonText(text: string): Record<string, unknown> | null
   if (fb === -1 || lb <= fb) return null;
   const body = text.slice(fb, lb + 1);
   try { return JSON.parse(body) as Record<string, unknown>; } catch { /* 下で直して読む */ }
-  try { return JSON.parse(escapeControlCharsInStrings(body)) as Record<string, unknown>; } catch { return null; }
+  // 2027-01-02 作業員W1（#2191・df7cfc833 を #2193 の正本へ移した）: 2回目の読みは repairJsonLoose（制御字の直し＋文字列の外の } と ] の直前の末尾のカンマだけ外す）。
+  //   brain-core の tryParseBrainJson・brain-read-first・試験の録音の「1番目に固定」の読めるかが同じここを通る＝1か所の差し替えで全部そろう
+  try { return JSON.parse(repairJsonLoose(body)) as Record<string, unknown>; } catch { return null; }
 }

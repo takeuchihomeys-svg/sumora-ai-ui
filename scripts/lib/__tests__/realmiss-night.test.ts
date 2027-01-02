@@ -8,8 +8,10 @@ import {
   dropScenesText, hasCompareLine, missCostText, nightKeyOfLabel, nightMissRotOf, nightMissRotText, nightPartRecOf, partMarksOfLog, partStopOf, planNightOf, readRealmissNight, realmissNightFile, realmissNightLine,
   realmissNightRecordOf, realmissNightStateOf, stopsText, writeRealmissNight, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW,
   comparedShareOf, nightLostOf, nightLostText, REALMISS_CMP_SHARE_MIN, REALMISS_CMP_SHARE_RED,
-  type NightRowIn, type PartRunLite, type RealmissNightRecord,
+  type NightPartRec, type NightRowIn, type PartRunLite, type RealmissNightRecord,
 } from "../realmiss-night";
+
+import { nightCarryOf, nightCarryText } from "../realmiss-night"; // 2027-01-02 W2（#2297）: 持ち越しの結果の控え（別の行＝#1707 の import の行と並べて直さない）
 
 let ok = 0;
 const t = (name: string, fn: () => void) => { try { fn(); ok++; } catch (e) { console.error(`NG ${name}`); throw e; } };
@@ -57,6 +59,36 @@ t("回の止まり: 流さない（上限）・完走は 0＝ok／1＝歯止め�
   assert.equal(partStopOf({ completed: false, exit: 1, spentUsd: 2.5, capUsd: 3.5 }, null), "other", "上限の 98% より下は上限にしない");
   assert.equal(partStopOf({ completed: false, exit: 2, spentUsd: 0.1, capUsd: 3.5 }, none), "other");
   assert.equal(partStopOf({ completed: false, exit: 1, spentUsd: 1, capUsd: 0 }, none), "other", "上限 0 は額で決めない");
+});
+// 2027-01-02 W2（#1707・統括役 12時前の決め「partMarksOfLog に balance・晩の控えの stop の訳にも残高」）: 12/31 の晩は全部 on の外れの回が歯止めで終わり（stop=guard）、残高切れが見えなかった
+t("残高の印: Insufficient Balance の行を回の区切りの中だけ数える・無い回は欄を付けない（前の版の控えと同じ形）", () => {
+  const BAL = [
+    "=== テスト「brain-exam-rt-on-1231-m」 ===",
+    "[YUMA3] ○ q1#1",
+    "DeepSeek 402: {\"error\":{\"message\":\"Insufficient Balance\"}}",
+    "DeepSeek 402: {\"error\":{\"message\":\"Insufficient Balance\"}}",
+    "失敗: ブレインが null（q2#1）",
+    "  外れ の終わり: 1・使った額 $0.10",
+    "=== テスト「brain-exam-rt-on-1231-a」 ===",
+    "[YUMA3] ○ q3#1",
+  ].join("\n");
+  assert.deepEqual(partMarksOfLog(BAL, "rt-on-1231-m"), { nulls: 1, strict: 0, fetch: 0, guard: 0, cap: 0, balance: 2 });
+  assert.deepEqual(partMarksOfLog(BAL, "rt-on-1231-a"), { nulls: 0, strict: 0, fetch: 0, guard: 0, cap: 0 }, "残高の行の無い回は balance の欄が無い");
+  assert.equal(Object.prototype.hasOwnProperty.call(partMarksOfLog(LOG, "rt-on-1228-m"), "balance"), false, "前からの試験の控えの形は変えない");
+});
+t("残高切れ: null のある回は完走（歯止め）でも残高切れ・null の無い回（やり直しで通った）は今まで通り・途中で止まった回は上限の印が先", () => {
+  const none = { nulls: 0, strict: 0, fetch: 0, guard: 0, cap: 0 };
+  assert.equal(partStopOf({ completed: true, exit: 1 }, { ...none, nulls: 48, guard: 4, balance: 596 }), "balance", "12/31 の全部 on の外れの回（今までは guard）");
+  assert.equal(partStopOf({ completed: true, exit: 0 }, { ...none, nulls: 3, balance: 1 }), "balance");
+  assert.equal(partStopOf({ completed: true, exit: 1 }, { ...none, balance: 5 }), "guard", "残高の行があっても null が 0＝比べは欠けない");
+  assert.equal(partStopOf({ completed: true, exit: 0 }, { ...none, nulls: 2 }), "ok", "残高の行の無い null は残高切れにしない");
+  assert.equal(partStopOf({ completed: false, exit: 1, spentUsd: 0.82, capUsd: 0.75 }, { ...none, nulls: 1, guard: 24, cap: 1, balance: 2 }), "cap", "12/31 の main の足した問題（上限で 27/29 に止まった）");
+  assert.equal(partStopOf({ completed: false, exit: 1, spentUsd: 0.1, capUsd: 3.5 }, { ...none, nulls: 9, fetch: 3, balance: 9 }), "balance", "途中で止まり上限の印が無い＝残高が通信の落ちより先");
+  assert.equal(partStopOf({ completed: false, exit: 1, spentUsd: 1.9, capUsd: 1.92 }, { ...none, nulls: 4, balance: 4 }), "balance", "印が読めた回は額より残高の印が先");
+  assert.equal(partStopOf({ skipped: "この組の上限 $3.50 に届いた（使った額 $3.592）" }, { ...none, nulls: 4, balance: 4 }), "cap", "流さなかった回は訳のまま");
+  // 自己点検（壊した形を止める）: 残高の確かめを完走の後ろに戻すと 12/31 の形は guard のまま＝見えない
+  const broken = (p: { completed?: boolean; exit?: number }, m: typeof none & { balance?: number }) => (p.completed ? (p.exit === 0 ? "ok" : "guard") : (m.balance ?? 0) > 0 && m.nulls > 0 ? "balance" : "other");
+  assert.notEqual(broken({ completed: true, exit: 1 }, { ...none, nulls: 48, balance: 596 }), partStopOf({ completed: true, exit: 1 }, { ...none, nulls: 48, balance: 596 }));
 });
 
 // ── 晩の控え（12/28 の晩の形を小さく: 外れ 3・足した 2・守り 5） ──
@@ -115,6 +147,15 @@ t("回の控え: 止まり・印・結果の行の数（控えの done・無け�
   assert.equal(nightPartRecOf(P("m", "x", { ids: null }), null).ids, 0);
   assert.equal(stopsText(rec28), "main の守り 上限で流さない／全部 on の足した問題 上限・守り 上限で流さない");
   assert.match(realmissNightStateOf(rec28).why, /・落ちた問題の場面 AIX:property_send 2・返信:質問 2・足す:保留の締め 1 ほか1場面・/, "朝の1行は上位3場面まで（控えには全部）");
+});
+t("残高切れの字: 残高切れの回は null の数・ほかの止まりで残高の印がある回は印の数を横に（控えの stop の訳）", () => {
+  const none = { nulls: 0, strict: 0, fetch: 0, guard: 0, cap: 0 };
+  const rec = { parts: {
+    main: [P("m", "rt-main-1231-m", {}), P("a", "rt-main-1231-a", {})].map((p, i) => ({ ...nightPartRecOf(p, null), stop: (i ? "cap" : "guard") as NightPartRec["stop"], marks: i ? { ...none, nulls: 1, cap: 1, balance: 2 } : { ...none } })),
+    on: [P("m", "rt-on-1231-m", {})].map((p) => ({ ...nightPartRecOf(p, null), stop: "balance" as NightPartRec["stop"], marks: { ...none, nulls: 48, balance: 596 } })),
+  } };
+  assert.equal(stopsText(rec), "main の足した問題 上限（残高の印 2）／全部 on の外れ 残高切れ（ブレインが null 48）");
+  assert.equal(stopsText({ parts: { main: [], on: [{ ...rec.parts.on[0], marks: null }] } }), "全部 on の外れ 残高切れ（ブレインが null ?）");
 });
 
 t("状態: 控えが無い・読めない・比べた 0（全部 on の結果が無い・main の結果が無い・両方あっても使えない）・一部落ち・流れた（歯止めだけは緑）", () => {
@@ -198,7 +239,7 @@ t("表の台本のつなぎ（文言でなく置き所）: 比べの2つの口�
   assert.match(early, /if \(opts\.morning\) \{ const mn0 = [^\n]*writeNightRecord\(mainLabel, onLabel, rowsWithoutCompare\(mn0, /, "早い戻りの前に控えを書く（12/29 の全部 on 0行＝比べた 0）");
   const late = cap.slice(cap.indexOf("const rep = compareGroups("));
   // 2026-12-30 W2（#1649）: 比べの後の口は竹内さんの基準の数（nstd）も渡す
-  assert.match(late, /const nightRec = opts\.morning \? writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd, lostRec\) : null;/, "比べの後に比べの1問ごとで書く");
+  assert.match(late, /const nightRec = opts\.morning \? writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd, lostRec, nightCarryOf\(carryOut\)\) : null;/, "比べの後に比べの1問ごとで書く（2027-01-02 W2 #2297: 持ち越しの結果も）");
   assert.equal((cap.match(/writeNightRecord\(/g) ?? []).length, 2, "比べの口は2つだけ");
   assert.equal((src.match(/writeNightRecord\(/g) ?? []).length, 3, "定義と2つの口だけ（ほかで書かない）");
   assert.match(src, /compareAndPrint\(m, o, onlyIds\(\), \{ morning: !onlyIds\(\), recordFrom: "compare" \}\)/, "--compare の比べは compare の印・一部の比べは書かない");
@@ -294,10 +335,37 @@ t("自己点検（壊す試し）: 割合を見ない形・lost を控えに残�
   assert.ok(!("lost" in mk({ rows: allBoth(2, 2), lost: { mat: 1, net: 0, stage: 0, noResult: 0, noCount: 0 }, unreadable: "x" })), "読めない晩は書かない");
   const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(/lostRec = nightLostOf\(uncomparableOf\(rep\)\)/.test(run), "比べの口が uncomparableOf から lost を作る");
-  assert.ok(/writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd, lostRec\)/.test(run), "控えを書く口に渡す");
+  assert.ok(/writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd, lostRec, nightCarryOf\(carryOut\)\)/.test(run), "控えを書く口に渡す");
   assert.ok(/\n      lost, \/\/ /.test(run), "realmissNightRecordOf に渡す");
   const auto = readFileSync(join(__dirname, "..", "realmiss-auto.ts"), "utf8");
   assert.ok(auto.includes('if (s.state === "lost") return { state: "broken"') && auto.includes('if (s.state === "short") return { state: "partial"'), "晩の判定が lost を赤・short を黄にする");
+});
+
+// 2027-01-02 W2（#2297・統括役 01/02 12時台「流れの点検（realmiss_nightly の行）の why にも、その1行の要を」）: 持ち越しの結果の控え
+t("持ち越しの結果の控え: 形で受ける（形の違う物は null）・id だけ残す", () => {
+  const o = { from: "2027-01-01", n: 5, ran: 4, compared: 2, again: [{ id: "q3", why: "材料" }, { id: "q4" }, { id: 7 }] };
+  assert.deepEqual(nightCarryOf(o), { from: "2027-01-01", n: 5, ran: 4, compared: 2, again: ["q3", "q4"] });
+  assert.equal(nightCarryOf(null), null); assert.equal(nightCarryOf({ ...o, n: "5" }), null); assert.equal(nightCarryOf({ ...o, again: null }), null); assert.equal(nightCarryOf({ ...o, from: 1 }), null);
+  assert.equal(nightCarryText(null), "");
+  assert.equal(nightCarryText({ from: "2027-01-01", n: 3, ran: 3, compared: 3, again: [] }), "持ち越し 3問のうち比べた 3（#2297）");
+  assert.equal(nightCarryText({ from: "2027-01-01", n: 8, ran: 6, compared: 1, again: ["a", "b", "c", "d", "e", "f", "g"] }), "持ち越し 8問のうち比べた 1（流した 6）・2晩以上続けて消えた 7（a,b,c,d,e ほか）（#2297）");
+});
+t("持ち越しの結果: 控えに残し、状態の why の後ろに要（状態は変えない）・読めない晩と持ち越しの無い晩は今まで通り", () => {
+  const c = { from: "2027-01-01", n: 4, ran: 4, compared: 3, again: ["p9"] };
+  const base = mk({ rows: allBoth(10, 10) });
+  const withC = mk({ rows: allBoth(10, 10), carry: c });
+  assert.deepEqual(withC.carry, c); assert.notEqual(withC.carry!.again, c.again, "控えは写し");
+  assert.equal(base.carry, undefined, "渡さなければ欄が無い（前の版と同じ形）");
+  const s0 = realmissNightStateOf(base), s1 = realmissNightStateOf(withC);
+  assert.equal(s1.state, s0.state); assert.equal(s1.why, `${s0.why}・持ち越し 4問のうち比べた 3・2晩以上続けて消えた 1（p9）（#2297）`);
+  const lost = realmissNightStateOf(mk({ rows: allBoth(10, 4), carry: c }));
+  assert.equal(lost.state, "lost"); assert.ok(lost.why.endsWith("・持ち越し 4問のうち比べた 3・2晩以上続けて消えた 1（p9）（#2297）"), "赤の晩も後ろに");
+  assert.equal(realmissNightStateOf(mk({ unreadable: "比べの行が無い", carry: c })).why, "比べの行が無い", "読めない晩は控えに carry を残さず why も今まで通り");
+  assert.equal(mk({ unreadable: "x", carry: c }).carry, undefined);
+  assert.ok(realmissNightLine(withC).includes("・持ち越し 4問のうち比べた 3"), "控えの1行（比べの口・--night-backfill）にも出る");
+  // 流れの点検の行は realmissNightStateOf の why をそのまま使う（realmiss-auto）＝要がそこに出る
+  const auto = readFileSync(join(__dirname, "..", "realmiss-auto.ts"), "utf8");
+  assert.ok(/const s = realmissNightStateOf\(rec\);[\s\S]{0,1500}return \{ state: "ok", why: `\$\{lb\}・\$\{s\.why\}` \}/.test(auto), "realmiss_nightly の why は状態の why");
 });
 
 console.log(`realmiss-night ok ${ok}`);

@@ -5,9 +5,10 @@
 //   直し: 状態ごとに前提（見積を送った・物件を送った）を置き、前提がそろわない番は状態を作らない（網の言葉は今のまま）
 //   スイッチ SUBSTATE_CONTEXT: 既定 off（今の matchSubstateOf のまま）／on
 import { matchSubstateOf } from "./turn-aims-after";
+import { stagedOn, STAGE_OFF } from "./switch-stage";
 
 export function substateContextOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.SUBSTATE_CONTEXT ?? "").trim().toLowerCase() === "on";
+  return stagedOn("SUBSTATE_CONTEXT", env, STAGE_OFF); // 2027-01-02 統括役（#2253）: 段階で読む（env だけでは試験に通っても段の表で on に出来なかった・答えは今と同じ）
 }
 export type SubstateCtx = { estimateSent: boolean; propertiesSent: boolean };
 /** 状態 → 前提（そろわなければ状態を作らない） */

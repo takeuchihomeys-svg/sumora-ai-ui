@@ -173,7 +173,7 @@ export function backplanOf(f: BackplanFacts): Backplan | null {
  *   スイッチ BACKPLAN_TO_WRITER: 既定 off（書き手に渡さない）／on
  */
 export function backplanToWriterOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BACKPLAN_TO_WRITER ?? "").trim().toLowerCase() === "on";
+  return stagedOn("BACKPLAN_TO_WRITER", env, STAGE_OFF); // 2027-01-02 統括役（#2253）: 段階で読む（同上）
 }
 export type BackplanRec = { path: string; ahead: string[]; goalPlant: string | null; plant: string | null; dates: string[] };
 export function backplanRecOf(p: Backplan | null): BackplanRec | null {
@@ -192,7 +192,7 @@ export function backplanWriterNote(rec: unknown): string {
  *   スイッチ BACKPLAN_NEXT_STONE: 既定 off（逆算の1行は今と同じ）／on（「／次の石: …」を末尾に1つ足す）
  */
 export function backplanNextStoneOn(env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean {
-  return (env.BACKPLAN_NEXT_STONE ?? "").trim().toLowerCase() === "on";
+  return stagedOn("BACKPLAN_NEXT_STONE", env, STAGE_OFF); // 2027-01-02 統括役（#2253）: 段階で読む（env だけでは試験に通っても段の表で on に出来なかった・答えは今と同じ）
 }
 export function backplanNextStoneTail(stoneLabel: string | null | undefined): string {
   return stoneLabel ? `／次の石（一歩ずつ・申込のご案内へ飛ばさない）: ${stoneLabel}` : "";
