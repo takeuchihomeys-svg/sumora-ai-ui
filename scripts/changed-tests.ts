@@ -12,6 +12,7 @@
  *   npx tsx scripts/changed-tests.ts --base=<sha>           <sha> から今の作業中まで（作業員: 枝の元の sha・統括役: 合流の前の sha）
  *   npx tsx scripts/changed-tests.ts --base=<a> --head=<b>  a と b の間（作業中は見ない）
  *   npx tsx scripts/changed-tests.ts --files=a.ts,b.ts      変えたファイルを手で渡す
+ *   --part=1/2（選んだ試験を2組に分けた1組目だけ。長い差の試験は 1/2 と 2/2 を同時に回す＝全部の組がそろって1回分と数える）
  *   --list（選ぶだけ・回さない）・--max=<本>（既定 80・0 で全部）・--timeout=<秒>（1本ごと・既定 300）・--untracked（git に無い新しいファイルも）
  *   関所: 変えたファイルが1つでもあれば、関所の5本（scripts/lib/changed-tests.ts の GATE_TESTS＝gate-tests.yml と同じ）を毎回先に回す（12/30 から・--no-gate で外す）。
  *     回の記録に gate（回した関所の数）・gateNg（そのうち NG・時間切れ）＝流れの点検 gate_tests_before_merge が main の頭の記録で見る
@@ -23,7 +24,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { buildRepoIndex, selectTests, withGateTests, untestedChanged, resultLine, summaryLine, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick } from "./lib/changed-tests";
+import { buildRepoIndex, selectTests, withGateTests, untestedChanged, resultLine, summaryLine, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, partOf, pickPart, CHANGED_TESTS_RUNS_FILE, type TestPick } from "./lib/changed-tests";
 import { resolveTsxCli, runTestGuarded, testBaseEnvOf, repoEnvNamesOf, knownRedTestsOf, foreignTsconfigOf } from "./lib/run-test-file";
 import { examCacheRoot } from "./lib/llm-cassette";
 
@@ -61,20 +62,20 @@ function writeRunRecord(r: Parameters<typeof changedTestsRecordOf>[0]): void {
 
 async function main(): Promise<void> {
   const t0 = Date.now();
-  const { files: changed, label, base, head, dirty } = changedFiles();
+  const { files: changed, label, base, head, dirty } = changedFiles(), part = partOf(val("part"));
   const rec = (picks: number, ran: ReadonlyArray<{ mark: string; gate?: boolean }>, skipped: number, untested: number) =>
-    writeRunRecord({ at: new Date().toISOString(), base, head, dirty, label, changed: changed.length, picks, ran, skipped, untested, sec: (Date.now() - t0) / 1000 });
+    writeRunRecord({ part: part ? `${part.i}/${part.n}` : null, at: new Date().toISOString(), base, head, dirty, label, changed: changed.length, picks, ran, skipped, untested, sec: (Date.now() - t0) / 1000 });
   if (!changed.length) { console.log(`変えたファイル 0（${label}）＝回す試験なし`); if (!has("list")) rec(0, [], 0, 0); return; }
   const tracked = lines(git(["ls-files"]));
   const idx = buildRepoIndex(tracked, (p) => { try { return readFileSync(join(ROOT, p), "utf8"); } catch { return null; } }, changed.filter((c) => !existsSync(join(ROOT, c)) || !tracked.includes(c)));
   // 2026-12-30 統括役（台帳 #2113）: 関所の5本（GATE_TESTS）を毎回先に回す＝GitHub の関所が main への push の後にしか回らない穴を合流の前で埋める（--no-gate で外す）
-  const picks = has("no-gate") ? selectTests(changed, idx) : withGateTests(selectTests(changed, idx), idx);
+  const picks = pickPart(has("no-gate") ? selectTests(changed, idx) : withGateTests(selectTests(changed, idx), idx), part);
   const untested = untestedChanged(changed, picks);
   const maxArg = Number(val("max") ?? "80");
   const max = Number.isFinite(maxArg) && maxArg > 0 ? Math.floor(maxArg) : Infinity;
   const run = picks.filter((p) => existsSync(join(ROOT, p.test))).slice(0, max);
   const missing = picks.filter((p) => !existsSync(join(ROOT, p.test)));
-  console.log(`# 変えたファイルの試験（${label}・変えたファイル ${changed.length}・選んだ試験 ${picks.length}・索引 ${((Date.now() - t0) / 1000).toFixed(1)}秒）`);
+  console.log(`# 変えたファイルの試験（${label}・変えたファイル ${changed.length}・選んだ試験 ${picks.length}${part ? `（${part.n}組の ${part.i}組目）` : ""}・索引 ${((Date.now() - t0) / 1000).toFixed(1)}秒）`);
   // 作業中を見る時、git に無い新しいファイルは数えない（--untracked で入れる）＝黙って抜けないように数だけ出す
   const left = !has("untracked") && !val("head") && !val("files") ? lines(git(["ls-files", "--others", "--exclude-standard"])).filter((p) => /\.(tsx?|jsx?|mjs|cjs|json)$/.test(p)).length : 0;
   if (left) console.log(`  git に無い新しいファイル ${left}（数えていない・--untracked で入れる）`);
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
   { const ft = foreignTsconfigOf(process.env, ROOT); if (ft) console.log(`  ⚠ 親の --tsconfig が写しの外（${ft}）＝子の試験には渡さない（@/ が別の写しのコードを読むのを防ぐ・#2033）`); }
   const guard = {
     cwd: ROOT, baseEnv: { ...testBaseEnvOf(process.env, repoEnvNamesOf(ROOT), ROOT), npm_config_prefer_offline: "true", NO_COLOR: "1" },
-    guardPath: join(ROOT, "scripts", "lib", "test-net-guard.cjs"), logPath: join(logDir, "guard-current.jsonl"),
+    guardPath: join(ROOT, "scripts", "lib", "test-net-guard.cjs"), logPath: join(logDir, part ? `guard-part-${part.i}-${part.n}-${process.pid}.jsonl` : "guard-current.jsonl"),
     roots: [ROOT, dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"]))].join(";"),
     heapMb: Number.isFinite(heapArg) && heapArg >= 256 ? Math.floor(heapArg) : 1536, timeoutMs, tsxCli, dummyDb: val("dummy-db") !== "off",
   };

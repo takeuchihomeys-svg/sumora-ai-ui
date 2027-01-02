@@ -12,7 +12,7 @@ import { resolveTsxCli } from "../run-test-file";
 import {
   isTestPath, namesOfChanged, pairTestDirsOf, ownerNameOf, importSpecsOf, resolveSpec, buildRepoIndex, pairTestsOf, namesFileIn, importersOf,
   selectTests, untestedChanged, outcomeOf, failCountOf, resultLine, summaryLine, childEnvOf, changedTestsRecordOf, changedTestsRecordOn, copyOnlyWhyOf, CHANGED_TESTS_RUNS_FILE, type TestPick,
-  GATE_TESTS, gateTestsInWorkflow, withGateTests, WHY_RANK, SCRIPT_TEST_TOOLS, isScriptTestPath,
+  GATE_TESTS, gateTestsInWorkflow, withGateTests, WHY_RANK, SCRIPT_TEST_TOOLS, isScriptTestPath, partOf, pickPart, joinPartRecords,
 } from "../changed-tests";
 
 let ok = 0;
@@ -355,6 +355,37 @@ t("関所の記録（#2113）: 回した関所の数・関所の赤（NG・時�
   assert.ok(/has\("no-gate"\) \? selectTests\(changed, idx\) : withGateTests\(selectTests\(changed, idx\), idx\)/.test(cli), "台本が関所を足していない");
   assert.ok(/gate: r\.pick\.why === "gate"/.test(cli), "台本が記録に関所の印を渡していない");
 });
+// ── 分けて回す（2027-01-02 統括役・長い差の試験を同時に） ──
+t("分けて回す: 全部の組を足すと元の一覧（抜け・重なりなし）・関所もどれかの組に1回・形が違えば誤り・分けない時は全部", () => {
+  const xs = Array.from({ length: 11 }, (_, i) => `t${i}`);
+  for (const n of [1, 2, 3]) {
+    const all = Array.from({ length: n }, (_, k) => pickPart(xs, partOf(`${k + 1}/${n}`)));
+    assert.deepEqual(all.flat().sort(), [...xs].sort(), `${n}組`);
+    assert.ok(Math.max(...all.map((a) => a.length)) - Math.min(...all.map((a) => a.length)) <= 1, "組の大きさはそろう");
+  }
+  assert.equal(partOf(undefined), null); assert.deepEqual(pickPart(xs, null), xs);
+  for (const bad of ["0/2", "3/2", "1", "1/9", "a/b", "1/0", "-1/2"]) assert.throws(() => partOf(bad), /--part は i\/n/, bad);
+});
+t("分けた回のまとめ: 全部の組がそろえば1回分（数は足す・時刻は遅い組・汚れた組があれば汚れ）・片方だけ／版違い／比べる元の違う物は捨てる・同じ組は新しい方・分けない回はそのまま", () => {
+  const r = (o: Record<string, unknown>) => ({ head: "h1", base: "b1", at: "2027-01-02T08:00:00Z", dirty: false, picks: 10, ran: 10, ok: 10, ng: 0, to: 0, knownRed: 0, copy: 0, skipped: 0, gate: 3, gateNg: 0, sec: 100, ...o });
+  const whole = r({ head: "h0", at: "2027-01-01T08:00:00Z" });
+  const j = joinPartRecords([whole, r({ part: "1/2", ng: 1, ok: 9 }), r({ part: "2/2", at: "2027-01-02T08:20:00Z", gate: 2, sec: 160, dirty: true })]);
+  assert.equal(j.length, 2); assert.deepEqual(j[0], whole);
+  assert.deepEqual([j[1].ran, j[1].ok, j[1].ng, j[1].gate, j[1].sec, j[1].at, j[1].dirty, j[1].part], [20, 19, 1, 5, 160, "2027-01-02T08:20:00Z", true, undefined]);
+  assert.equal(joinPartRecords([r({ part: "1/2" })]).length, 0, "片方だけは回したと言わない");
+  assert.equal(joinPartRecords([r({ part: "1/2" }), r({ part: "2/2", head: "h2" })]).length, 0, "版違い");
+  assert.equal(joinPartRecords([r({ part: "1/2" }), r({ part: "2/2", base: "b2" })]).length, 0, "比べる元の違い");
+  assert.equal(joinPartRecords([r({ part: "1/3" }), r({ part: "2/3" })]).length, 0, "3組のうち2組");
+  const again = joinPartRecords([r({ part: "1/2", ng: 2, ok: 8 }), r({ part: "2/2" }), r({ part: "1/2", at: "2027-01-02T09:00:00Z" })]);
+  assert.equal(again.length, 1); assert.equal(again[0].ng, 0, "回し直した組は新しい方");
+});
+t("回の記録に組の印が残る（分けない回には欄が無い）", () => {
+  const base = { at: "2027-01-02T08:00:00Z", base: "b", head: "h", dirty: false, label: "x", changed: 1, picks: 1, ran: [{ mark: "OK" }], skipped: 0, untested: 0, sec: 1 };
+  assert.equal(changedTestsRecordOf({ ...base, part: "1/2" }).part, "1/2");
+  assert.equal("part" in changedTestsRecordOf({ ...base, part: null }), false);
+  assert.equal("part" in changedTestsRecordOf(base), false);
+});
+
 // ── 回の記録（本物の台本で・変えたファイル 0 の回＝試験を回さないので速い・置き場は一時の exam-cache） ──
 t("回の記録（本物の台本で）: 回すたびに1行・--list と CHANGED_TESTS_RECORD=off は書かない・head は今の HEAD（full の sha）・dirty は真偽", () => {
   const ec = mkdtempSync(join(tmpdir(), "ctr-"));

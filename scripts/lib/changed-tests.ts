@@ -47,6 +47,15 @@ export function withGateTests(picks: ReadonlyArray<TestPick>, idx: Pick<RepoInde
   return [...head, ...picks.filter((p) => !inHead.has(p.test))];
 }
 
+/** 2027-01-02 統括役（長い差の試験を同時に回すため）: --part=i/n＝選んだ試験を順番に n 組へ配り、i 組目だけ回す（関所も配る＝全部の組で1回ずつ）。形が違えば誤り */
+export function partOf(spec: string | undefined): { i: number; n: number } | null {
+  if (!spec) return null;
+  const m = spec.match(/^(\d+)\/(\d+)$/), i = Number(m?.[1]), n = Number(m?.[2]);
+  if (!m || n < 1 || n > 8 || i < 1 || i > n) throw new Error(`--part は i/n（1/2・2/2 など・8組まで）: ${spec}`);
+  return { i, n };
+}
+export const pickPart = <T>(xs: ReadonlyArray<T>, p: { i: number; n: number } | null): T[] => (p ? xs.filter((_, k) => k % p.n === p.i - 1) : [...xs]);
+
 const SRC_EXT_RE = /\.(tsx?|jsx?|mjs|cjs)$/;
 /** 2026-12-31 統括役（台帳 #2159・柱8）: scripts/test-<名>.ts の台本の試験（LLM 0・DB 0 の確かめ・31本）は __tests__ の形でないため、
  *  変えたファイルの試験にも晩の全部の試験にも選ばれず、既定を on にした時・材料の形を変えた時に直されないまま 9本が 11/13〜12/27 から
@@ -340,18 +349,38 @@ export type ChangedTestsRecord = {
   /** 関所（GATE_TESTS）を回した数と、そのうち NG・時間切れ・既知の赤の数（GitHub の関所は既知の赤の名簿を知らず落ちる＝関所では赤に数える・写しの都合は数えない）。
    *  2026-12-30 から・前の行には無い（流れの点検 gate_tests_before_merge は「欄が無い」と分ける） */
   gate: number; gateNg: number;
+  /** 分けて回した組（"1/2"）。分けない回には無い。読む側は joinPartRecords で、全部の組がそろった時だけ1回分にする */
+  part?: string;
 };
 export function changedTestsRecordOf(o: {
   at: string; base: string | null; head: string; dirty: boolean; label: string; changed: number; picks: number;
-  ran: ReadonlyArray<{ mark: string; gate?: boolean }>; skipped: number; untested: number; sec: number;
+  ran: ReadonlyArray<{ mark: string; gate?: boolean }>; skipped: number; untested: number; sec: number; part?: string | null;
 }): ChangedTestsRecord {
   const n = (m: string) => o.ran.filter((r) => r.mark === m).length;
   const gates = o.ran.filter((r) => r.gate === true);
   return {
     at: o.at, base: o.base, head: o.head, dirty: o.dirty, label: o.label, changed: o.changed, picks: o.picks,
     ran: o.ran.length, ok: n("OK"), ng: n("NG"), to: n("TO"), knownRed: n("既知の赤"), copy: n("写し"), skipped: o.skipped, untested: o.untested, sec: Math.round(o.sec),
-    gate: gates.length, gateNg: gates.filter((r) => r.mark === "NG" || r.mark === "TO" || r.mark === "既知の赤").length,
+    gate: gates.length, gateNg: gates.filter((r) => r.mark === "NG" || r.mark === "TO" || r.mark === "既知の赤").length, ...(o.part ? { part: o.part } : {}),
   };
+}
+/** 分けて回した回をまとめる（純関数）: 同じ head・base・組の数の全部の組がそろえば1回分（数は足す・時刻は一番遅い組）。そろわない組は捨てる＝半分だけ回して「回した」と言わない。
+ *  同じ組を2回回した時は新しい方を使う */
+export function joinPartRecords<T extends Partial<ChangedTestsRecord> & { head: string; at: string }>(rows: ReadonlyArray<T>): T[] {
+  const out: T[] = [], groups = new Map<string, Map<number, T>>();
+  for (const r of rows) {
+    const m = String(r.part ?? "").match(/^(\d+)\/(\d+)$/); if (!m) { out.push(r); continue; }
+    const k = `${r.head}|${r.base ?? ""}|${m[2]}`, g = groups.get(k) ?? new Map<number, T>(), old = g.get(Number(m[1]));
+    if (!old || Date.parse(old.at) <= Date.parse(r.at)) g.set(Number(m[1]), r);
+    groups.set(k, g);
+  }
+  for (const [k, g] of groups) {
+    const n = Number(k.slice(k.lastIndexOf("|") + 1)); if (g.size !== n) continue;
+    const ps = [...g.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), last = ps[ps.length - 1];
+    const sum = (f: "picks" | "ran" | "ok" | "ng" | "to" | "knownRed" | "copy" | "skipped" | "gate" | "gateNg") => ps.reduce((a, p) => a + Number(p[f] ?? 0), 0);
+    out.push({ ...last, part: undefined, dirty: ps.some((p) => p.dirty === true), picks: sum("picks"), ran: sum("ran"), ok: sum("ok"), ng: sum("ng"), to: sum("to"), knownRed: sum("knownRed"), copy: sum("copy"), skipped: sum("skipped"), gate: sum("gate"), gateNg: sum("gateNg"), sec: Math.max(...ps.map((p) => Number(p.sec ?? 0))) });
+  }
+  return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 /** 記録を書くか（CHANGED_TESTS_RECORD=off で止める）。純関数 */
 export const changedTestsRecordOn = (env: Readonly<Record<string, string | undefined>>): boolean => (env.CHANGED_TESTS_RECORD ?? "").trim().toLowerCase() !== "off";

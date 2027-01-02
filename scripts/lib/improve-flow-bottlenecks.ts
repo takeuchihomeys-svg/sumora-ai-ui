@@ -50,6 +50,7 @@ import { closeLineVerdict, type CloseLineFacts } from "./close-line"; // 2026-12
 import { matMissOneLegVerdict, MATMISS_LEG_METRIC, isAuxLegLabel, type MatMissLegsFact } from "./exam-matmiss-legs"; // 2026-12-27 W2（#1698 頼み5）・12/30 統括役: isAuxLegLabel は試験の null の点検でも使う
 import { qualityChainVerdict, CHAIN_RED_NIGHTS, QUALITY_CHAIN_LEDGER_MAX, QUALITY_CHAIN_LEDGER_OWNER, type QualityChainFact } from "./quality-chain-health"; // 2026-12-25 W1（#1719）: 質の仕組みの朝の点検の赤の続き
 import { switchEffectFlowVerdict, type SwitchEffectFact } from "./switch-effect"; // 2026-12-25 W2（#1704）
+import { joinPartRecords } from "./changed-tests"; // 2027-01-02 統括役: 分けて回した回（--part）は全部の組がそろった時だけ1回分
 import { kbDigestVerdict, KB_DIGEST_STALE_DAYS, type KbDigestFact } from "./kb-digest-plan"; // 2026-12-25 W1（#1701 ③）: 分野の今の決まりのまとめの古さ
 import { decisionLedgerVerdict, DECISION_WINDOW_DAYS, DECISION_GRACE_HOURS, type DecisionLedgerFact } from "./decision-ledger-row";
 import { PROMOTE_MIN_SCORE } from "./pillar-rank"; // 2026-12-26 統括役（#1837 ④・#1881 ①）: 柱の列の並べの線 // 2026-12-26 統括役（#1767 ②）: 決めに台帳の行
@@ -743,7 +744,7 @@ export function changedTestsFactOf(text: string, mainHead: string | null, isAnce
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
   const recOf = (x: Record<string, unknown>) => ({ head: String(x.head), at: String(x.at), ran: n(x.ran), ok: n(x.ok), ng: n(x.ng), to: n(x.to), knownRed: n(x.knownRed), skipped: n(x.skipped),
     gate: typeof x.gate === "number" && Number.isFinite(x.gate) ? x.gate : null, gateNg: n(x.gateNg) }); // 2026-12-30 統括役（#2113）: 関所の欄（無い記録は null）
-  const clean = rows.filter((x) => x.dirty !== true).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const clean = (joinPartRecords(rows as Array<Record<string, unknown> & { head: string; at: string }>) as Array<Record<string, unknown>>).filter((x) => x.dirty !== true).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!mainHead) return { mainHead: null, records: rows.length, exact: false, sinceFiles: [], rec: null };
   const exact = clean.find((x) => x.head === mainHead);
   if (exact) return { mainHead, records: rows.length, exact: true, sinceFiles: [], rec: recOf(exact) };
