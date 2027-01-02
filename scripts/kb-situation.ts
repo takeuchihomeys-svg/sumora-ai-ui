@@ -129,9 +129,9 @@ export function factsOfProblem(p: Record<string, any>): TurnFacts {
   const propertiesSent = (L.sent_properties ?? []).length + logs.filter((r: any) => /property_(?:send|recommendation)/.test(String(r.aix_type))).length;
   const viewingBooked = (L.viewings ?? []).length > 0 || logs.some((r: any) => r.aix_type === "meeting_place");
   const lastStaff = [...ctx].reverse().find((m) => m.s === "staff")?.t ?? "";
-  const promiseOpen = /確認させて頂きます|交渉させて頂きます|ピックアップさせて頂きます|お送りさせて頂きます(?!。?$)|ご用意させて頂きます|確認出来次第|出次第/.test(lastStaff);
+  const promiseOpen = /(?:確認|交渉|ピックアップ|ご用意)させて(?:頂|いただ)きます|お送りさせて(?:頂|いただ)きます(?!。?$)|確認出来次第|出次第/.test(lastStaff);
   const status = [...logs].reverse().find((r: any) => r.conversation_status)?.conversation_status ?? null;
-  return { text: String(p.customer ?? ""), hasImage: /\[画像\]/.test(String(p.customer ?? "")), estimateSent, propertiesSent, viewingBooked, promiseOpen, status, firstContact: !ctx.some((m) => m.s === "staff"), lastStaff: lastStaff || null }; // 2026-12-23 作業員W1（#818・R2）: 前のこちらの通（--context の時だけ当て方に使う）
+  return { text: String(p.customer ?? ""), hasImage: /\[画像\]/.test(String(p.customer ?? "")), estimateSent, propertiesSent, viewingBooked, promiseOpen, status, firstContact: !ctx.some((m) => m.s === "staff"), lastStaff: lastStaff || null, ...(p.at ? { nowMs: Date.parse(String(p.at)) } : {}) }; // 2026-12-23 作業員W1（#818・R2）: 前のこちらの通（--context の時だけ当て方に使う）
 }
 
 async function evaluate() {

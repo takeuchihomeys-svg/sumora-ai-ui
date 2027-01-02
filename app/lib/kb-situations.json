@@ -1,5 +1,5 @@
 {
- "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた・12/23 W1: 730c727e（アリバイ会社）を手で足した＝きっかけ work_verification を足したので Haiku の構造化の語彙に無かった・12/24 W2: ffd6a7c2 は手で直した＝きっかけ hold_ask・段 hearing／proposing／viewing・12/24 W2: 統括役の頼みで表に無い P1 の上位19行（W1 の棚卸しの上位20から 5b05cb7d を除く）を --only で足した＝人の名前を伏せてから Haiku・$0.0385。目で読んで手で直した5つ: 8f2f88aa は general を false（了承だけ＋約束の続きのきっかけがある）・f309f843 は general を true（「お客様の連絡待ち」を語彙で表せず、約束の続きの了承の番で 8f2f88aa と逆の向きで当たる）・decd2a84 のきっかけを conditions→ack_thanks（条件がまだ無い初回の挨拶の番の決まり）・fc5a9c1a は general false・about handling（審査だけ先に試すの問いの番の答え）・fb8be915 の aix を 確認した（条件・交渉）（竹内さん「交渉したけっかはAIXの確認したから」））・12/24 W2: 竹内さんの12/24 の選択式の答えで退役した7行（f6eda72e・d0c67ad5・944f1baa・95a09d19・b1aa3683・4ba74722・dbb39be9）の札を新しい行（72696e93・7b18f795・34c4e0e6・f9df2089・c51dda3e・2331d3a4・5b05cb7d）に手で付け替え、新しい決め3行（a55046e1・b66f9a9b・938a9094）の札を手で足した（LLM なし）",
+ "note": "竹内さんの決定（設計知見 P1・返信の決定）の状況。scripts/kb-situation.ts --structure で Haiku が付けた（DB には書かない）。語彙は app/lib/brain-kb-situation.ts（12/23 W2: b474e476・ec545624 は手で直した＝他の方の申込を、お客様自身の申込・申込の段と読んでいた・12/23 W1: 730c727e（アリバイ会社）を手で足した＝きっかけ work_verification を足したので Haiku の構造化の語彙に無かった・12/24 W2: ffd6a7c2 は手で直した＝きっかけ hold_ask・段 hearing／proposing／viewing・12/24 W2: 統括役の頼みで表に無い P1 の上位19行（W1 の棚卸しの上位20から 5b05cb7d を除く）を --only で足した＝人の名前を伏せてから Haiku・$0.0385。目で読んで手で直した5つ: 8f2f88aa は general を false（了承だけ＋約束の続きのきっかけがある）・f309f843 は general を true（「お客様の連絡待ち」を語彙で表せず、約束の続きの了承の番で 8f2f88aa と逆の向きで当たる）・decd2a84 のきっかけを conditions→ack_thanks（条件がまだ無い初回の挨拶の番の決まり）・fc5a9c1a は general false・about handling（審査だけ先に試すの問いの番の答え）・fb8be915 の aix を 確認した（条件・交渉）（竹内さん「交渉したけっかはAIXの確認したから」））・12/24 W2: 竹内さんの12/24 の選択式の答えで退役した7行（f6eda72e・d0c67ad5・944f1baa・95a09d19・b1aa3683・4ba74722・dbb39be9）の札を新しい行（72696e93・7b18f795・34c4e0e6・f9df2089・c51dda3e・2331d3a4・5b05cb7d）に手で付け替え、新しい決め3行（a55046e1・b66f9a9b・938a9094）の札を手で足した（LLM なし） 2027-01-02 統括役（#2304）: 手で読んで付けた札（表に無かった決め・wide・topics）と直した札。道具は scripts/kb-situation.ts",
  "builtAt": "2026-12-23T20:30:37.153Z",
  "model": "claude-haiku-4-5-20251001",
  "items": [
@@ -268,6 +268,16 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "cue": [
+    "おすすめの場所",
+    "オススメの場所",
+    "安い所",
+    "安いところ",
+    "どの辺",
+    "どのあたり",
+    "相場",
+    "治安"
+   ],
    "triggers": [
     "conditions"
    ],
@@ -858,7 +868,9 @@
    "triggers": [
     "property_fact"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "after_hours"
+   ],
    "stages": [],
    "requires": [
     "properties_sent"
@@ -1253,6 +1265,9 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "topics": [
+    "火災保険"
+   ],
    "triggers": [
     "property_fact"
    ],
@@ -1412,7 +1427,7 @@
   {
    "id": "210f6223-4bfe-459e-b26f-df24d73866c9",
    "general": false,
-   "about": "handling",
+   "about": "system",
    "match": "any",
    "triggers": [
     "viewing_request"
@@ -1469,12 +1484,14 @@
   {
    "id": "216ef0bb-6228-40e2-b898-fb2ed22cd356",
    "general": false,
-   "about": "content",
+   "about": "handling",
    "match": "any",
    "triggers": [
     "ack_thanks"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "no_vacancy_result"
+   ],
    "stages": [],
    "requires": [
     "properties_sent"
@@ -1807,7 +1824,7 @@
   {
    "id": "291314a1-29e2-4b23-8f84-08c03d08de46",
    "general": false,
-   "about": "handling",
+   "about": "content",
    "match": "any",
    "triggers": [
     "conditions"
@@ -2400,7 +2417,7 @@
   {
    "id": "317c7a7c-3aae-4a1a-b74b-c3fb7ae420ac",
    "general": false,
-   "about": "content",
+   "about": "handling",
    "match": "any",
    "triggers": [
     "conditions"
@@ -2808,7 +2825,7 @@
   {
    "id": "379f3ca0-24a5-471c-918e-d584968e6a8b",
    "general": false,
-   "about": "handling",
+   "about": "system",
    "match": "any",
    "triggers": [
     "property_fact"
@@ -3273,12 +3290,11 @@
    "about": "handling",
    "match": "any",
    "triggers": [
+    "move_in_state",
     "move_in_date"
    ],
    "qualifiers": [],
-   "stages": [
-    "hearing"
-   ],
+   "stages": [],
    "requires": [],
    "excludes": [],
    "knower": "materials",
@@ -3357,7 +3373,7 @@
   {
    "id": "470df100-2445-4402-ae64-6496a2db98dc",
    "general": false,
-   "about": "content",
+   "about": "handling",
    "match": "any",
    "triggers": [
     "considering"
@@ -3666,7 +3682,7 @@
   {
    "id": "4df92154-7735-4357-9db8-c3512d9002e2",
    "general": false,
-   "about": "handling",
+   "about": "system",
    "match": "any",
    "triggers": [
     "conditions"
@@ -4429,18 +4445,14 @@
    "id": "5cb26143-5252-4620-af44-15e195410799",
    "general": false,
    "about": "handling",
-   "match": "all",
+   "match": "any",
    "triggers": [
-    "viewing_time",
-    "cost_request"
+    "viewing_time"
    ],
    "qualifiers": [
-    "quoted",
     "multi_request"
    ],
-   "stages": [
-    "viewing"
-   ],
+   "stages": [],
    "requires": [
     "viewing_booked"
    ],
@@ -5306,15 +5318,22 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "cue": [
+    "引越し業者",
+    "引っ越し業者",
+    "引越業者",
+    "引越し屋",
+    "引っ越し屋"
+   ],
    "triggers": [
     "company_question",
-    "ack_thanks"
+    "question_other"
    ],
    "qualifiers": [],
    "stages": [],
    "requires": [],
    "excludes": [],
-   "knower": "materials",
+   "knower": "any",
    "action": "reply",
    "aix": null,
    "summary": "引越し業者は紹介していない。お礼だけの番は返信のみ"
@@ -5723,7 +5742,7 @@
   },
   {
    "id": "7aef7138-867d-41ac-9ef5-ca9aba4188d8",
-   "general": false,
+   "general": true,
    "about": "handling",
    "match": "any",
    "triggers": [
@@ -5872,7 +5891,7 @@
   {
    "id": "7e8d31e9-9d80-45c0-ba22-a400c8bc0eb9",
    "general": false,
-   "about": "handling",
+   "about": "content",
    "match": "any",
    "triggers": [
     "property_fact",
@@ -6805,14 +6824,13 @@
    "about": "handling",
    "match": "any",
    "triggers": [
-    "move_in_date",
-    "conditions"
+    "move_in_state",
+    "move_in_date"
    ],
-   "qualifiers": [],
-   "stages": [
-    "hearing",
-    "proposing"
+   "qualifiers": [
+    "movein_far"
    ],
+   "stages": [],
    "requires": [],
    "excludes": [],
    "knower": "materials",
@@ -6893,8 +6911,23 @@
   {
    "id": "92b034a2-d24d-47b7-84ca-fe19c0a07c2e",
    "general": false,
-   "about": "content",
+   "about": "handling",
    "match": "any",
+   "cue": [
+    "東京",
+    "神奈川",
+    "横浜",
+    "名古屋",
+    "愛知",
+    "福岡",
+    "北海道",
+    "埼玉",
+    "千葉",
+    "広島",
+    "沖縄",
+    "他県",
+    "関西以外"
+   ],
    "triggers": [
     "property_fact",
     "viewing_request"
@@ -6945,6 +6978,7 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "wide": true,
    "triggers": [
     "cost_request",
     "interest",
@@ -7040,8 +7074,24 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "cue": [
+    "狭い",
+    "せまい",
+    "遠い",
+    "古い",
+    "高い",
+    "微妙",
+    "苦手",
+    "惜しい",
+    "もう少し",
+    "もうちょっと",
+    "もっと",
+    "気になる点",
+    "ネック",
+    "嫌",
+    "暗い"
+   ],
    "triggers": [
-    "property_fact",
     "conditions"
    ],
    "qualifiers": [],
@@ -7608,7 +7658,9 @@
    "triggers": [
     "property_fact"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "after_hours"
+   ],
    "stages": [],
    "requires": [
     "properties_sent"
@@ -7941,6 +7993,21 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "cue": [
+    "兵庫",
+    "神戸",
+    "京都",
+    "奈良",
+    "尼崎",
+    "三宮",
+    "三ノ宮",
+    "西宮",
+    "滋賀",
+    "和歌山",
+    "東京",
+    "府外",
+    "県"
+   ],
    "triggers": [
     "viewing_request"
    ],
@@ -7995,6 +8062,7 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "wide": true,
    "triggers": [
     "ack_thanks",
     "considering",
@@ -8202,7 +8270,9 @@
    "triggers": [
     "property_share"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "sent_back"
+   ],
    "stages": [],
    "requires": [
     "properties_sent"
@@ -8310,7 +8380,7 @@
   },
   {
    "id": "ac8d4b88-b711-41d7-9404-629fa81eb5c3",
-   "general": false,
+   "general": true,
    "about": "handling",
    "match": "any",
    "triggers": [
@@ -8407,6 +8477,13 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "cue": [
+    "オーバー",
+    "高い",
+    "高く",
+    "予算",
+    "厳しい"
+   ],
    "triggers": [
     "cost_confirm_sent"
    ],
@@ -8674,12 +8751,15 @@
    "general": false,
    "about": "handling",
    "match": "any",
+   "wide": true,
    "triggers": [
-    "cost_request",
-    "property_fact"
+    "conditions",
+    "property_fact",
+    "cost_request"
    ],
    "qualifiers": [
-    "first_contact"
+    "first_contact",
+    "sns_origin"
    ],
    "stages": [
     "hearing"
@@ -8728,9 +8808,25 @@
    "summary": "他社見積の抜けを指摘→AIX【見積書送る】で送り直す"
   },
   {
+   "id": "c51dda3e-2ed6-40e4-8d2b-12dc341a4d63",
    "general": false,
    "about": "handling",
    "match": "any",
+   "cue": [
+    "も見",
+    "も一緒",
+    "追加",
+    "も内覧",
+    "も内見",
+    "も行け",
+    "ここも",
+    "こちらも",
+    "これも",
+    "も気に",
+    "も可能",
+    "もお願い",
+    "もいけ"
+   ],
    "qualifiers": [],
    "stages": [
     "viewing"
@@ -8742,7 +8838,6 @@
    "knower": "any",
    "action": "aix",
    "aix": "【物件確認した】（客が送った未確認の物件）",
-   "id": "c51dda3e-2ed6-40e4-8d2b-12dc341a4d63",
    "triggers": [
     "viewing_request"
    ],
@@ -8864,7 +8959,9 @@
    "triggers": [
     "viewing_request"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "others_applied"
+   ],
    "stages": [],
    "requires": [],
    "excludes": [
@@ -9449,7 +9546,9 @@
    "triggers": [
     "interest"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "others_ask"
+   ],
    "stages": [
     "proposing"
    ],
@@ -9829,7 +9928,7 @@
    "requires": [],
    "excludes": [],
    "knower": "materials",
-   "action": "reply",
+   "action": "promise",
    "aix": null,
    "summary": "初回挨拶の物件持ち込みは2段返信のまま。すぐAIXにしない"
   },
@@ -10100,15 +10199,16 @@
     "estimate_sent"
    ],
    "knower": "staff",
-   "action": "reply",
+   "action": "promise",
    "aix": "【見積書】",
    "summary": "初期費用の依頼は返信で約束→見積作成後 AIX【見積書】"
   },
   {
    "id": "cf241dbd-bbeb-4068-8ad2-91ae2e6af9fa",
-   "general": true,
+   "general": false,
    "about": "handling",
    "match": "any",
+   "wide": true,
    "triggers": [
     "conditions",
     "property_share",
@@ -10119,7 +10219,7 @@
    "requires": [],
    "excludes": [],
    "knower": "materials",
-   "action": "reply",
+   "action": "promise",
    "aix": null,
    "summary": "条件→約束+AIX物件 / 物件持ち込み→約束+AIX確認 / 質問→答え / 費用→内容で判断"
   },
@@ -10286,7 +10386,7 @@
   {
    "id": "d2ef6e7b-258f-4e43-9cea-6c6a319c1712",
    "general": false,
-   "about": "handling",
+   "about": "content",
    "match": "any",
    "triggers": [
     "viewing_time"
@@ -11198,7 +11298,9 @@
    "triggers": [
     "conditions"
    ],
-   "qualifiers": [],
+   "qualifiers": [
+    "others_ask"
+   ],
    "stages": [
     "hearing",
     "proposing"
@@ -11598,7 +11700,7 @@
   },
   {
    "id": "ebf25577-ffb6-4078-ac0e-5ec7476a7d19",
-   "general": false,
+   "general": true,
    "about": "handling",
    "match": "any",
    "triggers": [
@@ -12452,7 +12554,7 @@
   {
    "id": "fa3c2889-faa0-4fb5-8cd8-52e04bcc207d",
    "general": false,
-   "about": "content",
+   "about": "handling",
    "match": "any",
    "triggers": [
     "considering"
@@ -12645,7 +12747,7 @@
   {
    "id": "fd38ad9a-b6d1-41f4-99da-0fc1c657f3b3",
    "general": false,
-   "about": "handling",
+   "about": "content",
    "match": "any",
    "triggers": [
     "property_share"
@@ -12707,10 +12809,11 @@
    "about": "handling",
    "match": "any",
    "triggers": [
-    "conditions"
+    "move_in_state"
    ],
    "qualifiers": [
-    "first_contact"
+    "first_contact",
+    "movein_far"
    ],
    "stages": [
     "hearing"
@@ -12898,6 +13001,940 @@
     "cost_request"
    ],
    "summary": "他社の見積を見せられた: 値引きを求められた→【見積書送る】（続けば代表確認）／なぜ安いかだけ→【初期費用について】"
+  },
+  {
+   "id": "1b45d5c6-a5a5-437a-abc7-e92f8469d22a",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "wide": true,
+   "topics": [],
+   "triggers": [
+    "property_fact",
+    "cost_confirm_sent",
+    "move_in_date",
+    "move_in_state",
+    "availability",
+    "question_other",
+    "apply_process"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "答えが前の通か資料にある問いは確認の約束を付けずに答える"
+  },
+  {
+   "id": "4caa9324-4fec-46e4-918e-11e05bbad6bb",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "promise_search"
+   ],
+   "stages": [],
+   "requires": [
+    "promise_open"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件ピックアップした",
+   "summary": "探す約束の後のお礼だけは今ある条件で探して物件の AIX"
+  },
+  {
+   "id": "2d0f33cf-8e58-4ed4-a973-c697e19e5501",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [],
+   "requires": [
+    "promise_open"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "物件ピックアップ／物件オススメ／物件確認した",
+   "summary": "約束の後のお礼には返信せず約束の種類の AIX"
+  },
+  {
+   "id": "91fce4a6-5758-43b9-8541-c161b0cd355e",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "decline"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [
+    "viewing_booked"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "頼んだ確認を取りやめた番は探す約束を付けず扉だけ"
+  },
+  {
+   "id": "6e51c279-7114-4fb6-a910-4ea99a2db4e7",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "viewing_time"
+   ],
+   "qualifiers": [
+    "others_applied"
+   ],
+   "stages": [],
+   "requires": [],
+   "excludes": [
+    "applied"
+   ],
+   "knower": "staff",
+   "action": "promise",
+   "aix": null,
+   "summary": "ほかの方の申込が入った部屋の内覧は先にできるか確かめる"
+  },
+  {
+   "id": "b6f03ca3-f8bb-46ca-85b2-98400606b5bc",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "conditions",
+    "move_in_state"
+   ],
+   "qualifiers": [
+    "movein_far"
+   ],
+   "stages": [
+    "hearing"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "入居が約110日より先なら約110日前から探す"
+  },
+  {
+   "id": "cf7f0c86-e348-4891-aef2-f0a14db15185",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "wide": true,
+   "topics": [],
+   "triggers": [
+    "property_fact",
+    "move_in_date",
+    "cost_confirm_sent",
+    "question_other"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [
+    "viewing_booked",
+    "applied"
+   ],
+   "knower": "any",
+   "action": "reply",
+   "aix": null,
+   "summary": "空室の部屋の質問に答えて問題が無ければ最後の1行で内覧へ誘う"
+  },
+  {
+   "id": "ba80c252-5360-4135-9748-311faf296bdd",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "cue": [
+    "も見",
+    "も一緒",
+    "追加",
+    "も内覧",
+    "も内見",
+    "も行け",
+    "ここも",
+    "こちらも",
+    "これも",
+    "も気に",
+    "も可能",
+    "もお願い",
+    "もいけ"
+   ],
+   "triggers": [
+    "viewing_request",
+    "viewing_time",
+    "interest"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "viewing_booked",
+    "properties_sent"
+   ],
+   "excludes": [
+    "applied"
+   ],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件確認した",
+   "summary": "決まった内覧に前の部屋を足す時はその日に空きが分かる部屋だけそのまま・ほかは確かめて送る"
+  },
+  {
+   "id": "2302ca81-b19e-4f30-a339-0d8d954d37b5",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "estimate_sent"
+   ],
+   "excludes": [
+    "promise_open",
+    "viewing_booked",
+    "applied"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "見積の後のお礼の締めは状況で申込の扉か内覧の扉"
+  },
+  {
+   "id": "0a644df5-eba2-4bdd-91b0-a513f18e275f",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "topics": [],
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件について",
+   "summary": "資料に書いてある事は物件について・無ければ確かめて確認した"
+  },
+  {
+   "id": "cd550b96-86e8-443f-baf3-1c1356f8261a",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "topics": [
+    "設備"
+   ],
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件について",
+   "summary": "設備は物件についての設備・資料に無ければ確認した"
+  },
+  {
+   "id": "567b219d-0d95-4d05-a8a8-f9df92672105",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "topics": [
+    "子ども",
+    "二人入居",
+    "ライフライン"
+   ],
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件について（その他）／確認した",
+   "summary": "ライフライン・二人入居・子どもは資料にあれば物件について・無ければ確認した"
+  },
+  {
+   "id": "35d1f954-ed35-4669-812e-5b5c37c3c833",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "topics": [
+    "保証会社"
+   ],
+   "triggers": [
+    "property_fact"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件について（保証会社）／確認した",
+   "summary": "保証会社は資料に名前があれば物件について・無ければ確認した"
+  },
+  {
+   "id": "54ad1ab8-2483-492f-b85f-06f2ee5b35be",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "promise_nego"
+   ],
+   "stages": [],
+   "requires": [
+    "promise_open"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "確認した→初期費用について",
+   "summary": "交渉・申請の約束の後のお礼は結果の AIX"
+  },
+  {
+   "id": "10eb9a98-1976-42aa-8f11-ad5bc9c0856f",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "cost_request",
+    "discount_request"
+   ],
+   "qualifiers": [
+    "competitor"
+   ],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "見積書送る",
+   "summary": "他社の見積との比べの返し方"
+  },
+  {
+   "id": "ac8af1c6-05ff-4951-9525-faf6411dc222",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "cost_request",
+    "discount_request"
+   ],
+   "qualifiers": [
+    "competitor"
+   ],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "aix",
+   "aix": "見積書送る／初期費用を説明",
+   "summary": "他社の見積は値引きの頼みか理由の問いかで分ける"
+  },
+  {
+   "id": "340593e9-975b-487d-8c73-0f4a61bdb83e",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "screening_concern"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "proposing",
+    "viewing"
+   ],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "保証会社について",
+   "summary": "送った部屋の審査が通るかの問い（事情なし）は保証会社について"
+  },
+  {
+   "id": "a191a331-3b7f-4248-bb35-ea1c851e2889",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "cue": [
+    "この中",
+    "その中",
+    "第一",
+    "第1",
+    "1番",
+    "一番",
+    "順",
+    "優先"
+   ],
+   "triggers": [
+    "considering",
+    "interest"
+   ],
+   "qualifiers": [
+    "after_promise"
+   ],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [
+    "viewing_booked"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "候補に順位を付けた番は受けて探し直しを続け内覧もできると一言"
+  },
+  {
+   "id": "fa4c4c31-7454-4110-b69a-41587e1a33e4",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "viewing_request",
+    "viewing_time"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [
+    "viewing_booked"
+   ],
+   "knower": "any",
+   "action": "aix",
+   "aix": "内覧日調整（内覧へ）",
+   "summary": "案内できる日時は内覧へから送る"
+  },
+  {
+   "id": "333b82d4-49c3-4b2d-b021-45e8f2594c88",
+   "general": false,
+   "about": "handling",
+   "match": "all",
+   "triggers": [
+    "property_share",
+    "cost_request"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "promise",
+   "aix": null,
+   "summary": "送った物件を送り返して費用を聞いた番はまず約束・後で見積書"
+  },
+  {
+   "id": "0a30aab7-0288-40de-80ec-6f149e33e9fe",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "interest"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [
+    "viewing_booked"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "前向きな返事に内覧のお誘いを必ずには入れない"
+  },
+  {
+   "id": "43e5217d-64ae-40d2-a23c-7b05a1dc8033",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "considering"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [
+    "estimate_sent",
+    "viewing_booked"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "検討しますだけの番の誘いは本当に前向きな時だけ"
+  },
+  {
+   "id": "576de2f0-d06f-456b-b790-9bcc7469962d",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "apply_process",
+    "screening_result"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "審査の期間の目安は3日〜10日程"
+  },
+  {
+   "id": "d26c69ee-9f95-43c6-82ee-431b1e2cd618",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "apply_process"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "申込は入居希望日の1か月前ごろから"
+  },
+  {
+   "id": "7b576a28-56e0-48d5-a882-d9b7a256cd02",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "move_in_date"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件について（入居日）／確認した",
+   "summary": "入居日は資料で分ける"
+  },
+  {
+   "id": "820275ca-c2c6-4572-b0ba-d4a80bd95e95",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "move_in_date"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "物件について（入居日）",
+   "summary": "空室で時期の記載が無い部屋も資料の空室をそのまま"
+  },
+  {
+   "id": "a2e7c0fa-4afe-40fb-a0a3-595cc3a883c8",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "move_in_date"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [],
+   "knower": "staff",
+   "action": "aix",
+   "aix": "確認した（入居日）",
+   "summary": "清掃中・時期不明は約束を挟まず確かめた後の AIX だけ"
+  },
+  {
+   "id": "65c10b17-82b3-4ebb-b89e-126e7a931d0d",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "ack_thanks"
+   ],
+   "qualifiers": [
+    "results_ready"
+   ],
+   "stages": [],
+   "requires": [
+    "properties_sent"
+   ],
+   "excludes": [
+    "promise_open",
+    "viewing_booked"
+   ],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "一部が不可と伝えた後のお礼の締めは新着を随時確認"
+  },
+  {
+   "id": "701e2665-01ce-4aed-9c4b-6be83ee342c4",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "screening_concern"
+   ],
+   "qualifiers": [],
+   "stages": [
+    "viewing",
+    "applying"
+   ],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "aix",
+   "aix": "電話",
+   "summary": "審査の相談は電話で打ち合わせ（最初の段階ではしない）"
+  },
+  {
+   "id": "46571924-9403-45ba-ad7d-b72e127853cc",
+   "general": false,
+   "about": "handling",
+   "match": "any",
+   "triggers": [
+    "decline",
+    "considering"
+   ],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [
+    "applied"
+   ],
+   "excludes": [],
+   "knower": "materials",
+   "action": "reply",
+   "aix": null,
+   "summary": "2番手で申込中の方が別の物件を見送った番は空きを毎日確認で締める"
+  },
+  {
+   "id": "75120859-f51a-44e5-aad2-a5c33a21fc62",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "会社の事実の一覧"
+  },
+  {
+   "id": "c6b63c7d-e1d9-44fb-840e-5c4422449b45",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "一晩空いた時のあいさつ"
+  },
+  {
+   "id": "ad98546a-0fd8-4342-aa5b-101b5d49362e",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "段落の空行"
+  },
+  {
+   "id": "ed425c2f-b73e-49fe-b5bb-04bcabae639d",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "久しぶりのお客様の書き出し"
+  },
+  {
+   "id": "8a8f4004-2370-4f37-8f5e-c34a90923c8a",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "何卒の付け方"
+  },
+  {
+   "id": "8a0894d7-c815-48d8-8c38-b22ac4fa0495",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "条件を言い直した時の何卒"
+  },
+  {
+   "id": "cea3926b-90da-4331-b202-457d8a0a26b5",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "内覧日調整の意味とピッカー"
+  },
+  {
+   "id": "34f3ef9a-fe00-4e4a-8849-a1329eb335e2",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "見積書送るの意味とピッカー"
+  },
+  {
+   "id": "8cfec93c-8d53-49b9-ab83-395a5a018b20",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "物件オススメの意味とピッカー"
+  },
+  {
+   "id": "852ab37e-03a5-4831-8b4b-9bca09bd605d",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "物件ピックアップしたの意味とピッカー"
+  },
+  {
+   "id": "3e5abad5-582e-4636-85b7-6eceb0106552",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "物件確認したの意味とピッカー"
+  },
+  {
+   "id": "9143e4d0-65a8-4831-ae30-e1d7c89a5147",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "内覧調整か返信かは番による"
+  },
+  {
+   "id": "e180c8b9-cc36-4114-9c46-b283d9b29ad9",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "2部屋の入居日が混ざる時は両方"
+  },
+  {
+   "id": "4704e294-1a4a-4cdd-8867-26acfa01d7e8",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "YUMA で見てから on のスイッチの段"
+  },
+  {
+   "id": "a4fa6861-4973-401e-8996-02d41144a6c1",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "第二希望の入れ方"
+  },
+  {
+   "id": "c24c84f8-3f0c-4245-b36e-f6372c07e7e4",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "cf7f0c86 と同じ中身（確認の結果の後）"
+  },
+  {
+   "id": "e1c8efb2-df28-47ca-98c3-e84bfa1373cc",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "ba80c252 と同じ中身"
+  },
+  {
+   "id": "5fe999f8-8f97-4b8c-86c2-130205588e4a",
+   "general": true,
+   "about": "content",
+   "match": "any",
+   "triggers": [],
+   "qualifiers": [],
+   "stages": [],
+   "requires": [],
+   "excludes": [],
+   "knower": "any",
+   "action": "style",
+   "aix": null,
+   "summary": "夜の約束の言い方"
   }
  ]
 }

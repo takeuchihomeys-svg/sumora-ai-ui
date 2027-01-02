@@ -140,7 +140,9 @@ const Sfad = sit({ id: "fad739c4-0000-4000-8000-000000000002", triggers: ["move_
 const Rfad = row(Sfad.id, "【決定】「いつ入居になりますか」は AIX【物件について】の入居日のピッカーから送る（退去予定でない物件・空室でも即入居でなければ念のため）", "2026-12-02T00:00:00Z");
 const sits = new Map<string, KbSituation>([[S3b0.id, S3b0], [Sfad.id, Sfad]]);
 const pick = (f: TurnFacts, tq: boolean) => pickPulledRows([R3b0, Rfad], null, f.text, "2026-12-24T00:00:00Z", { situation: turnSituationOf(f), sits, turnQual: tq ? { on: true } : null }).map((r) => r.id.slice(0, 8));
-t("off（条件なし・turnQual なし）は今と同じ: 退去予定の決めは引かない", same(pick(F, false), []));
+// 2027-01-02 統括役（#2304）: 番で確かめられない条件は「無い」でなく「分からない」＝点を下げて引き、ブレインに前提を見せる。on の番は計算して無い物は「無い」＝引かない
+t("off（番の側の条件を計算していない）: 退去予定の決めは『番では確かめられない前提』つきで引く", same(pick(F, false).sort(), ["3b053f2f", "fad739c4"]) && pickPulledRows([R3b0, Rfad], null, F.text, "2026-12-24T00:00:00Z", { situation: turnSituationOf(F), sits }).every((r) => /番では確かめられない前提/.test(r.sit ?? "")));
+t("on で退去予定でない番（計算して無い）: 退去予定の決めは引かない", same(pick(F, true), []));
 t("on で退去予定の番: 退去予定の決めが入る・否定の題の決めは入らない", same(pick({ ...F, turnQualifiers: ["vacating"] }, true), ["3b053f2f"]));
 t("on の決めの側の直しが無いと否定の題の決めが入る（当てすぎ）", same(pick({ ...F, turnQualifiers: ["vacating"] }, false).sort(), ["3b053f2f", "fad739c4"]));
 // pullPriorityKb: BRAIN_PRIORITY_KB_SITUATION が off なら facts の条件は読まれない（同じ行・番の状況なし）

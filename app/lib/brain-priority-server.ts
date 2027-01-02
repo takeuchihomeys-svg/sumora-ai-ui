@@ -7,7 +7,7 @@ import { loadRagRows } from "@/app/lib/design-knowledge-rag-server";
 import { hybridRank, rowInScene, sceneQuery, KB_SCENES, type KbScene, type RagRow } from "@/app/lib/design-knowledge-rag";
 import { priorityKbP1On, type PulledKbRow } from "@/app/lib/brain-priority";
 // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・段階で読む・既定 off）: P1 の決定を「状況」で引く（作業場所 brain-kb-situation の fb8918612 から作り直し）
-import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, childBodyOf, type KbSituation, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
+import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, childBodyOf, type KbSituation, type MatchOpts, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
 import kbSituationsJson from "@/app/lib/kb-situations.json";
 // 2026-12-23 作業員W1（台帳 #818・R2・BRAIN_KB_SIT_CONTEXT 既定 off）: 一手を決める中身の決め・前のこちらの通の条件・前のこちらの通で確かめた決めを先に
 import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
@@ -82,9 +82,17 @@ export function isReplyP1Decision(r: RagRow): boolean {
 
 export const PULL_P0_MAX = 4;
 export const PULL_P1_K = 5;
+/**
+ * 2027-01-02 統括役（台帳 #2304）: 状況で引く時の当て方の既定。番で確かめられない条件の決めは1つごとに点を1、段が1つだけ違う決めは 0.3 下げて引く（外さない）。
+ *   物差し（試験 733問・LLM なし・scripts/kb-sit-score.ts）: 外す 向きが合う 57.7%・合う決めが届く番 423・1本も引かれない番 132 → この形 56.8%・501・68。減点 0.5 は 55.5%・503。
+ *   席（PULL_P1_SIT_K=3）は増やさない: 順位ごとの当たり 1位 56%・2位 60%・3位 49%・4位から 42%。
+ */
+export const SIT_MATCH: MatchOpts = { unsurePenalty: 1, nearStagePenalty: 0.3 };
+/** BRAIN_KB_SIT_TURN_QUAL が on の番は、この4つを番の側で計算している＝無ければ引かない（kb-sit-turn-qual.turnQualifiersOf） */
+const SIT_MATCH_TQ: MatchOpts = { ...SIT_MATCH, sure: new Set(["exhausted", "vacating", "old_material", "results_ready"] as const) };
 
 /** 純: 行の一覧 → 引く行（P0 は先頭・場面の P1 の決定を上位 k）。テストできるように DB と分けた */
-export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation>; context?: { on: boolean; lastStaff?: string | null } | null; turnQual?: { on: boolean } | null } = {}): PulledKbRow[] {
+export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: string, nowIso: string, opts: { p1?: boolean; situation?: TurnSituation | null; sits?: ReadonlyMap<string, KbSituation>; context?: { on: boolean; lastStaff?: string | null } | null; turnQual?: { on: boolean } | null; match?: MatchOpts } = {}): PulledKbRow[] {
   const cur = rows.filter((r) => r.is_current);
   const p0 = cur.filter(isReplyP0).sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).slice(0, PULL_P0_MAX);
   const brief0 = (r: RagRow): PulledKbRow => ({ id: r.id, title: r.title, insight: String(r.insight ?? "").replace(/\s+/g, " ").trim().slice(0, 160), priority: r.priority ?? null });
@@ -98,11 +106,12 @@ export function pickPulledRows(rows: RagRow[], scene: string | null, turnText: s
     const situation: TurnSituation = ctxOn ? { ...opts.situation, qualifiers: [...new Set([...(opts.situation.qualifiers ?? []), ...contextQualifiersOf(opts.context?.lastStaff)])] } : opts.situation;
     // 2026-12-24 W2（案2・BRAIN_KB_SIT_TURN_QUAL=on の時だけ）: 番の側の4つの条件の意味に合わない札（結果を送る前の決め・題の列挙や否定で付いた退去予定）は今まで通り引かない（kb-sit-turn-qual の注）
     const tqOn = !!opts.turnQual?.on;
-    const refined = cand.map((r) => { const s0 = refineKbSituation(sits.get(r.id)!, r.title); const s1 = ctxOn ? refineForContext(s0, r.title) : s0; return { ...(tqOn ? refineForTurnQual(s1, sits.get(r.id), r.title, situation) : s1), topics: factTopicsOf(r.title) }; });
+    const refined = cand.map((r) => { const s0 = refineKbSituation(sits.get(r.id)!, r.title); const s1 = ctxOn ? refineForContext(s0, r.title) : s0; return { ...(tqOn ? refineForTurnQual(s1, sits.get(r.id), r.title, situation) : s1), topics: sits.get(r.id)!.topics ?? factTopicsOf(r.title) }; });
+    const match = opts.match ?? (tqOn ? SIT_MATCH_TQ : SIT_MATCH);
     const refinedById = new Map(refined.map((s) => [s.id, s]));
     const hits = ctxOn
-      ? preferContextMatches(matchKbSituations(refined, situation, refined.length), (id) => refinedById.get(id)).slice(0, PULL_P1_SIT_K)
-      : matchKbSituations(refined, situation, PULL_P1_SIT_K);
+      ? preferContextMatches(matchKbSituations(refined, situation, refined.length, match), (id) => refinedById.get(id)).slice(0, PULL_P1_SIT_K)
+      : matchKbSituations(refined, situation, PULL_P1_SIT_K, match);
     // 2026-12-24 W2: 子の行の本文から親の題を外す（childBodyOf・⚠ 本文は描かないので今は材料に効かない備え）
     return [...p0.map(brief0), ...hits.map((m) => { const r = byId.get(m.id)!; return { ...brief0(r), insight: childBodyOf(r.insight).slice(0, 160), sit: m.why }; })];
   }
