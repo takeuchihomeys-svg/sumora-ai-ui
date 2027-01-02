@@ -81,8 +81,8 @@ export function containerCallIndex(code: string): number {
   return m?.index ?? -1;
 }
 /** コメントを除いた本文で、名前を読む最初の位置（無ければ -1） */
-export function readIndexOf(code: string, name: string): number {
-  const s = stripComments(code);
+export function readIndexOf(code: string, name: string): number { return readIndexIn(stripComments(code), name); }
+function readIndexIn(s: string, name: string): number {
   const m = s.match(new RegExp(`\\b(?:stagedOn(?:Global)?|__switchStagedOn|g)\\(\\s*["'\`]${name}["'\`]`));
   if (m?.index != null) return m.index;
   const i = s.indexOf(`"${name}"`);
@@ -91,6 +91,12 @@ export function readIndexOf(code: string, name: string): number {
 /** 会話 id を自分で渡して読む形（効く） */
 export function convReadsName(code: string, name: string): boolean {
   return new RegExp(`\\b(?:stageOnNow|clientStagedOnFor)\\(\\s*["'\`]${name}["'\`]`).test(stripComments(code));
+}
+
+/** 会話 id を自分で渡して読む名前の全部（convReadsName を1つずつ聞くのと同じ答え・ファイルごとに1回だけ読む） */
+export function convNamesInCode(code: string): Set<string> {
+  if (!/\b(?:stageOnNow|clientStagedOnFor)\(/.test(code)) return new Set();
+  return new Set([...stripComments(code).matchAll(/\b(?:stageOnNow|clientStagedOnFor)\(\s*["'`]([A-Za-z0-9_]+)["'`]/g)].map((m) => m[1]));
 }
 
 export type CodeFile = { path: string; code: string };
@@ -182,17 +188,27 @@ export function noCtxOnlyNames(
     reach.set(c.path, seen);
   }
   const out: NoCtxName[] = [];
+  // 2027-01-02 統括役（台帳 #2253・出口の計画が作ったまま off の全部〔約370本〕をまとめて聞く）: 読む名前はファイルごとに1回だけ数える
+  //   （前は名前の数×ファイルの数だけ本文を読み直し、370本で1分を越えていた＝朝の判定・段上げの候補も同じ道で遅い）。答えは前と同じ（試験 settings-reach.test.ts）
+  const stagedIn = new Map<string, CodeFile[]>(), convIn = new Set<string>(), stripped = new Map<string, string>(), entries = new Map(entriesOf);
+  for (const f of files) {
+    const conv = convNamesInCode(f.code);
+    for (const n of conv) convIn.add(n);
+    for (const n of new Set([...stagedOnNamesInCode(f.code), ...conv])) stagedIn.set(n, [...(stagedIn.get(n) ?? []), f]);
+  }
+  const codeOf = (f: CodeFile) => { let s = stripped.get(f.path); if (s === undefined) { s = stripComments(f.code); stripped.set(f.path, s); } return s; };
+  const entriesAt = (f: CodeFile) => { let e = entries.get(f.path); if (!e) { e = containerEntries(f.code); entries.set(f.path, e); } return e; };
   for (const t of live) {
     const name = t.switch_name;
     if (loadTimeOnly.has(name)) { out.push({ name, stage: t.stage, how: "load_time", sites: [] }); continue; }
-    const sites = files.filter((f) => stagedOnNamesInCode(f.code).includes(name) || convReadsName(f.code, name));
-    if (!sites.length || sites.some((f) => convReadsName(f.code, name))) continue; // 読む所がコードに無い（消した部品）・会話 id を渡す形は数えない
+    const sites = stagedIn.get(name) ?? [];
+    if (!sites.length || convIn.has(name)) continue; // 読む所がコードに無い（消した部品）・会話 id を渡す形は数えない
     const kinds: EntryKind[] = []; // 入れ物の中で読まれうる時の、その入れ物の種類
     for (const s of sites) {
       for (const c of containers) if (reach.get(c.path)!.has(s.path)) kinds.push(fileKind(c.path));
       // 同じファイルの中: 読みより前の一番近い入る呼び出し（関数の中の位置で見る・ファイル単位で決めない）
-      const ri = readIndexOf(s.code, name);
-      const own = (entriesOf.get(s.path) ?? containerEntries(s.code)).filter((e) => e.at < ri).pop();
+      const ri = readIndexIn(codeOf(s), name);
+      const own = entriesAt(s).filter((e) => e.at < ri).pop();
       if (own) kinds.push(own.kind);
     }
     const sitePaths = sites.map((f) => f.path);
@@ -295,5 +311,7 @@ export function noCtxOfTable(over: ReadonlyArray<{ switch_name: string; stage: s
   const sw = join(root, "app", "lib", "switch-stage.ts");
   let src: string | null = null;
   try { src = existsSync(sw) ? readFileSync(sw, "utf8") : null; } catch { src = null; }
-  return noCtxOnlyNames(over, files, (p) => { const f = byPath.get(p); return f ? importsOf(f, (x) => set.has(x), root) : []; }, loadTimeOnlyNames(src));
+  const imp = new Map<string, string[]>(); // 2027-01-02 統括役（#2253）: 入れ物ごとに辿る時、同じファイルの import を読み直さない
+  const importsAt = (p: string): string[] => { let xs = imp.get(p); if (!xs) { const f = byPath.get(p); xs = f ? importsOf(f, (x) => set.has(x), root) : []; imp.set(p, xs); } return xs; };
+  return noCtxOnlyNames(over, files, importsAt, loadTimeOnlyNames(src));
 }

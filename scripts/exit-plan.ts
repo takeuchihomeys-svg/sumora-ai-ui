@@ -1,0 +1,174 @@
+// scripts/exit-plan.ts — 出口の計画: 作ったまま off の全部に「次の手」を1つずつ付け、今夜試す物を1本だけ on の組として係に積む（2027-01-02 統括役・台帳 #2253・KB 180ef0ef）
+//   決まりは scripts/lib/exit-plan.ts（理解の書面もそこ）・組の作りは scripts/lib/one-only.ts・流すのは scripts/realmiss-table-run.ts --group=on --just=<SW>。
+//   読む物: 今夜の main の組の控えと答え・候補の名簿・晩ごとの効き・1本だけの組の控え・台帳（off／試験中）・段の表・影の比べ。LLM 0。書くのは控え（exam-cache/exit-plan/<晩>.json）と、--write の時だけ quality_daily（exit_chain）。
+//   実行（npx tsx --env-file=.env.local の後ろ）:
+//     scripts/exit-plan.ts [--night=MMDD] [--root=<答えのある作業ツリー>] [--all]   見るだけ
+//     scripts/exit-plan.ts --queue [--max=4]   今夜の main の組が終わっていれば、上から順に exam-conductor --add（人と同じ口・--force なし）で積む（晩の上限で断られたら止める）
+//     scripts/exit-plan.ts --write   数を quality_daily に（朝の仕事）
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitGatesOf, exitHistOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
+import { mergeOneResults, oneGroupsOf, oneLabelOf } from "./lib/one-only";
+import { readOneResults, usableOneResults } from "./lib/one-only-files";
+import { ownCodeChangedSince } from "./lib/switch-own-code";
+import { nightFlakyOf } from "./lib/night-problem-marks";
+import { loadOwnerPending, switchNamesOfCell } from "./lib/owner-pending";
+import { aggregateSwitchEffect } from "./lib/switch-effect";
+import { groupRowsOf, nightKeyOfMs, readNightEffects } from "./lib/switch-effect-files";
+import { tallyRows, type ExamRowLite, type SpecLite } from "./lib/realmiss-compare";
+import type { CandRow } from "./lib/realmiss-candidates";
+import { guardKindIndex, requiredGuardKinds, type GuardProblemLite } from "./lib/exam-guard-kinds";
+import { ownerStandardIndex, ownerStandardOn } from "./lib/exam-owner-standard";
+import { NET_STOPS_FILE, readNetStops } from "./lib/exam-net-gate";
+import { addRefusalLineOf } from "./lib/realmiss-auto";
+import { SWITCH_PREREQ } from "./lib/exam-env-check";
+import { SWITCH_TARGET_MARK, targetMarkOf } from "./lib/exam-snapshot-need";
+import { onSwitchesInDir, stagedAllNames } from "./lib/switch-mark-coverage";
+import { readProdEnvCache } from "./lib/exam-prod-env";
+import { loadShadowHitRows, shadowGateOf, stageUpHold } from "./lib/stage-up-candidates-load";
+import { dutyGateDecision, dutyGateMode, DUTY_BASELINE_FILE, loadDutyBaseline, switchDutyOf } from "./lib/switch-duty-gate";
+import { OWN_ROWS } from "../app/lib/conductor-ownership";
+import { CONDUCTOR_DUTY } from "./lib/conductor-duty";
+import { MARK_EXEMPT } from "./audit-switch-marks";
+import { STAGED_SWITCHES } from "../app/lib/switch-stage";
+
+const args = process.argv.slice(2);
+const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const flag = (k: string) => args.includes(`--${k}`);
+const readJson = <T,>(f: string): T | null => { try { return JSON.parse(readFileSync(f, "utf8")) as T; } catch { return null; } };
+const ls = (d: string) => { try { return readdirSync(d); } catch { return [] as string[]; } };
+type MainNote = { label: string; ids: string[]; parts: Array<{ key: "m" | "a" | "g" | "x"; ids: string[]; draftIds: string[] }>; head: string; at: string; endedAt?: string; candidates: string; dropFp: string };
+type Cand = { on: string[]; keepOff: string[]; rows: CandRow[]; day: string };
+type Job = { label: string; env?: Record<string, string> | null };
+type PlanFile = { v: 1; night: string; runs: Array<{ at: string; main: string; mainReady: boolean; line: string; queued: string[]; refused: Array<{ sw: string; why: string }>; slots: number }>; rows: unknown[] };
+
+async function main(): Promise<void> {
+  const t0 = Date.now(), lap = ((): ((s: string) => void) => { let p = t0; return (s) => { const n = Date.now(); if (flag("time")) console.log(`  [${n - p}ms] ${s}`); p = n; }; })(), cache = examCacheRoot(), root = arg("root", process.cwd()), Q = join(cache, "exam-queue");
+  const nightKey = nightKeyOfMs(t0), mmdd = arg("night") || nightKey.slice(5).replace("-", ""), tonight = mmdd === nightKey.slice(5).replace("-", "");
+  const RESULTS = join(root, "scripts", "brain-exam", "results");
+  const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false } });
+
+  // ─── 今夜の main の組（控え・候補・答え） ───
+  const noteOf = (l: string) => readJson<MainNote>(join(RESULTS, `${l}.realmiss.json`));
+  const mainLabel = ["c", "b", "r", ""].map((s) => `rt-main-${mmdd}${s}`).find((l) => noteOf(l)?.endedAt) ?? `rt-main-${mmdd}`;
+  const note = noteOf(mainLabel);
+  const head = (() => { try { return execFileSync("git", ["-C", root, "rev-parse", "--short=9", "HEAD"], { encoding: "utf8" }).trim(); } catch { return "?"; } })();
+  const candFiles = ls(join(cache, "realmiss-candidates")).filter((f) => /^\d{8}\.json$/.test(f)).sort();
+  const cand = readJson<Cand>(note?.candidates || join(cache, "realmiss-candidates", candFiles[candFiles.length - 1] ?? "none"));
+  if (!cand) throw new Error("候補の名簿が読めない（realmiss-candidates/<日>.json）");
+  const mainRows = (note ? groupRowsOf(RESULTS, mainLabel) : []) as unknown as ExamRowLite[];
+  const mainWhy = !note ? `main の組 ${mainLabel} の控えが無い` : !note.endedAt ? `main の組 ${mainLabel} がまだ終わっていない` : !mainRows.length ? "main の答えの行が0" : note.head !== head ? `版が main の組と違う（main ${note.head}・今 ${head}）` : null;
+  const mainReady = !mainWhy || (flag("any-head") && !!note?.endedAt && mainRows.length > 0);
+
+  lap("main の組と候補");
+  // ─── 問題（揺れ・参考・網・守りの種類） ───
+  const problems = readJson<Array<{ id: string; sub?: string; type?: string } & Record<string, unknown>>>(join(root, "scripts", "brain-exam", "problems.json")) ?? [];
+  const specs = new Map((readJson<SpecLite[]>(join(root, "scripts", "brain-exam", "spec.json")) ?? []).map((s) => [s.id, s]));
+  const marks = nightFlakyOf({ root, cacheRoot: cache });
+  const guards = guardKindIndex(problems as unknown as GuardProblemLite[]), required = requiredGuardKinds(guards);
+  const owner = ownerStandardOn() ? ownerStandardIndex(readJson(join(root, "scripts", "brain-exam", "writer-labels.json")), problems) : null;
+  const isRef = (id: string) => !!owner?.readable && owner.of(id) === "ref";
+  const net = readNetStops(join(cache, NET_STOPS_FILE))?.byProblem ?? {};
+  const tally = tallyRows(mainRows, specs), byId = new Map(problems.map((p) => [p.id, p]));
+  const probs: ExitProblem[] = (note?.parts ?? []).flatMap((p) => p.ids.map((id) => {
+    const t = tally.get(id), n = net[id], x = byId.get(id);
+    return { id, scene: String(x?.sub ?? x?.type ?? "?"), part: p.key === "a" ? "added" as const : p.key === "g" ? "guard" as const : "miss" as const, mainPass: t && t.n ? t.pass * 2 > t.n : null, flaky: marks.isFlaky(id), ref: isRef(id),
+      netStop: !!n && n.net > 0 && t0 - Date.parse(n.at) < 3 * 86_400_000 && !(t && t.n), draft: p.draftIds.includes(id), kinds: guards.byId[id] ?? [] };
+  }));
+
+  lap(`問題 ${probs.length}`);
+  // ─── スイッチ（候補の名簿 ∪ 台帳の off・試験中） ───
+  const [led, ovr, hits, pending] = await Promise.all([
+    sb.from("work_items").select("id, switch_name, stage").in("stage", ["built_off", "testing", "passed"]).not("switch_name", "is", null).limit(1000),
+    sb.from("rollout_overrides").select("switch_name, stage").limit(3000), loadShadowHitRows(sb as never), loadOwnerPending(sb)]);
+  if (led.error || ovr.error) throw new Error(`台帳か段の表が読めない（${led.error?.message ?? ovr.error?.message}）`);
+  if (!pending) throw new Error("竹内さん待ちの問いが読めない＝積まない（答え待ちを越えて試さない）");
+  lap("DB");
+  const ledgerOf = new Map<string, number>();
+  for (const r of (led.data ?? []) as Array<{ id: number; switch_name: string }>) for (const n of switchNamesOfCell(r.switch_name)) ledgerOf.set(n, Math.max(ledgerOf.get(n) ?? 0, r.id));
+  const table = new Map(((ovr.data ?? []) as Array<{ switch_name: string; stage: string }>).map((r) => [r.switch_name, String(r.stage).trim().toLowerCase()]));
+  const candRow = new Map(cand.rows.map((r) => [r.sw, r])), candOn = new Set(cand.on), mainOff = new Set([...cand.on, ...cand.keepOff]);
+  const names = [...new Set([...cand.rows.map((r) => r.sw), ...ledgerOf.keys()])].sort();
+  const prodEnv = readProdEnvCache(join(Q, "prod-env.json"))?.env ?? {}, defaultOn = new Set([...onSwitchesInDir("app/lib"), ...stagedAllNames(STAGED_SWITCHES)]);
+  const prodOnWhy = (n: string): string | null => {
+    if (table.has(n)) return table.get(n) === "all" ? "段の表 all" : null;
+    const st = String(prodEnv[`${n}_STAGE`] ?? "").trim().toLowerCase(), v = String(prodEnv[n] ?? "").trim().toLowerCase();
+    if (st) return st !== "off" ? `本番の組 ${n}_STAGE=${st}` : null;
+    if (v) return v === "on" ? "本番の組で on" : null;
+    return defaultOn.has(n) && !mainOff.has(n) ? "コードの既定で on" : null;
+  };
+  lap("本番の組と既定");
+  const nights = readNightEffects(cache, t0), skip = (id: string) => marks.isFlaky(id) || isRef(id);
+  const agg = aggregateSwitchEffect(nights, { flaky: marks.isFlaky, ref: isRef }), eff = new Map(agg.rows.map((r) => [r.sw, r]));
+  const baseRate = exitBaseRateOf(nights, new Set(agg.nights.map((n) => n.on)), skip);
+  lap("晩の効き");
+  const known = new Set(STAGED_SWITCHES.map((s) => s.name));
+  const ones = usableOneResults(readOneResults(cache, t0), (sw, from) => ownCodeChangedSince({ cwd: root, sw, from, known }));
+  const oneGroups = new Map(oneGroupsOf(ones.use, { flaky: marks.isFlaky, ownerOf: (id) => owner?.of(id) ?? "count", kindsOf: (id) => guards.byId[id] ?? [] }).map((g) => [g.switch, g])), merged = mergeOneResults(ones.use);
+  lap("1本だけの組の控え");
+  const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
+  const hold = stageUpHold(names.map((n) => ({ switch_name: n, stage: first }))), shadow = shadowGateOf([], hits, t0).blocks;
+  lap(`段が効くか・影（${names.length}本）`);
+  const dutyOpt = { targetMark: SWITCH_TARGET_MARK, ownRows: OWN_ROWS, duty: CONDUCTOR_DUTY, exempt: MARK_EXEMPT }, gateMode = dutyGateMode(), dutyBase = loadDutyBaseline(() => readFileSync(DUTY_BASELINE_FILE, "utf8"));
+  const parents = new Set(Object.values(SWITCH_PREREQ).flatMap((p) => Object.keys(p.needs)));
+  // 今夜もう試す物（作業員の組・この計画の前の回）: 列と済みの依頼（晩の鍵の前の日から後に作った物だけ読む）・名だけの確かめは結果と取り下げも
+  const since = new Date(Date.parse(`${nightKey}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10), inQ = ls(Q), inDone = ls(join(Q, "done"));
+  const jobs = [...inQ.filter((f) => /\.json(\.claimed)?$/.test(f)).map((f) => join(Q, f)), ...inDone.filter((f) => f.slice(0, 10) >= since && f.endsWith(".json")).map((f) => join(Q, "done", f))].map((f) => readJson<Job>(f)).filter((j): j is Job => !!j?.label);
+  const stackedSw = tonight ? exitStackedOf(jobs, new Set(names)) : new Set<string>();
+  const allNames = [...inQ, ...inDone, ...ls(join(Q, "withdrawn"))].join("\n"), oneTonight = new Set([...allNames.matchAll(new RegExp(`-(one-[a-z0-9-]+-${mmdd})\\.json`, "g"))].map((m) => m[1]));
+  lap(`列と済み（${jobs.length}）`);
+  const sws: ExitSwitch[] = names.map((sw) => {
+    const c = candRow.get(sw), g = oneGroups.get(sw), e = eff.get(sw);
+    return {
+      sw, ledgerId: ledgerOf.get(sw) ?? c?.ledgerId ?? null, tableStage: table.get(sw) ?? null, prodOn: prodOnWhy(sw), inCand: candOn.has(sw), candWhy: c ? `${c.cls}・${c.why}`.slice(0, 120) : "候補の名簿に無い（コードに読む所が無いか、もう既定で on）",
+      gates: exitGatesOf(sw, { staged: known, pending, tableStage: table.get(sw) ?? null, hold: hold.get(sw) ?? null, shadow: shadow.get(sw) ?? null, duty: gateMode !== "off" ? dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) : null }),
+      offParents: exitOffParents(sw, SWITCH_PREREQ as never, { mainOff, prodOn: (n) => prodOnWhy(n) !== null }), mark: targetMarkOf(sw), isParent: parents.has(sw),
+      hist: exitHistOf(e), one: g ? exitOneOf(g, merged.get(sw)!) : null, effectOk: e?.verdict === "効きあり" ? e.why : null, neverFired: exitNeverFiredOf(e), stackedTonight: stackedSw.has(sw) || oneTonight.has(oneLabelOf(sw, mmdd)),
+    };
+  });
+  const slots = Math.max(0, EXIT_LIMITS.perNight - oneTonight.size);
+  const plan = planExit(sws, probs, { baseRate, requiredKinds: required, mainReady, slots: sws.length });
+  const passable = sws.filter((s) => !(s.tableStage && s.tableStage !== "off") && !s.prodOn && !s.gates.length).length, offN = plan.rows.length - plan.counts.live;
+
+  lap("計画");
+  // ─── 出す ───
+  console.log(`${exitPlanLine(plan)}`);
+  console.log(`  main の組 ${mainLabel}: ${mainWhy ?? `そろった（${probs.length}問・合格 ${probs.filter((p) => p.mainPass).length}）`}${mainWhy && mainReady ? "（--any-head＝見るだけ）" : ""}・全体の動き ${baseRate}・使った晩 ${agg.nights.length}・1本だけの組の控え ${ones.use.length}（使わない ${ones.dropped.length}）・off ${offN}本のうち後の関所を全部通れる形 ${passable}本・今夜積んだ ${oneTonight.size}/${EXIT_LIMITS.perNight}`);
+  for (const d of ones.dropped.slice(0, 6)) console.log(`  使わない控え ${d.label}: ${d.why}`);
+  for (const [i, r] of plan.stack.slice(0, flag("all") ? 999 : 12).entries()) console.log(`  ${String(i + 1).padStart(2)}. ${r.sw}（#${r.ledgerId ?? "—"}・${oneLabelOf(r.sw, mmdd)}・${r.ids.length}問・上限 $${r.capUsd.toFixed(2)}${r.nearPrep ? "・下ごしらえから" : ""}${r.exit === "code_default" ? "・通ったらコードの既定で on" : ""}）: ${r.why}`);
+  for (const c of EXIT_CODES) { if (c === "stack") continue; const xs = plan.rows.filter((r) => r.code === c); if (xs.length) console.log(`  【${EXIT_JA[c]} ${xs.length}】${(flag("all") ? xs : xs.slice(0, 8)).map((r) => (flag("all") ? `\n    ${r.sw}（${r.why}）` : r.sw)).join(flag("all") ? "" : ",")}${!flag("all") && xs.length > 8 ? ` ほか${xs.length - 8}` : ""}`); }
+
+  // ─── 積む（今夜の main がそろっている時だけ・上から・晩の上限で断られたら止める） ───
+  const queued: string[] = [], refused: Array<{ sw: string; why: string }> = [];
+  if (flag("queue")) {
+    const max = Math.min(slots, Math.max(0, Number(arg("max", String(EXIT_LIMITS.perCall))) || 0));
+    if (!tonight || mainWhy) console.log(`  積まない: ${!tonight ? "今夜の晩でない（--night）" : mainWhy}`);
+    else for (const r of plan.stack) {
+      if (queued.length >= max || refused.length >= 8) break;
+      const label = oneLabelOf(r.sw, mmdd), argv = exitAddArgv(r, { cwd: root.replace(/\\/g, "/"), label, mainLabel });
+      const q = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
+      const ra = spawnSync("npx", ["tsx", "--env-file=.env.local", ...argv.map(q)], { cwd: process.cwd(), encoding: "utf8", shell: true, timeout: 120_000 });
+      if (ra.status === 0) { queued.push(label); console.log(`  ◎ 積んだ ${label}`); continue; }
+      const why = addRefusalLineOf(String(ra.stderr || ra.stdout || "")) || `終わりの番号 ${ra.status}${ra.error ? `・${ra.error.message}` : ""}`;
+      refused.push({ sw: r.sw, why }); console.log(`  ・ 断られた ${r.sw}: ${why}`);
+      if (/上限/.test(why)) break;
+    }
+  }
+  const file = join(cache, EXIT_PLAN_DIR, `${tonight ? nightKey : `view-${mmdd}`}.json`);
+  const prev = readJson<PlanFile>(file);
+  const rec: PlanFile = { v: 1, night: tonight ? nightKey : mmdd, runs: [...(prev?.runs ?? []), { at: new Date().toISOString(), main: mainLabel, mainReady: !mainWhy, line: exitPlanLine(plan), queued, refused, slots }].slice(-40), rows: plan.rows.map((r) => ({ sw: r.sw, id: r.ledgerId, code: r.code, why: r.why, next: r.next, score: r.score, exit: r.exit, ...(r.ids.length ? { ids: r.ids } : {}) })) };
+  mkdirSync(join(cache, EXIT_PLAN_DIR), { recursive: true }); writeFileSync(file, JSON.stringify(rec));
+  if (flag("write")) {
+    const day = new Date(t0 + 9 * 3_600_000).toISOString().slice(0, 10), source = "scripts/exit-plan.ts（統括役・#2253）";
+    const base = (scope: string, value: number, n: number, detail?: unknown) => ({ day, metric: "exit_chain", scope, value, n, source, detail: detail ?? null });
+    const rows = [base("off", offN, plan.rows.length, { line: exitPlanLine(plan) }), base("passable", passable, offN), base("stacked", oneTonight.size, EXIT_LIMITS.perNight, { labels: [...oneTonight], runs: rec.runs.length, refused: rec.runs.flatMap((r) => r.refused).slice(-10) }),
+      base("results", ones.use.filter((r) => t0 - Date.parse(r.at) < 86_400_000).length, oneTonight.size, { dropped: ones.dropped.slice(0, 12) }), ...EXIT_CODES.map((c) => base(`code:${c}`, plan.counts[c], plan.rows.length, { names: plan.rows.filter((r) => r.code === c).map((r) => r.sw).slice(0, 60) }))];
+    const { error } = await sb.from("quality_daily").upsert(rows, { onConflict: "day,metric,scope" });
+    console.log(error ? `  quality_daily に書けない（${error.message}）` : `  quality_daily exit_chain ${rows.length}行（${day}）`);
+  }
+  console.log(`  控え: ${file}（${Math.round((Date.now() - t0) / 1000)}秒）`);
+}
+main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exitCode = 1; });
