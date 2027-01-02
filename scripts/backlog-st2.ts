@@ -92,7 +92,9 @@ async function main() {
   const wi = (await readAll<WiRow>(sb, "work_items", "id, title, stage, origin, owner, parent_id, switch_name, kb_ids, root_keys, created_at, done_at, updated_at, progress_at, next_step, blocker"))
     .map((r) => ({ ...r, id: Number(r.id), parent_id: r.parent_id != null ? Number(r.parent_id) : null, next_step: (r.next_step ?? "").split("\n")[0].slice(0, 300) }));
   const kbRows = await readAll<{ id: string; priority: number | null; is_current: boolean | null; retired_by: string | null; superseded_by: string | null; title: string | null }>(sb, "system_design_thinking", "id, priority, is_current, retired_by, superseded_by, title");
-  const kb = new Map<string, St2Kb>(kbRows.map((k) => [id8Of(k.id), { id8: id8Of(k.id), priority: k.priority, current: k.is_current !== false, retiredBy: k.retired_by ?? k.superseded_by ?? null }]));
+  // 退役の先は superseded_by（uuid）。retired_by は退役させた仕組みの字（kb-retire・kb-curate:decision 等・id ではない）なので先に読まない
+  //   2027-01-02 作業員W1（#2235・統括役「id が替わると切れる型を持ち場の表で数える」）: 前は retired_by を先に読み、先の id が「kb-retir」になって段が引けなかった
+  const kb = new Map<string, St2Kb>(kbRows.map((k) => [id8Of(k.id), { id8: id8Of(k.id), priority: k.priority, current: k.is_current !== false, retiredBy: k.superseded_by ?? null }]));
   const records = NO_RECORDS ? [] : (await readAll<{ id: string; kind: string; quote: string | null; kb_ids: string[] | null }>(sb, "takeuchi_records", "id, kind, quote, kb_ids", (q) => q.in("kind", ["decision", "answer", "instruction"]).is("retired_at", null)))
     .map((r): St2Record => ({ id: String(r.id), kind: r.kind, quote: r.quote ?? "", kb_ids: r.kb_ids ?? [] }));
   const thoughts = (await readAll<{ id: string; name: string; statement: string; when_yes: string | null; when_no: string | null; scenes: string[] | null; status: string; hit_n: number | null; miss_n: number | null }>(sb, "takeuchi_thoughts", "id, name, statement, when_yes, when_no, scenes, status, hit_n, miss_n", (q) => q.is("retired_by", null)))
