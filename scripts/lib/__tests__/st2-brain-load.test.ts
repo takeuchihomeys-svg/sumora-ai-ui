@@ -28,8 +28,12 @@ const TURNS: Row[] = [
   turn(6, 1, "2026-12-18T03:00:00Z", "cost", { route: "reply" }), // 同じ会話
   turn(7, 5, "2026-12-25T03:00:00Z", "cost", { route: "reply" }), // 番より後
   turn(9, 6, "2026-12-01T03:00:00Z", "cost", { route: "reply" }, { embedding_v2: null }),
+  // 本線でない行（追客・ほかのスタッフの後・読めない型＝turn-row-kind の A3・embedding_v2 は持たない）。同じ場面・送信は番より前＝分けないと割合に混ざる
+  turn(10, 7, "2026-12-15T03:00:00Z", "cost", { route: "aix", aix: "estimate_sheet", picker: null, turn: "followup" }, { embedding_v2: null, situation: "" }),
+  turn(11, 1, "2026-12-20T09:59:00Z", "cost", { route: "reply", turn: "after_other" }, { embedding_v2: null, situation: "" }),
+  turn(12, 7, "2026-12-16T03:00:00Z", "cost", { route: "reply", turn: "" }, { embedding_v2: null, situation: "" }),
 ];
-const SENT: Record<number, string> = { 1: "2026-12-20T10:05:00Z", 2: "2026-12-10T03:10:00Z", 3: "2026-12-11T03:10:00Z", 4: "2026-12-19T03:10:00Z", 5: "2026-12-20T10:30:00Z", 6: "2026-12-18T03:10:00Z", 7: "2026-12-25T03:10:00Z", 9: "2026-12-01T03:10:00Z" };
+const SENT: Record<number, string> = { 1: "2026-12-20T10:05:00Z", 2: "2026-12-10T03:10:00Z", 3: "2026-12-11T03:10:00Z", 4: "2026-12-19T03:10:00Z", 5: "2026-12-20T10:30:00Z", 6: "2026-12-18T03:10:00Z", 7: "2026-12-25T03:10:00Z", 9: "2026-12-01T03:10:00Z", 10: "2026-12-15T03:10:00Z", 11: "2026-12-20T09:59:30Z", 12: "2026-12-16T03:10:00Z" };
 const MESSAGES: Row[] = Object.entries(SENT).map(([n, at]) => ({ id: U(Number(n)), created_at: at, text: "ありがとうございます。作った文です。" }));
 const DIST: Record<string, number> = { [`msg:${U(2)}`]: 0.2, [`msg:${U(3)}`]: 0.3, [`msg:${U(4)}`]: 0.25, [`msg:${U(5)}`]: 0.1, [`msg:${U(6)}`]: 0.05, [`msg:${U(7)}`]: 0.05 };
 const SDT: Row[] = [
@@ -61,18 +65,21 @@ const TABLES: Record<string, Row[]> = {
   ],
 };
 
+/** 表の列か、actual の中の鍵（PostgREST の JSON の道）。select の別名 turn は読む時に付ける（鍵が無い行は null） */
+const colOf = (r: Row, c: string): unknown => (c === "actual->>turn" ? ((r.actual as Row | undefined)?.turn ?? null) : (r[c] ?? null));
+
 function fakeDb() {
   const reads: Array<{ table: string; desc: string[] }> = [];
   const rpcs: Array<Record<string, unknown>> = [];
   const sb = {
     from: (table: string) => {
       const fs: Array<(r: Row) => boolean> = [], desc: string[] = [];
-      let lo = 0, hi = Number.POSITIVE_INFINITY, lim = Number.POSITIVE_INFINITY;
+      let lo = 0, hi = Number.POSITIVE_INFINITY, lim = Number.POSITIVE_INFINITY, alias = false;
       const q: Record<string, unknown> = {};
       Object.assign(q, {
-        select: () => q,
+        select: (c: string) => { if (table === "conductor_turn_vectors" && String(c).includes("turn:actual->>turn")) { alias = true; desc.push("select.turn"); } return q; },
         eq: (c: string, v: unknown) => { fs.push((r) => r[c] === v); desc.push(`eq.${c}`); return q; },
-        is: (c: string, v: unknown) => { fs.push((r) => (r[c] ?? null) === v); desc.push(`is.${c}`); return q; },
+        is: (c: string, v: unknown) => { fs.push((r) => colOf(r, c) === v); desc.push(`is.${c}`); return q; },
         not: (c: string, op: string, v: string) => { desc.push(`not.${c}.${op}.${v}`); if (op === "cs" && v === "{work}") fs.push((r) => !((r[c] as string[] | undefined) ?? []).includes("work")); return q; },
         in: (c: string, vs: unknown[]) => { fs.push((r) => vs.includes(r[c])); desc.push(`in.${c}`); return q; },
         order: () => q,
@@ -81,7 +88,7 @@ function fakeDb() {
         then: (res: (v: { data: Row[]; error: null }) => unknown) => {
           reads.push({ table, desc });
           const rows = (TABLES[table] ?? []).filter((r) => fs.every((f) => f(r)));
-          return res({ data: rows.slice(lo, Math.min(hi + 1, rows.length)).slice(0, lim).map((r) => ({ ...r })), error: null });
+          return res({ data: rows.slice(lo, Math.min(hi + 1, rows.length)).slice(0, lim).map((r) => (alias ? { ...r, turn: colOf(r, "actual->>turn") } : { ...r })), error: null });
         },
       });
       return q;
@@ -150,6 +157,8 @@ const GOLD: St2Problem[] = [
     t("近い決め: その番より後に作った決めを外した数", stat.kbAfterDropped === 1, stat);
     t("場面の割合（問題）: 前の日付・同じ場面の金の正解だけ（同じ日・別の場面・その問題は数えない）", a.dist.exam.n === 1 && a.dist.exam.rows[0].code === "2段:check", a.dist.exam);
     t("場面の割合（近さの表）: 同じ場面・送信がその番より前の竹内さんの番", a.dist.turns.n === 4 && a.dist.turns.rows.map((r) => `${r.code}:${r.n}`).join(",") === "返信:3,AIX:estimate_sheet:1", a.dist.turns);
+    t("本線だけ: 追客・ほかのスタッフの後・読めない型の行は数えない（近さの表の番・送信の時刻・その番の行）・数だけ残す", stat.turnRows === 8 && stat.sendTimes === 8 && JSON.stringify(stat.a3) === JSON.stringify({ followup: 1, after_other: 1, unknown: 1 })
+      && f.reads.some((r) => r.table === "conductor_turn_vectors" && r.desc.includes("select.turn") && r.desc.includes("range")) && f.reads.some((r) => r.table === "conductor_turn_vectors" && r.desc.includes("is.embedding_v2") && r.desc.includes("is.actual->>turn")), stat);
     t("読み: messages は id の束ごとに limit・大きな表は range で頁", f.reads.filter((r) => r.table === "messages").every((r) => r.desc.includes("limit")) && f.reads.some((r) => r.table === "conductor_turn_vectors" && r.desc.includes("range")) && f.reads.some((r) => r.table === "system_design_thinking" && r.desc.includes("range")));
     t("立っている AIX: その番の時刻で切る（番より前に閉じた・番の20秒の内に作られた物は入れない・番より後に閉じた物は入れる）・新しい順", (a.aix?.items ?? []).map((x) => `${x.type}:${x.sinceMin}`).join(",") === "meeting_place:120,estimate_sheet:180", a.aix);
     t("立っている AIX: 直前のこちらの返信の約束の種類（会話の文から）", JSON.stringify(a.aix?.promise) === JSON.stringify(["2段:check"]));
@@ -158,6 +167,7 @@ const GOLD: St2Problem[] = [
     t("立っている AIX の読み: 問題の会話だけ（会話の束ごとに range で頁＝1,000行で切れない）・記録の始まりは1行（limit）", aixReads.length === 2 && aixReads[0].desc.includes("in.conversation_id") && aixReads[0].desc.includes("range") && !aixReads[0].desc.includes("limit")
       && aixReads[1].desc.includes("limit") && stat.aixRecordStart === "2026-09-12T06:01:00Z" && stat.aixRows === 4, { reads: aixReads, stat });
     const line = brainLoadLine(stat);
+    t("1行: 本線でない行は数だけ（無ければ字は出ない）", line.includes("本線の数に入れない）: 追客 1・ほかの後 1・読めない 1") && !brainLoadLine({ ...stat, a3: { followup: 0, after_other: 0, unknown: 0 } }).includes("追客"), line);
     t("1行: 数だけ（結べた・近い番・近い決め・外した数・立っている AIX の行）", line.includes("結べた 1") && line.includes("結べない 1") && line.includes("外した 1") && line.includes("立っている AIX の行 2問（立っている物あり 1・無し 1）・記録の前で出さない 0"), line);
   }
 

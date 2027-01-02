@@ -13,6 +13,8 @@
 //        その番より後の行は使わない（knownAt＝messages.created_at・先を見ない門 assertPriorOnly が見る）。1会話1つ（違う場面を見せる）。
 //      近い決め＝match_design_thinking_exact（同じ埋め込みの空間）→ 決めの行（P1 か札「竹内さんの決定」・P0 は頭にあるので外す）で、その番より前に作った物だけ。
 //      場面の割合＝近さの表の竹内さんの番（同じ場面・送信がその番より前）と、前の日付の竹内さんの問題の正解（呼ぶ側が渡す）。
+//        数えるのは本線（お客様の発言への一手）の行だけ（2027-01-02 統括役・夜の束の名簿で落ちた所）。追客・ほかのスタッフの後の行（turn-row-kind の A3）が
+//        表に入っても、割合・その番の行・送信の時刻の数は1つも変わらない（数だけ材料の1行の後ろに出す・今の表は A3 0行）。
 //      立っている AIX＝AIX要対応の記録（aix_action_items・問題の会話だけ）をその番の時刻で切った物（st2-brain.openAixAt）。直前のこちらの返信の約束の種類は
 //        会話の文から（staffActsOf → replyCodesOf）。記録が始まる前の番は行を出さない（統括役 01/02 19時台の条件 (a)〜(c)）。
 //   ③ 入れ物: 1,000行切れ＝大きな表は range で頁を読む（readRowsUpTo）・messages は id の束ごとに limit。返信の番の約束の種類は竹内さんの送った文から読む
@@ -26,6 +28,7 @@ import { ST2_NOT_WORK_CS } from "./second-takeuchi-thoughts";
 import { pickOriginRow } from "./exam-near-origin";
 import { afterOf, didOf, gistOf, type TurnActualLite } from "./pick-st2";
 import { replyCodesOf } from "./realmiss-table";
+import { TURN_ROW_JSON_PATH, TURN_ROW_SELECT, a3CountsOf, a3NoteOf, splitTurnRows, withoutTurn, type A3Counts } from "./turn-row-kind";
 import { prevStaffOf, priorOnly, sceneOfSub, type St2Problem } from "./st2-move-predict";
 import {
   codeOfTurn, distOf, emptyDist, openAixAt, ST2_BRAIN_KB_N, ST2_BRAIN_LIKE_N,
@@ -105,6 +108,8 @@ export type St2BrainLoadStat = {
   likeTotal: number; likeAfterDropped: number; kbTotal: number; kbAfterDropped: number; withLike: number; withKb: number;
   /** 立っている AIX の行: 記録の行数・記録の始まり・行が出た番（うち立っている物あり）・記録の前で出さない番 */
   aixRows?: number; aixRecordStart?: string | null; aixLine?: number; aixOpenTurns?: number; aixNoRecord?: number;
+  /** 本線でない行（追客・ほかのスタッフの後・読めない）の数。数えに入れない */
+  a3?: A3Counts;
 };
 
 /** 直前のこちらの返信（AIX でない通）の約束の種類（2段:…）。会話の文から読む＝その番より前の事実 */
@@ -122,12 +127,14 @@ export async function loadBrainTails(sb: SupabaseClient, problems: ReadonlyArray
   const likeN = o.likeN ?? ST2_BRAIN_LIKE_N, kbN = o.kbN ?? ST2_BRAIN_KB_N;
   const stat: St2BrainLoadStat = { problems: problems.length, turnRows: 0, sendTimes: 0, replyCoded: 0, joined: 0, noJoin: 0, rpcErrors: 0, kbErrors: 0, likeTotal: 0, likeAfterDropped: 0, kbTotal: 0, kbAfterDropped: 0, withLike: 0, withKb: 0 };
 
-  // 近さの表の竹内さんの番（全部・軽い欄だけ）と、埋め込みの無い番
-  const tr = await readRowsUpTo<TurnRow>((a, b) => sb.from("conductor_turn_vectors").select("source_key, conversation_id, scene, turn_at, actual, focus, next_customer_kind, next_at").eq("writer", "takeuchi").order("source_key").range(a, b), READ_MAX, true);
+  // 近さの表の竹内さんの番（全部・軽い欄だけ）と、埋め込みの無い番。本線（お客様の発言への一手）の行だけを使う
+  const tr = await readRowsUpTo<TurnRow & { turn?: unknown }>((a, b) => sb.from("conductor_turn_vectors").select(`source_key, conversation_id, scene, turn_at, actual, focus, next_customer_kind, next_at, ${TURN_ROW_SELECT}`).eq("writer", "takeuchi").order("source_key").range(a, b), READ_MAX, true);
   if (tr.error) throw new Error(`conductor_turn_vectors: ${tr.error.message}`);
-  const rows = tr.data;
+  const turnSplit = splitTurnRows(tr.data, (r) => r.turn);
+  const rows: TurnRow[] = turnSplit.main.map(withoutTurn);
   stat.turnRows = rows.length;
-  const noEmbQ = await sb.from("conductor_turn_vectors").select("source_key").eq("writer", "takeuchi").is("embedding_v2", null).limit(900);
+  stat.a3 = a3CountsOf(turnSplit);
+  const noEmbQ = await sb.from("conductor_turn_vectors").select("source_key").eq("writer", "takeuchi").is("embedding_v2", null).is(TURN_ROW_JSON_PATH, null).limit(900);
   if (noEmbQ.error) throw new Error(`conductor_turn_vectors（埋め込み無し）: ${noEmbQ.error.message}`);
   const noEmb = new Set(((noEmbQ.data ?? []) as Array<{ source_key: string }>).map((r) => r.source_key));
   const byKey = new Map(rows.map((r) => [r.source_key, r] as const));
@@ -280,7 +287,7 @@ export async function loadBrainTails(sb: SupabaseClient, problems: ReadonlyArray
 
 /** 材料の1行（数だけ） */
 export function brainLoadLine(s: St2BrainLoadStat): string {
-  return `v2 の材料: 問題 ${s.problems}｜その番の行と結べた ${s.joined}（結べない ${s.noJoin}）｜近さの表 ${s.turnRows}番（送信の時刻 ${s.sendTimes}・返信の約束を読めた ${s.replyCoded}）｜` +
+  return `v2 の材料: 問題 ${s.problems}｜その番の行と結べた ${s.joined}（結べない ${s.noJoin}）｜近さの表 ${s.turnRows}番（送信の時刻 ${s.sendTimes}・返信の約束を読めた ${s.replyCoded}${s.a3 ? a3NoteOf(s.a3) : ""}）｜` +
     `近い番 ${s.withLike}問に 平均 ${s.problems ? (s.likeTotal / s.problems).toFixed(1) : "0"}（答えがその番より後で外した ${s.likeAfterDropped}）｜` +
     `近い決め ${s.withKb}問に 平均 ${s.problems ? (s.kbTotal / s.problems).toFixed(1) : "0"}（その番より後に作った決めを外した ${s.kbAfterDropped}）｜RPC の落ち 近い番 ${s.rpcErrors}・近い決め ${s.kbErrors}` +
     (s.aixLine != null ? `｜立っている AIX の行 ${s.aixLine}問（立っている物あり ${s.aixOpenTurns ?? 0}・無し ${s.aixLine - (s.aixOpenTurns ?? 0)}）・記録の前で出さない ${s.aixNoRecord ?? 0}（記録 ${s.aixRows ?? 0}行・始まり ${String(s.aixRecordStart ?? "-").slice(0, 10)}）` : "");
