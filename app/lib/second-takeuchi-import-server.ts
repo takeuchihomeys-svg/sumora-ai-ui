@@ -25,6 +25,8 @@ import {
   type MsgIn, type AixUseIn, type WatchTurnIn, type ThoughtLinkLite,
 } from "./second-takeuchi-records";
 import { pressGroupsOf } from "./takeuchi-press-once";
+import { thoughtsWithKbHeir } from "./kb-heir-server";
+import type { ThoughtKbHeirStat } from "./kb-heir";
 
 /** ①の取り込み（記録だけ・既定 all・=off で止まる） */
 export const secondTakeuchiImportOn = (env: Record<string, string | undefined> = process.env) => stagedOn("SECOND_TAKEUCHI_IMPORT", env, { kind: "all" });
@@ -424,7 +426,11 @@ export async function st2UnknownWriter(sb: SupabaseClient, nowMs = Date.now(), d
 
 // ─── ③ 問いの予想 ─────────────────────────────────────────────────────────────────────────────
 
-export type St2PredictReport = { ok: boolean; dry: boolean; questions: number; built: number; written: number; keptHumanVerdict: number; verdicts: Record<string, number>; missThoughtDropped: number; knownThoughts: number; errors: string[] };
+export type St2PredictReport = {
+  ok: boolean; dry: boolean; questions: number; built: number; written: number; keptHumanVerdict: number; verdicts: Record<string, number>; missThoughtDropped: number; knownThoughts: number; errors: string[];
+  /** 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 考えの根拠の決め（kb_ids）を読む時に今の後継ぎへ読み替えた数（切れた＝後継ぎの無い退役だけが直す物）。読めなかった時は null と kbHeirError */
+  kbHeir?: ThoughtKbHeirStat | null; kbHeirError?: string | null;
+};
 /**
  * 問いを作った時に書いたおすすめ・予想（owner_questions の recommended・ai_verdict）を③に1行ずつ。答えが来ていれば答えと当たり外れも。
  *   考えの id は表（takeuchi_thoughts）にある ax:／pr: だけを使う（表が空なら thought_ids も空）。人が後から付けた当たり外れ（verdict_by が rule: でない行）は書き換えない
@@ -442,6 +448,10 @@ export async function importQuestionPredictions(sb: SupabaseClient, o: { sinceIs
     rep.questions = qs.length;
     // 2027-01-02 作業員W1（#1667 ②）: 外れを考えに結ぶため、id に加えて種類・名前・根拠の決め（kb_ids）も読む（46行ほど・文は読まない）
     const th = await readAll<ThoughtLinkLite>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, name, kb_ids, status").neq("status", "retired").order("id").range(a, b));
+    // 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 根拠の決めがまとめ直しで退役していたら、読む時に今の後継ぎの id も持たせて結ぶ
+    //   （元の id は残す・表には書かない・読めない時は元のまま・app/lib/kb-heir.ts）。新しい決めの id8 が欄にある外れも、古い決めを根拠に持つ考えへ渡れる
+    const heir = await thoughtsWithKbHeir(sb, th);
+    rep.kbHeir = heir.stat; rep.kbHeirError = heir.error;
     const known = new Set(th.map((r) => r.id));
     rep.knownThoughts = known.size;
     const axes = new Set([...known].filter((x) => x.startsWith("ax:")).map((x) => x.slice(3)));
@@ -449,7 +459,7 @@ export async function importQuestionPredictions(sb: SupabaseClient, o: { sinceIs
     const names = o.names ?? (await loadPeople(sb)).names;
     const rows: St2Prediction[] = [];
     for (const q of qs) {
-      const p = questionPrediction(q, { axes, principles, names, thoughts: th });
+      const p = questionPrediction(q, { axes, principles, names, thoughts: heir.rows });
       if (!p) continue;
       if (p.miss_thought_id && !known.has(p.miss_thought_id)) { p.miss_thought_id = null; rep.missThoughtDropped++; }
       rows.push(p);

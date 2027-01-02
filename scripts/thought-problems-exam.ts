@@ -13,6 +13,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "../app/lib/read-all-rows";
+import { thoughtsWithKbHeir } from "../app/lib/kb-heir-server";
+import { thoughtKbHeirLine } from "../app/lib/kb-heir";
 import { planExamThoughtRows, type ExamDecisionSpec, type SeedThought } from "./lib/thought-problem-seeds";
 // 2026-12-26 統括役（#1827）: 仕事の進め方の考え（場面 work）は読まない＝試験の問題の考えはお客様の番の考えだけ
 import { seedThoughts, ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
@@ -56,7 +58,9 @@ async function main() {
   }
   for (const k of ambiguous) kbFull.delete(k); // 8字の重なる決めは引かない（取り違えない）
   const dbIds = new Set(thoughtsRaw.map((t) => t.id));
-  const thoughts: SeedThought[] = thoughtsRaw.map((t) => ({ id: t.id, kind: t.kind, kb_ids: t.kb_ids ?? [] }));
+  // 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 根拠の決めが退役していたら、読む時に今の後継ぎの id も持たせて問題の決めと結ぶ（元の id は残す・表には書かない・app/lib/kb-heir.ts）
+  const heir = await thoughtsWithKbHeir(sb, thoughtsRaw);
+  const thoughts: SeedThought[] = heir.rows.map((t) => ({ id: t.id, kind: t.kind, kb_ids: t.kb_ids ?? [] }));
   const extra = withSeeds ? seedThoughts().filter((s) => !dbIds.has(s.id)).map((s) => ({ id: s.id, kind: s.kind, kb_ids: [...s.kb8] })) : [];
   const plan = planExamThoughtRows({ specs, thoughts: [...thoughts, ...extra], kbFull, recId });
   let written = 0;
@@ -72,10 +76,11 @@ async function main() {
   console.log(`#1667 ③ 試験の問題の考え: 問題 ${plan.problems}・決めの欄 ${plan.withDecisions}（従業員の正解 ${plan.employee}・id の形違い ${plan.badProblemId}）→ 付いた問題 ${plan.covered}・行 ${plan.rows.length}`
     + `${write ? `（新しく ${written}・既に ${plan.rows.length - written}）` : "（dry）"}${withSeeds ? `（まだ表に無い考えの種 ${extra.length} も入れた見込み）` : ""}・寄せた ${plan.merged}`);
   console.log(`   考えごと: ${Object.entries(plan.byThought).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}`);
+  console.log(`   ${thoughtKbHeirLine(heir.stat, heir.error)}`);
   console.log(`   考えに当たらない決め（問題の数の多い順・8字）: ${holes.slice(0, 12).map(([k, v]) => `${k} ${v}`).join("・") || "なし"}（種類 ${holes.length}）`);
   console.log(`   決めの記録が無い決め: ${plan.noRecord.length}（退役か記録の取り込み前）${ambiguous.size ? `・8字の重なる決め ${ambiguous.size}` : ""}`);
   const j = arg("json");
-  if (j) writeFileSync(j, JSON.stringify({ problems: plan.problems, withDecisions: plan.withDecisions, covered: plan.covered, rows: plan.rows.length, written, employee: plan.employee, merged: plan.merged, byThought: plan.byThought, holes: holes.length, noRecord: plan.noRecord.length, withSeeds }, null, 2));
+  if (j) writeFileSync(j, JSON.stringify({ problems: plan.problems, withDecisions: plan.withDecisions, covered: plan.covered, rows: plan.rows.length, written, employee: plan.employee, merged: plan.merged, byThought: plan.byThought, holes: holes.length, noRecord: plan.noRecord.length, withSeeds, kbHeir: heir.stat ?? { error: heir.error } }, null, 2));
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

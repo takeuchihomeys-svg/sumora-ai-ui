@@ -1,6 +1,7 @@
 // 実行: npx tsx scripts/lib/__tests__/thought-problem-seeds.test.ts
 // 2026-12-24 作業員W1（台帳 #1624）: 竹内さんの決めから試験の問題の種を作る（境目の読み・考えの選び・正解の出どころ・場面の順）。値はすべて合成
 import { splitDecisionTitle, decisionBoundaries, thoughtOfDecision, decisionPhrases, sendForDecision, decisionIdsInExam, sceneOrder, planSeeds, planExamThoughtRows, type SeedDecision, type SeedThought, type SeedSend } from "../thought-problem-seeds";
+import { inheritThoughtKbIds, kbLineMapOf } from "../../../app/lib/kb-heir";
 
 let pass = 0, fail = 0;
 function t(name: string, cond: boolean, note = "") { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name} ${note}`); } }
@@ -123,6 +124,24 @@ console.log("試験の問題の行（planExamThoughtRows）");
   t("決めの欄の無い問題は数えない・問題の id の形が違えば入れない", p.withDecisions === 8 && p.badProblemId === 1 && !p.rows.some((r) => r.problem_id === "seed:1"));
   t("id の形の違う考えは使わない・決めの 8字は大文字でも先頭8字で読む", of("q008").length === 1 && of("q008")[0].thought_id === "or:check_before_estimate" && of("q008")[0].move === "AIX:property_check_result" && p.noThought.eeeeeeee === 1);
   t("付いた問題の数・考えごとの数・主キーは1つ", p.covered === 4 && p.byThought["or:check_before_estimate"] === 4 && p.byThought["or:promise_then_aix"] === 2 && new Set(p.rows.map((r) => `${r.thought_id}|${r.problem_id}`)).size === p.rows.length, JSON.stringify(p.byThought));
+}
+
+// 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 考えの根拠の決めが退役していても、読む時に今の後継ぎへ読み替えて問題の決めと結ぶ（元の id は残す）
+console.log("退役した決めの後継ぎ（kb-heir）");
+{
+  const OLD = "aaaaaaaa-0000-4000-8000-000000000001", NEW = "bbbbbbbb-0000-4000-8000-000000000002";
+  const by = kbLineMapOf([{ id: OLD, is_current: false, superseded_by: NEW }, { id: NEW, is_current: true, superseded_by: null }]);
+  const th: SeedThought[] = [{ id: "or:heir_test", kind: "order", kb_ids: [OLD] }];
+  const specs = [{ id: "q901", decisions: [{ kb: "bbbbbbbb", move: "AIX:物件", polarity: "allow" }] }, { id: "q902", decisions: [{ kb: "aaaaaaaa", move: "返信", polarity: "forbid" }] }];
+  const kbFull = new Map([["bbbbbbbb", NEW], ["aaaaaaaa", OLD]]), recId = new Map([[`kb:${NEW}`, 91], [`kb:${OLD}`, 92]]);
+  const before = planExamThoughtRows({ specs, thoughts: th, kbFull, recId });
+  const heir = inheritThoughtKbIds(th, by).rows;
+  const after = planExamThoughtRows({ specs, thoughts: heir, kbFull, recId });
+  t("前: 新しい決めの問題は考えに当たらない（穴に数える）", before.rows.length === 1 && before.rows[0].problem_id === "q902" && before.noThought["bbbbbbbb"] === 1, JSON.stringify(before.noThought));
+  t("後: 新しい決めの問題も古い決めを根拠に持つ考えに当たる・古い決めの問題もそのまま", after.rows.length === 2 && after.rows.some((r) => r.problem_id === "q901" && r.thought_id === "or:heir_test" && r.kb_id === NEW) && after.rows.some((r) => r.problem_id === "q902") && !after.noThought["bbbbbbbb"], JSON.stringify(after.rows.map((r) => [r.problem_id, r.kb_id.slice(0, 8)])));
+  const d: Pick<SeedDecision, "kbId" | "quote" | "context"> = { kbId: NEW, quote: "語の当たらない決め", context: null };
+  t("決めの考え（thoughtOfDecision）も後継ぎの id で根拠から選ぶ（元の表では当たらない）", thoughtOfDecision(d, th) === null && thoughtOfDecision(d, heir)?.how === "evidence" && thoughtOfDecision(d, heir)?.id === "or:heir_test", JSON.stringify([thoughtOfDecision(d, th), thoughtOfDecision(d, heir)]));
+  t("読み替えは写し（元の考えの kb_ids は元のまま）", JSON.stringify(th[0].kb_ids) === JSON.stringify([OLD]) && JSON.stringify(heir[0].kb_ids) === JSON.stringify([OLD, NEW]));
 }
 
 console.log(`\n${pass} pass / ${fail} fail`);
