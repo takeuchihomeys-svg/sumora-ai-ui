@@ -169,7 +169,26 @@ async function main() {
     }
   }
   t("第2の竹内の番を扱う台本・部品が見つかる（st2-move-predict・st2-holdout-build・st2-llm・st2-send-gate）", ["scripts/st2-move-predict.ts", "scripts/st2-holdout-build.ts", "scripts/lib/st2-llm.ts", "scripts/lib/st2-send-gate.ts"].every((r) => files.some((f) => f.rel === r)), files.map((f) => f.rel).join(","));
-  const leaks = files.filter((f) => f.rel !== "scripts/lib/st2-llm.ts").flatMap((f) => codeLines(f.src).flatMap((l) => FORBID.filter((w) => l.includes(w)).map((w) => `${f.rel}:${w}`)));
+  // 2027-01-02 統括役（作業員W1 の報告）: 送る文の関所だけを借りて、第2の竹内の番は送らない台本は、ここに名を挙げて外す（形では外さない＝この先の st2 の台本がすり抜けない）。
+  //   外す物も「送る文（先頭と番ごとの後ろ）を DeepSeek の関所に通し、当たったら送らない → その後で1か所だけ呼ぶ」の順を下で止める
+  const GATE_ONLY: Record<string, { why: string; order: readonly string[]; words: readonly string[] }> = {
+    "scripts/exam-pick.ts": { why: "試験のブレイン（伏せた試験の問題と決めの文・第2の竹内の番は送らない）", words: ["callDeepSeek", "vision-alt-provider"],
+      order: ['st2TextBlockReason(head.text, "deepseek")', "if (headWhy) throw", 'st2TextBlockReason(tail.text, "deepseek")', "if (why) { failed.push(", "todo.push({ x, tail, key })", "await callDeepSeek(head.text, j.tail.text,"] },
+  };
+  /** 外す台本の形の違い（純関数・空＝合っている） */
+  const gateOnlyBad = (src: string, g: (typeof GATE_ONLY)[string]): string[] => {
+    const code = codeLines(src).join("\n"), at = g.order.map((x) => code.indexOf(x));
+    return [...g.order.filter((_, k) => at[k] < 0).map((x) => `無い: ${x}`), ...(at.every((x, k) => x < 0 || k === 0 || x > at[k - 1]) ? [] : ["順が違う"]),
+      ...(code.split("callDeepSeek(").length === 2 ? [] : ["呼ぶ所が1か所でない"]), ...FORBID.filter((w) => !g.words.includes(w) && code.includes(w)).map((w) => `ほかの口: ${w}`)];
+  };
+  for (const [rel, g] of Object.entries(GATE_ONLY)) {
+    const src = files.find((f) => f.rel === rel)?.src ?? "", bad = gateOnlyBad(src, g);
+    t(`名を挙げて外す ${rel}: 関所を通した文だけを1か所で送る`, !!src && bad.length === 0, bad.join("・"));
+    t(`外す ${rel} の悪い形は止める（後ろの関所を抜く・先に呼ぶ・呼ぶ所を増やす・ほかの口）`, gateOnlyBad(src.replace('st2TextBlockReason(tail.text, "deepseek")', "null"), g).length > 0
+      && gateOnlyBad(`await callDeepSeek(head.text, j.tail.text, {});\n${src}`, g).length > 0 && gateOnlyBad(`${src}\nawait fetch("https://api.openai.com/v1");`, g).length > 0);
+    console.log(`  参考: 共通の口のほかで呼ぶ ${rel}（${g.why}）`);
+  }
+  const leaks = files.filter((f) => f.rel !== "scripts/lib/st2-llm.ts" && !GATE_ONLY[f.rel]).flatMap((f) => codeLines(f.src).flatMap((l) => FORBID.filter((w) => l.includes(w)).map((w) => `${f.rel}:${w}`)));
   t("共通の口のほかに LLM の直の呼び出しが無い", leaks.length === 0, leaks.join(" "));
   const runner = files.find((f) => f.rel === "scripts/st2-move-predict.ts")?.src ?? "";
   t("台本 st2-move-predict は共通の口 st2Send で呼ぶ", /import\s*\{[^}]*\bst2Send\b[^}]*\}\s*from\s*["']\.\/lib\/st2-llm["']/.test(runner) && runner.includes("await st2Send("));

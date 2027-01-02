@@ -225,6 +225,21 @@ export function askOrderOf<T extends { id: string; weight: number; state: CoverS
   return xs.filter((x) => ASK_ORDER.includes(x.state)).sort((a, b) => b.weight - a.weight || ASK_ORDER.indexOf(a.state) - ASK_ORDER.indexOf(b.state) || (a.id < b.id ? -1 : 1)).slice(0, max);
 }
 /** 近さ（コサイン・長さの違う物は 0） */
+/** 1番を聞く（考えあり high → 読めなければ low・どちらも読めなければ訳）。使った数は返事でなく「使った数の知らせ」から足す＝考えが上限まで伸びて本文が空の回も、払った分を額の上限に入れる
+ *  （2027-01-02: callDeepSeek は本文が空だと null を返す＝前の形では払ったのに 0 と数え、晩の上限 $0.6 を越えても止まらなかった。作業員W1 が第2の竹内の口で見つけた穴と同じ形） */
+export type PickUsage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number };
+export type PickUse = { calls: number; usd: number; hit: number; miss: number; empty: number };
+export async function askPick<T>(call: (effort: "high" | "low", onUsage: (u: PickUsage) => void) => Promise<string | null>, parse: (text: string) => T | null, o: { use: PickUse; maxUsd: number; endAt: number; usdOf: (u: PickUsage) => number; now?: () => number }): Promise<{ value: T } | { why: string }> {
+  for (const effort of ["high", "low"] as const) {
+    if (o.use.usd >= o.maxUsd) return { why: "額の上限" };
+    if ((o.now ?? Date.now)() > o.endAt) return { why: "時間の上限" };
+    const text = await call(effort, (u) => { o.use.calls++; o.use.hit += u.cache_read_input_tokens; o.use.miss += u.input_tokens; o.use.usd += o.usdOf(u); });
+    if (!text) { o.use.empty++; continue; }
+    const value = parse(text);
+    if (value) return { value };
+  }
+  return { why: "答えが読めない（2回）" };
+}
 export function cosine(a: readonly number[] | null | undefined, b: readonly number[] | null | undefined): number {
   if (!a?.length || !b?.length || a.length !== b.length) return 0;
   let d = 0, x = 0, y = 0;

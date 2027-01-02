@@ -13,8 +13,9 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { embedTexts } from "../app/lib/design-knowledge-rag-server";
 import { altUsageUsd } from "../app/lib/llm-price";
+import { recordAltUsageAuto } from "../app/lib/llm-usage-recorder";
 import { callDeepSeek } from "../app/lib/vision-alt-provider";
-import { askOrderOf, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_JA, parsePick, PICK_DIR, PICK_LIMITS, pickFileOf, pickKeyOf, pickMode, rankPicks, sha12, vecOf, type AiSide, type MissPick, type PickFile, type SwitchCard, type TailInput } from "./lib/exam-pick";
+import { askOrderOf, askPick, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_JA, parsePick, PICK_DIR, PICK_LIMITS, pickFileOf, pickKeyOf, pickMode, rankPicks, sha12, vecOf, type AiSide, type PickUse, type MissPick, type PickFile, type SwitchCard, type TailInput } from "./lib/exam-pick";
 import { calibLinesOf } from "./lib/exam-pick-score"; // 2027-01-02 作業員W2（#2233）: 前の晩の答え合わせ（score-<晩>.json の lines・8本・1本120字まで）
 import { EXIT_JA, EXIT_PLAN_DIR, type ExitCode } from "./lib/exit-plan";
 import { EXIT_DAY_FROM, EXIT_DAY_TO } from "./lib/exit-plan-auto";
@@ -215,17 +216,15 @@ async function main(): Promise<void> {
   if (!llm) { say(`  見るだけ（LLM 0・書かない・${Math.round((Date.now() - t0) / 1000)}秒）。先頭を見るには --head`); if (flag("head")) say(head.text); return; }
 
   // ─── 聞く（1番目で先頭を温めてから並べて・上限の額と時間で止める） ───
-  const maxUsd = Math.min(Number(arg("max-usd", "0.6")) || 0.6, Number(process.env.EXAM_MAX_USD) > 0 ? Number(process.env.EXAM_MAX_USD) : Infinity), endAt = t0 + (Number(arg("budget-min", "9")) || 9) * 60_000, use = { calls: 0, usd: 0, hit: 0, miss: 0 };
+  const maxUsd = Math.min(Number(arg("max-usd", "0.6")) || 0.6, Number(process.env.EXAM_MAX_USD) > 0 ? Number(process.env.EXAM_MAX_USD) : Infinity), endAt = t0 + (Number(arg("budget-min", "9")) || 9) * 60_000, use: PickUse = { calls: 0, usd: 0, hit: 0, miss: 0, empty: 0 };
   const one = async (j: (typeof todo)[number]): Promise<void> => {
-    for (const effort of ["high", "low"]) {
-      if (use.usd >= maxUsd || Date.now() > endAt) { failed.push({ id: j.x.id, why: use.usd >= maxUsd ? "額の上限" : "時間の上限" }); return; }
-      const r = await callDeepSeek(head.text, j.tail.text, { model: MODEL, effort, maxTokens: 9000, timeoutMs: Math.max(20_000, Math.min(240_000, endAt - Date.now() + 30_000)), action: ACTION });
-      if (!r) continue;
-      use.calls++; use.hit += r.usage.cacheHit; use.miss += r.usage.cacheMiss; use.usd += altUsageUsd({ model: r.model || MODEL, input_uncached: r.usage.cacheMiss, cache_read: r.usage.cacheHit, output_tokens: r.usage.output });
-      const p = parsePick(r.text, { allowed, refs: j.tail.refs, stuck: j.x.state === "no_fix" });
-      if (p) { misses.push({ id: j.x.id, turn: j.x.turn ? String(j.x.turn) : null, weight: j.x.weight, state: j.x.state, ...p, key: j.key }); return; }
-    }
-    failed.push({ id: j.x.id, why: "答えが読めない（2回）" });
+    // 使った数は中の記録の口（onAutoUsage）から＝本文が空の回も額に入る。口を渡すと callDeepSeek は自分では残さないので、ここで1回ずつ残す
+    const r = await askPick(async (effort, onUsage) => (await callDeepSeek(head.text, j.tail.text, { model: MODEL, effort, maxTokens: 9000, timeoutMs: Math.max(20_000, Math.min(240_000, endAt - Date.now() + 30_000)), action: ACTION,
+      onAutoUsage: (x) => { onUsage(x.usage); try { recordAltUsageAuto(x); } catch { /* 記録の失敗で止めない */ } } }))?.text ?? null,
+    (text) => parsePick(text, { allowed, refs: j.tail.refs, stuck: j.x.state === "no_fix" }),
+    { use, maxUsd, endAt, usdOf: (u) => altUsageUsd({ model: MODEL, input_uncached: u.input_tokens, cache_read: u.cache_read_input_tokens, output_tokens: u.output_tokens }) });
+    if ("value" in r) misses.push({ id: j.x.id, turn: j.x.turn ? String(j.x.turn) : null, weight: j.x.weight, state: j.x.state, ...r.value, key: j.key });
+    else failed.push({ id: j.x.id, why: r.why });
   };
   if (todo.length) { await one(todo[0]); const rest = todo.slice(1); await Promise.all(Array.from({ length: 5 }, async () => { for (let j = rest.shift(); j; j = rest.shift()) await one(j); })); }
 
@@ -233,7 +232,7 @@ async function main(): Promise<void> {
   const file: PickFile = { v: 1, night, at: new Date().toISOString(), basedOn, mode: mode === "shadow" ? "shadow" : "on", head: { chars: head.text.length, hash: head.hash, sections: head.sections }, misses: misses.sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : 1)), failed, rank: rankPicks(misses), usage: { calls: use.calls, usd: Math.round(use.usd * 1e4) / 1e4, hit: use.hit + use.miss ? Math.round((use.hit / (use.hit + use.miss)) * 1000) / 1000 : 0 } };
   const out = pickFileOf(cache, night), stopOf = (sw: string) => cardOf.get(sw)?.stop ?? null;
   if (flag("write")) { mkdirSync(join(cache, PICK_DIR), { recursive: true }); writeFileSync(out, JSON.stringify(file)); }
-  say(`  聞いた ${use.calls}回・$${file.usage.usd}・キャッシュの当たり ${Math.round(file.usage.hit * 100)}%・読めた ${misses.length}番・聞けない ${failed.length}番`);
+  say(`  聞いた ${use.calls}回${use.empty ? `（本文が空 ${use.empty}回も額に入れた）` : ""}・$${file.usage.usd}・キャッシュの当たり ${Math.round(file.usage.hit * 100)}%・読めた ${misses.length}番・聞けない ${failed.length}番`);
   for (const r of file.rank.slice(0, 15)) say(`   点 ${r.score} ${r.sw}（${r.ids.join("・")}）${stopOf(r.sw) ? `✕ ${stopOf(r.sw)}` : ""}`);
   const blocked = blockedPicksOf(file, stopOf), builds = buildsOf(file);
   coverBuilds = new Map(builds.flatMap((b) => (b.turn ? [[Number(b.turn), `${b.what}［${b.where}］`] as const] : [])));

@@ -1,6 +1,8 @@
 // scripts/lib/__tests__/exam-pick.test.ts — 試験のブレインの晩の選び（外れ1番ずつの予想 → 計画の並べ）の構造と悪い入力（LLM 0・DB 0）
 //   実行: npx tsx scripts/lib/__tests__/exam-pick.test.ts
-import { applyPicks, askOrderOf, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_KEYS, HEAD_MUST, parsePick, PICK_LIMITS, PICK_RULES, pickKeyOf, pickMode, rankPicks, vecOf, type HeadInput, type MissPick, type PickFile, type SwitchCard, type TailInput } from "../exam-pick";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { applyPicks, askOrderOf, askPick, type PickUsage, type PickUse, blockedPicksOf, buildHead, buildsOf, buildTail, carryOf, cosine, HEAD_KEYS, HEAD_MUST, parsePick, PICK_LIMITS, PICK_RULES, pickKeyOf, pickMode, rankPicks, vecOf, type HeadInput, type MissPick, type PickFile, type SwitchCard, type TailInput } from "../exam-pick";
 
 let ok = 0, ng = 0;
 const t = (name: string, c: boolean, more?: unknown) => { if (c) ok++; else { ng++; console.log(`✗ ${name}${more === undefined ? "" : ` … ${JSON.stringify(more).slice(0, 300)}`}`); } };
@@ -98,5 +100,23 @@ const ans = (o: Record<string, unknown>) => JSON.stringify({ why: "約束が抜�
   t("止め方: 何も無ければ on・off・shadow", pickMode({}) === "on" && pickMode({ EXAM_PICK: "off" }) === "off" && pickMode({ EXAM_PICK: "shadow" }) === "shadow" && pickMode({ EXAM_PICK: "on" }) === "on");
 }
 
-console.log(`exam-pick: ${ok} OK / ${ng} NG`);
-if (ng) process.exit(1);
+// ─── 1番を聞く（使った数は本文が空の回も数える） ───
+void (async () => {
+  const U: PickUsage = { input_tokens: 1000, output_tokens: 9000, cache_read_input_tokens: 100_000 }, use0 = (): PickUse => ({ calls: 0, usd: 0, hit: 0, miss: 0, empty: 0 });
+  const run = async (texts: Array<string | null>, o: Partial<{ maxUsd: number; now: number; endAt: number; usd: number }> = {}) => {
+    const use = use0(), asked: string[] = [];
+    const r = await askPick<{ v: string }>(async (e, onUsage) => { asked.push(e); onUsage(U); return texts[asked.length - 1] ?? null; }, (s) => (s === "読める" ? { v: s } : null),
+      { use, maxUsd: o.maxUsd ?? 1, endAt: o.endAt ?? 10, usdOf: () => o.usd ?? 0.02, now: () => o.now ?? 0 });
+    return { use, asked: asked.join(), r: "value" in r ? "読めた" : r.why };
+  };
+  const a = await run(["読める"]), b = await run([null, "読める"]), c = await run([null, null]), d = await run([null, "読める"], { maxUsd: 0.02 }), e = await run(["読める"], { now: 11 }), f = await run(["崩れ", "読める"]);
+  t("聞く: 1回で読めれば1回だけ・額と当たりを数える", a.r === "読めた" && a.asked === "high" && a.use.calls === 1 && a.use.hit === 100_000 && a.use.miss === 1000 && Math.abs(a.use.usd - 0.02) < 1e-9, a);
+  t("聞く: 本文が空の回も額と回数に入る（前の形は 0 と数えた）", b.r === "読めた" && b.asked === "high,low" && b.use.calls === 2 && b.use.empty === 1 && Math.abs(b.use.usd - 0.04) < 1e-9, b);
+  t("聞く: 空の回で上限に届いたら2回目は聞かない", d.r === "額の上限" && d.asked === "high", d);
+  t("聞く: 2回とも空・時間切れ・形の崩れ", c.r === "答えが読めない（2回）" && c.use.empty === 2 && e.r === "時間の上限" && e.asked === "" && f.r === "読めた" && f.use.empty === 0, { c, e, f });
+  const src = readFileSync(join(__dirname, "..", "..", "exam-pick.ts"), "utf8");
+  t("台本: 使った数は onAutoUsage から足し、中の記録も1回ずつ残す", /onAutoUsage: \(x\) => \{ onUsage\(x\.usage\); try \{ recordAltUsageAuto\(x\); \}/.test(src) && src.split("await callDeepSeek(").length === 2);
+
+  console.log(`exam-pick: ${ok} OK / ${ng} NG`);
+  if (ng) process.exit(1);
+})();
