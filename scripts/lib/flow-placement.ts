@@ -37,6 +37,11 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_RAG_EXAMPLES: "aixmeta_rag", // #1220 手本を状況で絞る
   BRAIN_RAG_KNOWLEDGE_FETCH60: "aixmeta_rag", // #2092 ② ナレッジの引く数（段階の絞り on の今の発言の層 30→60・既定 off・2026-12-31 7時台 作業員W1）
   BRAIN_MATERIAL_PARALLEL: "aixmeta_rag", // #1831 近い番の意見を含む材料の読みを番の頭で先に走らせる（⓪ を一番早く）
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  BRAIN_KB_SIT_CONTEXT: "aixmeta_rag", // #818 状況の表の当て方（前の通の条件・確かめた決めを先に）
+  BRAIN_KB_SIT_TURN_QUAL: "aixmeta_rag", // 状況の表の番の側の条件（出し切り・退去予定・確認の結果）
+  RAG_KNOWLEDGE_SKIP_SCREENING: "aixmeta_rag", // 審査の事情の無い番は関連ナレッジの審査の行を外す
+  JUDGE_EXAMPLES_ACK_LABEL: "aixmeta_rag", // 判断の手本の呼び名の直し
   // ── ① 状況の読み（統括の入口・時間・約束・関係・カルテ）
   CONDUCTOR_FOCUS_TO_BRAIN_WIDE: "situation", // #1174 入口の統括の重点をブレインへ広く渡す
   CONDUCTOR_ACK_KEEP_FOCUS: "situation", // #1175 了承の番でも重点を保つ
@@ -68,6 +73,15 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   MOVE_IN_PAST_LINE: "situation", // #1329 入居時期が過ぎた時期のまま
   APPLICATION_LINE_STATUS_NEEDS_DOCS: "situation", // #1516 申込の状態でも書類が届くまでは申込前
   REAPPLY_FORM_ON_HAND_LINE: "situation", // #363 再申込で書類が手元にある
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  PENDING_CHECK_ANSWERED_GUARD: "situation", // #829 文で答えた確認は確認中から外す
+  LEDGER_SAGASU_PROMISE: "situation", // #1488 手で打った探す約束も約束の台帳へ
+  CUSTOMER_FACT_LEDGER: "situation", // お客様ごとの事実の帳面
+  TIME_MAP_NEXT_DATE: "situation", // #808 次の一手を何日までに（時間の地図）
+  SUMMARY_REQ_GROUNDED: "situation", // 要約の要望をお客様の発言の根で分ける
+  BRAIN_LAST_TURN_REVIEW: "situation", // 前回の提案の後のメモ（書いた後どうなったか）
+  CHECKPOINT_SKIP_APP_FORM: "situation", // 会話の要点の控えから申込の用紙の中身を省く
+  MIXED_PROMISE_RESULT_SPLIT: "situation", // 1通に約束と結果が混ざった時、物件ごとに済みを分ける
   // ── ② 今の番の読み（ブレインがまず読む・まだ一手は決めない）
   BRAIN_READ_CANDIDATES: "brain_read", // #175 読みの候補と選んだ読み
   MINDSET_FRESH_READ: "brain_read", // #1189 気持ちの読み直し
@@ -90,6 +104,16 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_READ_FIRST: "brain_read", // #2064 案2 ブレインを2回呼ぶ（② 読む→③〜⑤ の数→一手・2026-12-29 作業員W1）
   BRAIN_READ_INTAKE: "brain_read", // #2064 案1 入口の統括の LLM が ② を読む（ブレインは1回・2026-12-29 作業員W1）
   BRAIN_READ_ORDER: "brain_read", // #2064 案3 1回のまま答えの順（読み→駅→一手・2026-12-29 作業員W1）
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  BRAIN_COND_ORIGINAL_SIDE: "brain_read", // 条件の列の横に元の言い方
+  BRAIN_COND_SCOPE_FIRST: "brain_read", // 条件の効く範囲を先に読む
+  COND_MERGE_ADD_KEEP: "brain_read", // 条件の足し（前の条件を残す）
+  SCOPE_ADD_REPAIR: "brain_read", // 条件の足しと入れ替えの読み直し
+  SENT_IMAGE_SHEET_URLS: "brain_read", // 画像だけで送った資料の現況・入居可能日
+  VIEWING_REF_ACCEPT: "brain_read", // 「その時間帯で」を候補の日を選んだ返事に読む
+  BRAIN_FOCUS_DOC_DIGEST: "brain_read", // 主のお部屋の資料の要点
+  BRAIN_RESEARCHER: "brain_read", // 記録を読んで行のまま渡す係
+  APPEAL_POSITIVE_GUARD: "brain_read", // #1903 前向きの読みの読み直し（訴求の入口）
   // ── ③ 地図の位置（駅・分かれ道・細かい状態＝指標）
   STATION_EXPECT_LINE: "map_pos", // #1964 駅ごとの想定（次の駅の割合・素朴な基準の門）
   PROPERTY_STAGE_LINE: "map_pos", // #1971 物件ごとの段と駅の食い違い
@@ -119,6 +143,8 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   AIX_BRAIN_AIM_NUDGE: "goal", // #1311 AIX の狙いの一押し
   APPLY_READINESS_WIDE: "goal", // #1024 申込の近さを7日の通で測る
   AIX_FLOW_OLD_MAP_DROP: "goal", // #1727 案④ (0) 古い表【成約実績・次打ちマップ】を外す（on で分析と戦略の層の2か所から消える＝次の一手の候補の材料）
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  NEXT_SEND_LINK: "goal", // 前のどの通を受けて次を送るか（つながり）
   // ── ⑥ 確かめの順（先に確かめる）
   APPLY_INTENT_CHECK_FIRST: "check_order", // #1388 申込の意思の番は先に確かめる
   ESTIMATE_CHECK_FIRST_WIDE: "check_order", // #1523 確認＋見積の約束は物件確認を先に
@@ -170,6 +196,17 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_DIR_FULL: "act", // #1352 ブレインの方向を切らずに書き手へ
   // 2026-12-30 統括役（#2066・棚卸しの「置けない物 2」）: 12/30 に on→testing へ開き直した行は閉じていない行に戻る＝表に無いと置けない物に入る
   CHECK_PARTIAL_ACK_CLOSE: "act", // #1999 竹内さんの決め 216ef0bb・357b2fb6 の締め（都度確認＋引き続きピックアップ）の1行をブレインの材料に（書き手の側 unavailableAckClose も同じスイッチ）
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  BRAIN_AIX_REGISTRY_FACTS: "act", // #1771 AIX の表の事実（竹内さんの番・違った時の判断）を一覧の行の下に
+  AIX_CATALOG_BOUNDARY_NOTES: "act", // #688 隣の AIX との境目の1行
+  AIX_DICT_CARD: "act", // #688 次の一手の候補の AIX の札
+  BRAIN_DEMOTE_CUSTOMER_WILL_SEND_VIEWING: "act", // 決め打ちを下げる（持ち込みの予告と内覧）
+  BRAIN_DEMOTE_SIGNAL_GUARANTOR: "act", // 決め打ちを下げる（保証会社の問い）
+  BRAIN_DEMOTE_SIGNAL_ROOM_PHOTO: "act", // 決め打ちを下げる（室内写真）
+  ESTIMATE_NEXT_BY_STAGE: "act", // 見積の後のお礼の番を申込か内覧かへ（竹内さんの決め 14b7d9af）
+  TWO_STAGE_KEEP_AIX_NO_CUSTOMER_TURN: "act", // お客様の発言の無い番はブレインの AIX を書き換えない
+  TWO_STAGE_KEEP_BRAIN_AIX: "act", // ブレインの AIX を2段の約束に書き換えない
+  VIEWING_ADD_SENT_DIRECT: "act", // 決まった内覧に送った物件を足す番は即答（竹内さんの決め）
   // ── 下流: 返信の書き手
   APPEAL_POSITIVE_VIEWING_OPTIONAL: "writer", // #2008 竹内さんの決め 0a30aab7（12/28）前向きな返事の内覧の1文を必須から外す（appeal-timing の必須の1文＝書き手・最終チェックの内覧の点検も同じスイッチで外す）（2026-12-31 統括役）
   COMPOSE_PHRASE_CATALOG: "writer", // #195
@@ -192,6 +229,12 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   COST_Q_OTHER_UNSENT: "writer", // #53
   BRAIN_GUARANTOR_WORDING: "writer", // #576 竹内さんの決め No.20（言い方）
   FOCUSED_ESTIMATE_LAST_SEND: "writer", // #1309
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  NANISOTSU_BY_END_ROLE: "writer", // 2回目以降の何卒を通の終わり方で（竹内さんの決め 8ab7558d）
+  NANISOTSU_END_ROLE_PS_COND: "writer", // #2058 条件の言い直しの番だけ（竹内さんの決め 8a0894d7）
+  NANISOTSU_FIRST_ENTRANCE: "writer", // #1833 初回の何卒
+  VIEWING_INVITE_AFTER_RESOLVED: "writer", // 答えで問題が無いと分かった時だけ最後に内覧へ（竹内さんの決め cf7f0c86）
+  REPLY_NO_UNASKED_PROMISE_DIRECTION: "writer", // 頼まれていない約束の句を方向の文から外す
   // ── 下流: AIX の書き手
   AIX_SECOND_LEAN: "writer_aix", // #38
   AIX_SECOND_KNOWLEDGE: "writer_aix", // #51
@@ -223,6 +266,14 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   PREF_MAP_AIX_PICKUP: "writer_aix", // #1238
   ESTIMATE_SIP_APPEAL: "writer_aix", // #417
   SENT_SCOPE_EQUIPMENT_AIX: "writer_aix", // #1342
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  ADAPT_NO_PICKUP_PROMISE: "writer_aix", // 物件確認した の言い直しに探す約束を足させない
+  AIX_READ_CARD_FIRST_AIMS_LIVE: "writer_aix", // #827 1通目の札の目的・中期を連投から
+  AIX_READ_CARD_FIRST_RESULT_AIMS: "writer_aix", // #827 1通目の札の目的・中期を確認の結果から
+  AIX_SECOND_DECLARE_SPLIT: "writer_aix", // 2通目の1行目は宣言だけ
+  AIX_SECOND_THIRD_LINE: "writer_aix", // 2通目の3行目（広さ・希望の言葉・唯一の事実）
+  AIX_SECOND_WISH_GAP_FIRST: "writer_aix", // 2通目で希望とのずれを先に（竹内さん 12/16）
+  AIX_TOOL_FACTS_TO_REC: "writer_aix", // AIX ツールの物件の事実を物件オススメの文へ
   // ── 下流: 最終チェック
   FC_VERIFY_KEEP_OTHERS: "check", // #1518
   H4_CELL_STRIP: "check", // #1514 本質に無い確認の約束を行ごとに消す（出口）
@@ -247,6 +298,25 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   EXAM_PROBLEM_RAG: "next", // #1660
   CONDUCTOR_LESSONS_FROM_EXAM: "next", // #1661
   EXAM_FIT_LOOP_AUTO: "next", // #1721 (3) 当てはめの輪を係が晩の初めに積む（12/30 W2・既定 on・止める off）
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  AIX_DIFF_LEARN_SKIP_APPLY: "next", // 差分の学びから申込の期間を外す
+  AIX_WEEKLY_LEARN_SKIP_APPLY: "next", // 週の学びから申込の期間を外す
+  APPLYING_CUT_AT_APPLY: "next", // 申込の学びを申込の前で切る
+  CLOSING_PATTERN_CUT_AT_APPLY: "next", // 成約の学びを申込の前で切る
+  LATENT_INTENT_CUT_AT_APPLY: "next", // 潜在の読みの埋め戻しを申込の前で切る
+  DIFF_DELETION_SKIP_RAG_EXCLUDED: "next", // 差分の学びから手本の外の行を外す
+  EXAM_FOUNDATION_WIDE: "next", // #1587 効く問題の集まりを広げる
+  EXAM_NIGHT_CAP_ACTUAL: "next", // #1625 晩の上限を実際の額で見る
+  EXAM_ORDER_BY_MAP: "next", // 伸びしろの大きい葉の問題を先に
+  NEAR_MAP_KEY_RECORD: "next", // #1890 近い番の並べ替えの答えを記録だけ
+  REPLY_MATCH_AIX_BY_TEXT: "next", // 一致の物差し（AIX の中身を手打ちの番）
+  REPLY_MATCH_AIX_ESTIMATE_BY_TEXT: "next", // 一致の物差し（見積書を手で送った番）
+  REPLY_MATCH_LATER_AIX: "next", // 一致の物差し（同じ文の後に AIX の番）
+  SHADOW_MARKS_FROM_OFF: "next", // 影の比べの印
+  SHADOW_MASK_APPLY_DOCS: "next", // 影の比べの申込の書類の伏せ
+  SHADOW_MASK_KEEP_DATES: "next", // 影の比べの伏せで日付を残す
+  SHADOW_STAGE_ON_NOW: "next", // 影の比べの上書きを段の読みに
+  SHADOW_STARVED_SLOT: "next", // 影の比べの回っていない対象を足す
   // ── 下流: 物件出しと拡張
   // 2026-12-31 統括役（#2066 の置けない6本のうち3本・どれも #1923 の直しで見えた作ったまま off の竹内さんの決め）
   RENT_MAX_MGMT_FLAG_STORE: "tool", // #2139 決め 8f6b32df（12/11）家賃の上限が管理費込みかの列に書く（読む側は RENT_MAX_MGMT_FLAG_READ）
@@ -257,10 +327,24 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   SEARCH_NEXT_STEP: "tool", // #1927
   SECOND_PREF_CHILD: "tool", // #2026
   STATION_MAP_SERVE_STATIONS_ONLY: "tool", // #1445
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  CUSTOMER_CREATED_TIERS: "tool", // お客様の行を作った直後に希望の地図
+  CUSTOMER_TIERS_ON_READ: "tool", // 条件を読む口で希望の地図を作る
+  MOVE_IN_RANGE_API: "tool", // 入居時期の文→期間（拡張が読む口）
+  PREF_MAP_AREA_UNREAD: "tool", // 希望の地図の読めないエリア
+  PREF_MAP_MOVE_IN: "tool", // 希望の地図の入居時期
+  PROPERTY_BRAIN_DROP: "tool", // 物件の判定で外す
+  SITE_STATION_ALIAS_LEARN: "tool", // #2022 駅の読み替えの学び
   // ── 下流: スタッフの画面
   STAFF_TODO_FORMAT_V2: "staff", // #1526
   PICKER_SUGGEST_PROMISE: "staff", // #1664
   STAFF_TODO_OLD_PROMISES: "staff", // #667 やることリストの末尾に14営業日を過ぎた約束（12/30 on→testing で開き直した行）
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  AIX_BROUGHT_TURN_FIRST: "staff", // #1662 物件確認した の物件名の先入れ
+  AIX_ITEM_KEEP_PENDING_CHECK: "staff", // 物件確認の要対応を閉じない（約束の番）
+  AIX_ITEM_KEEP_SAME_TURN: "staff", // 同じ番の読み直しで要対応を閉じない
+  FIRST_CONTACT_PAIR: "staff", // 初回の2枚の AIX（竹内さんの決め 12/16）
+  NEXT_PUBLIC_STAFF_REASON_TAP: "staff", // スタッフの理由のワンタップ
   // ── 下流: 費用と運用
   BRAIN_BUDGET_AUTO_OPENAI: "ops", // #1144
   LEARN_DB_RETENTION_MODE: "ops", // #1420
@@ -368,6 +452,12 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BACKPLAN_TO_WRITER: "writer", // 部品 backplan_to_writer
   // ─ 下流: 費用と運用
   BRAIN_FRESH_STABLE_ORDER: "ops", // 部品 fresh_stable_order
+  // 2027-01-02 統括役（#2253・KB 180ef0ef）: 置き場が無く受け持ち表に載らなかった物（試験に通っても自動で on にできなかった）
+  AUTOMATION_PENDING_LIGHT: "ops", // 待ちの候補の読みを軽く
+  LOCAL_STALL_WATCH: "ops", // 手元の止まりの見張り
+  SUPERVISOR_PRO_PROMPT_ORDER: "ops", // 統括 Pro の材料の並び（当たり）
+  SUPERVISOR_PRO_REUSE_SAME: "ops", // 統括 Pro の同じ材料は前の答え
+  BRAIN_PROVIDER_OPENAI_AUTO_SEND: "ops", // 自動返信の番の呼び先
 };
 
 /** 表の点検（純）: 知らない手の id・地図の行と二重に置いた名前 */
