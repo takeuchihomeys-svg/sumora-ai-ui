@@ -102,6 +102,7 @@ import { examSpendOfDays, type SnapRow } from "../app/lib/spend-daily"; // 2026-
 import { guardKindSummary, type FoundationRow } from "./lib/exam-foundation"; // 2026-12-24 作業員W2（#1587 の足し）: 守りの種類の数え
 import type { GuardKind } from "./lib/exam-guard-kinds";
 import { nightOutNameOf } from "./lib/night-out";
+import { readChainTimes, sideNamesIn, rosterInRunOrder } from "./lib/night-side-lane"; // 2027-01-02 作業員W2: 晩の並べる段（名簿の並び・鎖の分）
 import { realmissNightFacts } from "./lib/realmiss-auto"; // 2026-12-25 作業員W2（#1707）
 import { kbDigestFacts } from "./lib/kb-digest-plan"; // 2026-12-25 作業員W1（#1701 ③）: 分野の今の決まりのまとめの古さ（読み2回）
 import { decisionLedgerFacts } from "./lib/decision-ledger-row"; // 2026-12-26 統括役（#1767 ②）: 竹内さんの決めに台帳の行（読み2回）
@@ -149,7 +150,8 @@ export function nightJobFacts(root = join(examCacheRoot(), "night-out")): FlowFa
     const files = readdirSync(dir).filter((f) => f.endsWith(".txt")).map((f) => ({ name: f.slice(0, -".txt".length), body: readFileSync(join(dir, f), "utf8") }));
     // 2026-12-28 統括役（12/27 の晩 141本中 68本で止まった）: 鎖の名簿と並べる（名簿が作れなければ chain は null＝今までの判定のまま）
     let chain: NightChainFact | null = null;
-    try { const used = new Set<string>(); chain = nightChainFactOf(nightZeroCostSteps("x.json", { nowMs: Date.parse(`${night}T13:30:00Z`), env: process.env }).map((s) => nightOutNameOf(s.args, used)), files); } catch { chain = null; }
+    // 2027-01-02 作業員W2（晩の並べる段）: 並べた晩（置き場に side-lane.json がある）は、名簿を係が流した順（鎖 → 並べた段）にそろえる（rosterInRunOrder の注）
+    try { const used = new Set<string>(); chain = nightChainFactOf(rosterInRunOrder(nightZeroCostSteps("x.json", { nowMs: Date.parse(`${night}T13:30:00Z`), env: process.env }).map((s) => nightOutNameOf(s.args, used)), sideNamesIn(dir)), files); } catch { chain = null; }
     return { night, chain, ...nightOutTally(files) };
   } catch { return null; }
 }
@@ -1522,6 +1524,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     ownerQuestions,
     ownerPointers,
     nightJobs: nightJobFacts(),
+    nightChainTimes: (() => { try { return readChainTimes(join(examCacheRoot(), "conductor-marks")); } catch { return null; } })(), // 2027-01-02 作業員W2: 晩の鎖の試験を待たせる部分の分
     envKeys: envKeyFacts(),
     stationLearn: causesQ.error ? null : { servedBad, ...stationLearnFromCauses(causesQ.data ?? [], nowMs), apply: stationLearnApplyFacts(nowMs) },
     ledgerOpen,
