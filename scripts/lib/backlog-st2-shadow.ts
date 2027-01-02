@@ -18,9 +18,12 @@
 //        また抜けてしまう可能性」）。やめるでなく、生きている柱の仕事へまとめる（v1 はやめる＝意味が逆だった・30本のうち5本）
 //     根2 束ねる先が一度も進んでいない「束:」の行なら、その束の親（柱か生きている仕事）へ（止まった束へ入れても止まりが移るだけ・見立て係の穴の1行目と同じ）
 //     根3 材料なし（聞く・basis none）は、生きている柱があればその柱の仕事へまとめる（親の id を付けるだけ・元の字は消さない＝戻せる）。柱が無ければ聞く
+//     根4（01/02 夜・統括役）地図の穴の行（題「地図の穴: 」）は やめる にしない。地図の点検（mapDaily）は行の無い穴に毎朝行を足すので、やめると同じ鍵の行が立つ。
+//        根1〜3 の後で やめる に残った物だけを、生きている柱へまとめる（柱が無ければ聞く）。根の行の表（駅の進み→#1966・設備の欄→#701）は見立て係の証拠 0 が先に出す
 //   v2 の当たりは、v2 を作る時に見た30本の上の数なので公平な数ではない（公平な数は、次の30本＝31〜60本目を2人が見ずに分けた時）
 // テスト: scripts/lib/__tests__/backlog-st2-shadow.test.ts
 import { titleHeadOf, type St2LedgerRow, type St2PlanRow } from "./backlog-st2";
+import { HOLE_TITLE_HEAD } from "./weak-leaf-ledger";
 
 const D = 86_400_000;
 const msOf = (s: string | null | undefined) => { const v = s ? Date.parse(s) : NaN; return Number.isFinite(v) ? v : null; };
@@ -37,8 +40,10 @@ export const SHADOW_METRIC = "backlog_st2:shadow";
 const PILLAR_RE = /^【絶対・柱(\d+)】/;
 
 export type ShadowEffect = { kind: "外れの番" | "柱" | "なし"; ref: string | null };
-/** 分けを決めた決め（v1＝見立て係の見立てのまま・根1〜3＝v2 で直した所） */
-export type ShadowRule = "v1" | "根1 閉じた後にまた出た" | "根2 止まった束の親へ" | "根3 材料なしは柱へ";
+/** 分けを決めた決め（v1＝見立て係の見立てのまま・根1〜4＝v2 で直した所）。
+ *  根4（2027-01-02 統括役「「地図の穴」の行は、毎日の数が見張っていても、やめると次の朝に新しい行が立つ＝やめるでなく根の行へまとめる」）:
+ *  地図の穴の行（題「地図の穴: 」）が やめる に分かれたら、生きている柱へまとめる（柱が無ければ聞く）。根の行の表の束ねは見立て係（backlog-st2 の証拠 0）が先に出す */
+export type ShadowRule = "v1" | "根1 閉じた後にまた出た" | "根2 止まった束の親へ" | "根3 材料なしは柱へ" | "根4 地図の穴はやめない";
 export type ShadowRow = {
   id: number; ageDays: number; cls: ShadowClass; target: number | null; why: string; basis: string; certainty: string;
   effect: ShadowEffect; ownerRequest: boolean; rule: ShadowRule;
@@ -101,10 +106,22 @@ export function shadowClassV1Of(p: Pick<St2PlanRow, "action" | "target" | "basis
   return { cls: "聞く", target: null, why: p.reason.slice(0, 80) || "材料なし" };
 }
 /**
- * v2 の分け（v1 に根1〜3 を当てる）。文脈（台帳の行の表）が無い時は v1 のまま。
+ * v2 の分け（v1 に根1〜4 を当てる）。文脈（台帳の行の表）が無い時は v1 のまま。
  *   柱は生きている段の物だけを先にする（済んだ・やめた柱へはまとめない）
  */
 export function shadowClassOf(
+  p: Pick<St2PlanRow, "id" | "action" | "target" | "basis" | "reason">, eff: ShadowEffect, byId?: ReadonlyMap<number, ShadowCtxRow>,
+): { cls: ShadowClass; target: number | null; why: string; rule: ShadowRule } {
+  const out = shadowClassCoreOf(p, eff, byId);
+  // 根4: 地図の穴の行はやめない（やめると次の朝の地図の点検が同じ鍵の行を立てる）→ 生きている柱へまとめる・柱が無ければ聞く
+  if (!byId || out.cls !== "やめる" || !normTitle(byId.get(p.id)?.title).startsWith(HOLE_TITLE_HEAD)) return out;
+  const pil = pillarOf(p.id, byId);
+  const pilLive = pil && LIVE_STAGES.has(byId.get(pil.id)?.stage ?? "") ? pil : null;
+  return pilLive
+    ? { cls: "まとめる", target: pilLive.id, rule: "根4 地図の穴はやめない", why: `地図の穴の行はやめると次の朝に同じ鍵の行が立つ→柱${pilLive.no}（#${pilLive.id}）の仕事へ（元の見立て: ${out.why.slice(0, 40)}）` }
+    : { cls: "聞く", target: null, rule: "根4 地図の穴はやめない", why: `地図の穴の行はやめると次の朝に同じ鍵の行が立つ・まとめる柱が無い（元の見立て: ${out.why.slice(0, 40)}）` };
+}
+function shadowClassCoreOf(
   p: Pick<St2PlanRow, "id" | "action" | "target" | "basis" | "reason">, eff: ShadowEffect, byId?: ReadonlyMap<number, ShadowCtxRow>,
 ): { cls: ShadowClass; target: number | null; why: string; rule: ShadowRule } {
   const v1 = { ...shadowClassV1Of(p, eff), rule: "v1" as ShadowRule };

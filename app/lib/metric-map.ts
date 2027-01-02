@@ -343,6 +343,8 @@ export type ForecastItem = {
   forecast_before: number | null; forecast_low: number | null; forecast_high: number | null;
   /** 部品（forecast_exam.parts）から作った作業: その葉で直る番の数（直る見込み＝fixes ÷ 部品の葉の外れ） */
   fixes?: number | null;
+  /** 2027-01-02 作業員W1: 進んだ時刻（段・sha・試験・本番の数で DB のトリガーが付ける＝注記では動かない）と作った時刻。動いていない行（idleItemOf）を見分ける */
+  progress_at?: string | null; created_at?: string | null;
 };
 /** 作業1つが直せる見込み（外れの番のうち直る割合・純関数）。幅の真ん中で見る。幅が無い・前が無いは null */
 export function fixShareOf(it: Pick<ForecastItem, "forecast_before" | "forecast_low" | "forecast_high">): number | null {
@@ -353,13 +355,39 @@ export function fixShareOf(it: Pick<ForecastItem, "forecast_before" | "forecast_
 
 export const MIN_N = 5; // n がこれ未満の葉は判断保留（順位で過大に扱わない）
 export const HOLE_MISSES = 3; // 作業の無い葉で外れがこれ以上なら穴
+// ── 2027-01-02 作業員W1（統括役の頼み・#2235 の続き「地図の穴の見張りは『台帳に行が1本あれば穴ではない』と数えています」）──
+//   本番: 11/25 から動いていない todo の行 19本（地図の穴の行・progress_at は全部空・12/25 の updated_at は持ち主のまとめ替え）が葉を覆い、地図の穴の数が小さく出ていた
+//   （例: 物件の条件の読みで一番多い葉 64番が「穴でない」）。
+//   理解の書面（決まり8）:
+//   ① 形: 葉ごとの1つの分かれ道（その葉を覆う行が 動いている／動いていない行だけ／無い）。順に行う手ではない。
+//   ② 前提: 入口＝地図の木と台帳の行（見込みの欄のある物）。出口＝葉の印（hole・idleOnly・idleItems）と次の手の字・穴の数。
+//      「動いていない」＝段が todo で、progress_at が空か IDLE_TODO_DAYS 日より古い（統括役の定めのまま・progress_at は段・sha・試験・本番の数で
+//      DB のトリガーが付ける＝注記やまとめ替えでは動かない）。日数は progress_at（無ければ作った時刻）から数える。building・testing ほかの段は今まで通り覆う。
+//      例外: nowMs を渡さない呼び出し（行を作る側・試験の順番の exam-leaf）は今まで通り「行が1本あれば覆う」。
+//   ③ 入れ物: RankedLeaf に idleOnly・idleItems を足す（hole は「動いている行が無い」の意味になる）。行を作る側（地図の穴の行・弱い葉）は
+//      nowMs 無しの順位で数える（mapHoleSplitOf の cover）＝同じ葉の行がもうあるので新しい行は作らない。スイッチは無い（記録と点検だけ・本番の判断は変わらない）。
+//   ④ 言い直し: 行が1本あるだけで動いていない葉は穴として数えて見せる（「穴のまま・行だけ #行（N日）」）。台帳に行は足さず、持ち主が動かすか根の行へまとめる。
+export const IDLE_TODO_DAYS = 14;
+export type IdleItem = { id: number; days: number | null };
+/** 動いていない行（純関数）: 段が todo で、progress_at が空か days 日より古い。日数は progress_at（無ければ作った時刻）から・どちらも読めなければ null */
+export function idleItemOf(it: Pick<ForecastItem, "id" | "stage" | "progress_at" | "created_at">, nowMs: number, days = IDLE_TODO_DAYS): IdleItem | null {
+  if (it.stage !== "todo") return null;
+  const p = it.progress_at ? Date.parse(it.progress_at) : NaN;
+  if (Number.isFinite(p) && nowMs - p <= days * 86_400_000) return null;
+  const since = Number.isFinite(p) ? p : it.created_at ? Date.parse(it.created_at) : NaN;
+  return { id: it.id, days: Number.isFinite(since) ? Math.max(0, Math.floor((nowMs - since) / 86_400_000)) : null };
+}
+const idleJa = (xs: readonly IdleItem[]) => `${xs.slice(0, 2).map((x) => `#${x.id}（${x.days ?? "?"}日）`).join("・")}${xs.length > 2 ? ` ほか${xs.length - 2}本` : ""}`;
 export type RankedLeaf = MapNode & {
   hold: boolean; hole: boolean; /** 穴を知らせる鍵（葉そのものか、外れを足すと線を越える場面・駅の段）*/ holeKey: string | null; items: number[]; fixShare: number; gain: number; cost: number; score: number; rank: number;
   nextStep: string; blocker: string | null; examProblems: number;
+  /** 2027-01-02: 穴だが、葉を覆う行はある（全部が動いていない行）＝「穴のまま・行だけ」。nowMs を渡した時だけ付く */
+  idleOnly?: boolean; idleItems?: IdleItem[];
 };
 const DONE = new Set(["done", "dropped"]);
-/** 葉の順位（純関数）: 伸びしろ＝外れ × 直せる見込み（作業の見込み・無ければ 0.5 の仮）・費用＝作る段の遠さ・止まっていれば半分・n が小さいと 0.3倍 */
-export function rankLeaves(nodes: readonly MapNode[], items: readonly ForecastItem[], o: { examByLeaf?: Map<string, number>; writerSelect?: WriterSelect } = {}): RankedLeaf[] {
+/** 葉の順位（純関数）: 伸びしろ＝外れ × 直せる見込み（作業の見込み・無ければ 0.5 の仮）・費用＝作る段の遠さ・止まっていれば半分・n が小さいと 0.3倍。
+ *  nowMs を渡すと、動いていない行（idleItemOf）は葉の作業に数えない（穴のまま・行だけ）。順位の点は今まで通り（並びは変えない） */
+export function rankLeaves(nodes: readonly MapNode[], items: readonly ForecastItem[], o: { examByLeaf?: Map<string, number>; writerSelect?: WriterSelect; nowMs?: number } = {}): RankedLeaf[] {
   // 11/23 作業員A の案: 竹内さんの決定で正解を改めた番（miss=decided）は外れの順位・穴に入れない（別に数える）
   const leaves = leavesOf(nodes).filter((l) => l.misses > 0 && ![...SET_ASIDE_MISS].some((m) => l.key.includes(`/miss=${m}`)));
   const live = items.filter((it) => !DONE.has(it.stage) && (!o.writerSelect || !it.forecast_writer_select || it.forecast_writer_select === o.writerSelect || it.forecast_writer_select === "all"));
@@ -379,7 +407,10 @@ export function rankLeaves(nodes: readonly MapNode[], items: readonly ForecastIt
     // 11/23（2回目）: 葉が細かく割れて1葉の外れが線に届かない時は、場面（駅）の段の外れの合計で見る（穴は場面の鍵で知らせる＝同じ場面の葉を重ねて数えない）
     const kindAnc = nodes.find((x) => x.depth === 1 && covers(x.key, l.key)) ?? l;
     const holeAt = [l, sceneAnc, kindAnc].find((x) => x.misses >= HOLE_MISSES) ?? null;
-    const hole = !specific.length && !!holeAt;
+    // 2027-01-02 W1: 動いていない行（nowMs を渡した時だけ）は葉の作業に数えない＝行があっても穴（穴のまま・行だけ）
+    const idle = o.nowMs == null ? [] : specific.map((it) => idleItemOf(it, o.nowMs!)).filter((x): x is IdleItem => !!x);
+    const hole = specific.length === idle.length && !!holeAt;
+    const idleOnly = hole && idle.length > 0;
     const holeKey = hole && holeAt ? holeAt.key : null;
     const best = specific[0] ?? its[0] ?? null;
     const cost = best ? costOf(best.stage) : 2;
@@ -388,10 +419,13 @@ export function rankLeaves(nodes: readonly MapNode[], items: readonly ForecastIt
     const score = Math.round((gain / cost) * (hold ? 0.3 : 1) * (blocker ? 0.5 : 1) * 100) / 100;
     // 試験の問題: 葉か、葉の上の場面の段に当てた問題（種類までの問題は場面が分からない＝数えない）
     const examProblems = o.examByLeaf ? [...o.examByLeaf].filter(([k]) => k.includes("/scene=") && (covers(k, l.key) || covers(l.key, k))).reduce((s, [, n]) => s + n, 0) : 0;
-    const nextStep = hole ? `穴: 作業も見込みも無い（外れ ${l.misses}）→ 統括役が持ち主を決め、外れの番を実物で読む`
+    const idleSorted = [...idle].sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || a.id - b.id);
+    const nextStep = idleOnly ? `穴のまま・行だけ ${idleJa(idleSorted)}（外れ ${l.misses}・動いていない todo）→ 持ち主が動かすか根の行へまとめる（新しい行は作らない）`
+      : hole ? `穴: 作業も見込みも無い（外れ ${l.misses}）→ 統括役が持ち主を決め、外れの番を実物で読む`
       : best ? `#${best.id}${best.switch_name ? ` ${best.switch_name}` : ""}（${best.stage}）: ${String(best.next_step ?? "次の一手が書かれていない").slice(0, 70)}`
       : `外れ ${l.misses}（穴の線 ${HOLE_MISSES} 未満）→ 次の夜に増えるか見る`;
-    return { ...l, hold, hole, holeKey, items: its.map((it) => it.id), fixShare: Math.round(fixShare * 100) / 100, gain, cost, score, rank: 0, nextStep, blocker, examProblems };
+    return { ...l, hold, hole, holeKey, items: its.map((it) => it.id), fixShare: Math.round(fixShare * 100) / 100, gain, cost, score, rank: 0, nextStep, blocker, examProblems,
+      ...(o.nowMs == null ? {} : { idleOnly, idleItems: idleOnly ? idleSorted : [] }) };
   });
   ranked.sort((a, b) => b.score - a.score || b.misses - a.misses);
   ranked.forEach((r, i) => { r.rank = i + 1; });
@@ -627,11 +661,41 @@ export function stationTableOf(nodes: readonly MapNode[]): Array<{ key: string; 
   }).sort((a, b) => b.real - a.real);
 }
 
-/** 穴の一覧（純関数）: 穴の鍵（葉か場面・種類の段）ごとに1つ。外れは作業の無い葉の外れの合計（作業のある葉の外れは入れない）。段の n が MIN_N 未満の穴は判断保留の印 */
-export function holesOf(ranked: readonly RankedLeaf[], nodes: readonly MapNode[]): Array<{ key: string; n: number; misses: number; hold: boolean; leaves: number }> {
-  const by = new Map<string, { leaves: number; misses: number }>();
-  for (const r of ranked) if (r.hole && r.holeKey) { const o = by.get(r.holeKey) ?? { leaves: 0, misses: 0 }; o.leaves++; o.misses += r.misses; by.set(r.holeKey, o); }
-  return [...by].map(([key, o]) => { const x = nodes.find((y) => y.key === key); return { key, n: x?.n ?? 0, misses: o.misses, hold: (x?.n ?? 0) < MIN_N, leaves: o.leaves }; }).sort((a, b) => b.misses - a.misses);
+/** 穴の一覧（純関数）: 穴の鍵（葉か場面・種類の段）ごとに1つ。外れは作業の無い葉の外れの合計（作業のある葉の外れは入れない）。段の n が MIN_N 未満の穴は判断保留の印。
+ *  2027-01-02 W1: 動いていない行だけが覆う葉（idleOnly）の数と行も持つ。idleOnly＝その鍵の葉が全部「穴のまま・行だけ」（新しい行を作らない穴） */
+export type MapHole = { key: string; n: number; misses: number; hold: boolean; leaves: number; idleLeaves: number; idleMisses: number; idle: IdleItem[]; idleOnly: boolean };
+export function holesOf(ranked: readonly RankedLeaf[], nodes: readonly MapNode[]): MapHole[] {
+  const by = new Map<string, { leaves: number; misses: number; idleLeaves: number; idleMisses: number; idle: Map<number, IdleItem> }>();
+  for (const r of ranked) if (r.hole && r.holeKey) {
+    const o = by.get(r.holeKey) ?? { leaves: 0, misses: 0, idleLeaves: 0, idleMisses: 0, idle: new Map<number, IdleItem>() };
+    o.leaves++; o.misses += r.misses;
+    if (r.idleOnly) { o.idleLeaves++; o.idleMisses += r.misses; for (const x of r.idleItems ?? []) o.idle.set(x.id, x); }
+    by.set(r.holeKey, o);
+  }
+  return [...by].map(([key, o]) => {
+    const x = nodes.find((y) => y.key === key);
+    const idle = [...o.idle.values()].sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || a.id - b.id);
+    return { key, n: x?.n ?? 0, misses: o.misses, hold: (x?.n ?? 0) < MIN_N, leaves: o.leaves, idleLeaves: o.idleLeaves, idleMisses: o.idleMisses, idle, idleOnly: o.idleLeaves > 0 && o.idleLeaves === o.leaves };
+  }).sort((a, b) => b.misses - a.misses);
+}
+/**
+ * 2027-01-02 W1: 地図の穴の数え方の2つ（純関数）。見せる側（次の手の字・穴の数・流れの点検）は動いていない行を数えない順位（ranked・holes）、
+ *   行を作る側（地図の穴の行・弱い葉の台帳）は今まで通り「行が1本あれば覆う」順位（cover・coverHoles）。idleHoles＝穴のまま・行だけの穴（判断保留は外す）
+ */
+export function mapHoleSplitOf(nodes: readonly MapNode[], items: readonly ForecastItem[], o: { examByLeaf?: Map<string, number>; writerSelect?: WriterSelect; nowMs: number }) {
+  const ranked = rankLeaves(nodes, items, o);
+  const cover = rankLeaves(nodes, items, { examByLeaf: o.examByLeaf, writerSelect: o.writerSelect });
+  const holes = holesOf(ranked, nodes).filter((h) => !h.hold);
+  const coverHoles = holesOf(cover, nodes).filter((h) => !h.hold);
+  const idleHoles = holes.filter((h) => h.idleOnly);
+  const idleRows = [...new Map(idleHoles.flatMap((h) => h.idle).map((x) => [x.id, x])).values()].sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || a.id - b.id);
+  return { ranked, cover, holes, coverHoles, idleHoles, idleRows };
+}
+/** 朝の1枚の1行（穴のまま・行だけ）。無ければ null */
+export function idleHoleLineOf(idleHoles: readonly MapHole[], label: (key: string) => string = (k) => k.split("/").slice(1).join(" › ") || k, max = 4): string | null {
+  if (!idleHoles.length) return null;
+  const rows = new Set(idleHoles.flatMap((h) => h.idle.map((x) => x.id)));
+  return `- 穴のまま・行だけ ${idleHoles.length}（動いていない todo の行 ${rows.size}本が葉を覆っていた・新しい行は作らない）: ${idleHoles.slice(0, max).map((h) => `${label(h.key)}（外れ ${h.misses}・${idleJa(h.idle)}）`).join("・")}${idleHoles.length > max ? ` ほか${idleHoles.length - max}` : ""} → 持ち主が動かすか根の行へまとめる`;
 }
 
 // ── 2026-11-23 統括役の決め: 竹内さんの少数側（一般の形）──

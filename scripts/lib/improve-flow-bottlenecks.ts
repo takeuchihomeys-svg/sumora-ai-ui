@@ -71,6 +71,7 @@ import { returnsOf, RETURN_GRACE_H, RESULTS_GRACE_H, type ReturnRow } from "./ne
 import { GATE_TESTS } from "./changed-tests"; // 2026-12-30 統括役（#2113）: 合流の前に関所を回したか（gate_tests_before_merge）
 import { REVIEW_TYPE_DAYS, REVIEW_TYPE_MIN_N, REVIEW_TYPE_SELF_ITEM, type ReviewTypeLinks, type ReviewTypeTried } from "./exam-review"; // 2026-12-30 統括役（#2079 の線③）: 振り返りの同じ型が台帳の行になったか
 import { MAP_CHILD_STALE_DAYS, MAP_IDEAS_ITEM, MAP_PILLAR_ROOT, type MapChildren, type MapIdeaFloat } from "./map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤）: 柱4 の子の止まりと浮いた地図の案
+import type { IdleHoleRow } from "./weak-leaf-ledger"; // 2027-01-02 作業員W1（#2235）: 動いていない地図の穴の行（型だけ）
 import { floorVerdict, type FloorHit } from "./importance-floor";
 import { kbReachVerdict, type KbReachDay, type KbSitWatch } from "../../app/lib/kb-reach-gap"; // 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道 // 2027-01-01 統括役（#2242・KB 47a264e1）: 重要度の床
 import { loopAutonomyVerdict, type JunctionRow, type LoopJunction } from "./loop-autonomy"; // 2027-01-01 統括役（#2236・KB b034e57b・ea6e70ef）: 自律の輪のつなぎ目
@@ -1092,7 +1093,11 @@ export function reviewTypeTriedVerdict(f: ReviewTypeLinksFact | null | undefined
 }
 
 /** 2026-12-30 統括役（#2006 の ⑤）: 柱4 の見張りの事実（理解の書面は scripts/lib/map-pillar-watch.ts の頭） */
-export type MapPillarFact = { ideas: MapIdeaFloat | null; children: MapChildren };
+export type MapPillarFact = {
+  ideas: MapIdeaFloat | null; children: MapChildren;
+  /** 2027-01-02 作業員W1（#2235）: 動いていない地図の穴の行（todo・progress_at が空か14日より古い＝地図の点検が「穴のまま・行だけ」と出す物）。古い事実には無い */
+  idleHoles?: ReadonlyArray<IdleHoleRow>;
+};
 /** ⑤ の1つ目「地図の案が台帳に無い」: #2006 の一番上の束ねの行より上に、作業員の地図の案の行が残っていれば赤 */
 export function mapIdeasFloatingVerdict(f: MapPillarFact | null | undefined): { state: FlowState; why: string } {
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
@@ -1109,7 +1114,12 @@ export function mapChildrenStaleVerdict(f: MapPillarFact | null | undefined): { 
   if (f === undefined) return { state: "unknown", why: "読んでいない" };
   if (f === null) return { state: "bad", why: "台帳（work_items）を読めない" };
   const c = f.children;
-  const tail = `｜開いた子 ${c.open}（竹内さん待ち ${c.waitingOwner}）・済み ${c.closed}/${c.all}`;
+  // 2027-01-02 作業員W1（#2235）: 地図の穴の行で動いていない物は、行があっても穴のまま＝段は変えず訳の後ろに日数付きで出す（新しい行は作らない）
+  const ih = f.idleHoles ?? [];
+  const idle = ih.length
+    ? `・地図の穴の行で動いていない todo ${ih.length}（${head(ih.map((x) => `#${x.id}${x.days != null ? ` ${x.days}日` : " 時刻なし"}`), 4)}）＝穴のまま・行だけ→ 持ち主が動かすか根の行へまとめる（新しい行は作らない）`
+    : "";
+  const tail = `｜開いた子 ${c.open}（竹内さん待ち ${c.waitingOwner}）・済み ${c.closed}/${c.all}${idle}`;
   if (!c.all) return { state: "unknown", why: `柱4（#${MAP_PILLAR_ROOT}）の子が台帳に無い＝数えられない` };
   if (c.stale.length) {
     const who = head(c.stale.map((s) => `#${s.id}${s.owner ? ` ${s.owner}` : ""}${s.days != null ? ` ${s.days}日` : " 時刻なし"}`), 5);

@@ -83,6 +83,7 @@ import { reviewGapsOf, reviewSheetsOf } from "./exam-review"; // 同上: 追い�
 import { reviewTypeLinksOf, reviewTypesSeenOf, reviewTypeTriedOf, REVIEW_TYPE_DAYS, type ReviewTypeLedgerRow, type ReviewTriedRow } from "./lib/exam-review"; // 2026-12-30 統括役（#2079 の線③）: 同じ型が台帳の行になったか
 import type { MapPillarFact, ReviewTypeLinksFact } from "./lib/improve-flow-bottlenecks";
 import { floatingMapIdeasOf, mapChildrenOf, mapPillarDailyRows, MAP_IDEAS_ITEM } from "./lib/map-pillar-watch"; // 2026-12-30 統括役（#2006 の ⑤⑥）: 柱4 の子の止まり・浮いた地図の案・毎日の数
+import { idleHoleRowsOf } from "./lib/weak-leaf-ledger"; // 2027-01-02 作業員W1（#2235）: 動いていない地図の穴の行（穴のまま・行だけ）
 import { reviewAutoOn } from "./lib/exam-review-auto"; // 同上: 係の手を止める札（EXAM_REVIEW_AUTO=off）
 import { ALL_TESTS_SUMMARY_FILE } from "./lib/all-tests-night";
 import { changedTestsFactOf, type ChangedTestsFact } from "./lib/improve-flow-bottlenecks"; // 2026-12-25 作業員W1（#1709 の記録）: changed-tests の回の記録
@@ -402,7 +403,8 @@ export function examReviewGapsFacts(nowMs = Date.now(), dirs = brainExamResultDi
 /** 2026-12-30 統括役（#2006 の ⑤）: 柱の読みの台帳の1回（data）から、#2006 の浮いた地図の案と柱4 の直の子の数（純・DB は呼ぶ側の1回だけ） */
 export function mapPillarFacts(rows: ReadonlyArray<PillarLedgerRow>, nowMs: number): MapPillarFact {
   const item = rows.find((r) => r.id === MAP_IDEAS_ITEM);
-  return { ideas: item ? floatingMapIdeasOf(item.next_step) : null, children: mapChildrenOf(rows, nowMs) };
+  // 2027-01-02 作業員W1（#2235・統括役「動いていない行は「作業がある」に数えない…流れの点検の今ある地図の行」）: 同じ読みの行から、動いていない地図の穴の行（穴のまま・行だけ）
+  return { ideas: item ? floatingMapIdeasOf(item.next_step) : null, children: mapChildrenOf(rows, nowMs), idleHoles: idleHoleRowsOf(rows, nowMs) };
 }
 
 export function reviewTypeLinkFacts(rows: ReadonlyArray<ReviewTypeLedgerRow & ReviewTriedRow>, nowMs = Date.now(), dirs = brainExamResultDirs()): ReviewTypeLinksFact | null {

@@ -18,6 +18,7 @@ import {
   MAP_ROOTS, rootOf, covers, buildTree, sumMismatches, rankLeaves, leavesOf, forecastVerdictOf, dueChecksOf, gapCauseHintOf, sceneOfWatchKey, relatedFoundationOf, ownerOfLeaf,
   itemsForRoot, rebaseKey, deviceTurnsOf, routeTurnsOf, holesOf, HOLE_MISSES, decidedTurnIdsOf, decidedRouteIdxOf, routeProgressTurnsOf, closingTurnsOf, promiseMapTurnsOf, jsonTurnsOf, conductorReachOf, type LinkageStatus, sideOf, deviceMoveRowOf, type SideMark, leafJa, missBreakdownOf, BROUGHT_SHAPE_RE, fixedSinceOf, ackPlusCheckPromiseOf, type DeviceTurnRow, type RouteTurnRow,
   MAP_CAUSE_JA, COUNT_VERSION, countVersionLine, countVersionOf, type MapNode, type MapRootDef, type MapTurn, type ForecastItem, type RankedLeaf, type WriterSelect, type MapCause, type ForecastVerdict,
+  mapHoleSplitOf, idleHoleLineOf, IDLE_TODO_DAYS,
 } from "../../app/lib/metric-map";
 // 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 見込みの物差しを見張りの番に・細い見込みを pending から外す（純な計算は forecast-watch-turns）
 import { WATCH_FORECAST_METRIC, watchWindowVerdict, watchRateOf, thinSweepOf, thinNoteOf, isThinForecast, forecastWatchTurnsOn, type WatchTurnLite } from "./forecast-watch-turns";
@@ -29,7 +30,7 @@ import { isTestConversation } from "../../app/lib/test-conversations";
 export const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 export const isNightJst = (ms = Date.now()) => { const h = new Date(ms + 9 * 3600e3).getUTCHours(); return h >= 22 || h < 9; };
 
-export const ITEM_COLS = "id,title,stage,owner,priority,switch_name,switch_default,next_step,blocker,done_at,updated_at,forecast_metric,forecast_leaf,forecast_writer_select,forecast_window_days,forecast_before,forecast_before_n,forecast_low,forecast_high,forecast_basis,forecast_at,forecast_start_at,measured_after,measured_n,measured_at,forecast_checks,forecast_verdict,forecast_gap_cause,forecast_gap_note,forecast_exam";
+export const ITEM_COLS = "id,title,stage,owner,priority,switch_name,switch_default,next_step,blocker,done_at,updated_at,forecast_metric,forecast_leaf,forecast_writer_select,forecast_window_days,forecast_before,forecast_before_n,forecast_low,forecast_high,forecast_basis,forecast_at,forecast_start_at,measured_after,measured_n,measured_at,forecast_checks,forecast_verdict,forecast_gap_cause,forecast_gap_note,forecast_exam,progress_at,created_at";
 export type ItemRow = ForecastItem & {
   done_at: string | null; updated_at: string; forecast_window_days: number | null; forecast_before_n: number | null; forecast_basis: string | null; forecast_at: string | null; forecast_start_at: string | null;
   measured_after: number | null; measured_n: number | null; measured_at: string | null; forecast_checks: Array<{ day: number; value: number | null; n: number | null; verdict: string; at: string; cause_hint?: string | null }> | null;
@@ -367,7 +368,7 @@ export async function forecastCheck(sb: SupabaseClient, items: ItemRow[], o: { n
 }
 
 export type QdOut = { day: string; metric: string; scope: string; value: number | null; n: number | null; detail?: Record<string, unknown> | null };
-const holdJa = (r: RankedLeaf) => `${r.hold ? "［判断保留 n<5］" : ""}${r.hole ? "［穴］" : ""}`;
+const holdJa = (r: RankedLeaf) => `${r.hold ? "［判断保留 n<5］" : ""}${r.hole ? (r.idleOnly ? "［穴・行だけ］" : "［穴］") : ""}`;
 export const leafLine = (r: RankedLeaf) => `${r.rank}. ${r.key.split("/").slice(1).join(" › ") || r.key}｜n ${r.n}・外れ ${r.misses}・伸びしろ ${r.gain}（直る見込み ${Math.round(r.fixShare * 100)}%）・費用 ${r.cost}・点 ${r.score}${holdJa(r)}${r.examProblems ? `・試験の問題 ${r.examProblems}` : "・試験の問題 0"}${r.blocker ? `・止まり: ${r.blocker}` : ""}\n     → ${r.nextStep}`;
 
 /**
@@ -423,9 +424,14 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     if (!built) { nodes = nodesFromRows(prev.rows); value = nodes[0]?.value ?? null; n = nodes[0]?.n ?? null; }
     if (!nodes.length) { lines.push(`- ${def.label}: 木がまだ無い（${def.builder === "conductor_aix" ? "夜に作る" : "work-items.ts --map-build で出所の json から作る"}）`); continue; }
     const examByLeaf = await examCountByLeaf(sb, def.metric);
-    const ranked = rankLeaves(nodes, its, { examByLeaf, writerSelect: def.writerSelect });
+    // 2027-01-02 作業員W1（統括役の頼み・#2235 の続き「台帳に行が1本あれば穴ではない、と数えている」）: 見せる側（次の手の字・穴の数・木の印）は
+    //   動いていない todo の行を葉の作業に数えない順位（ranked・hs）。行を作る側（地図の穴の行・弱い葉の台帳・穴の行を閉じる手の材料）は今まで通り
+    //   行が1本あれば覆う順位（rankedCover・hsCover）＝同じ葉の行がもうあるので新しい行は作らない（app/lib/metric-map の mapHoleSplitOf）
+    const split = mapHoleSplitOf(nodes, its, { examByLeaf, writerSelect: def.writerSelect, nowMs: now });
+    const ranked = split.ranked, rankedCover = split.cover;
     const bad = sumMismatches(nodes);
-    const hs = holesOf(ranked, nodes).filter((h) => !h.hold);
+    const hs = split.holes, hsCover = split.coverHoles;
+    const idleLine = idleHoleLineOf(split.idleHoles, leafJa);
     // 11/23 統括役: 竹内さんが読む形（短い日本語・数と理由）。主でない版（並べて見る用）は1行だけ
     const top = nodes[0];
     if (def.compare && !def.primary) {
@@ -448,11 +454,13 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
         ...(mb.staff_only && top.n > mb.staff_only ? [`- 並べて見る（2段を合うに・スタッフだけが知る結果 ${mb.staff_only}番を数えない）: ${Math.round(((top.ok + mb.two_stage_draft) / (top.n - mb.staff_only)) * 1000) / 10}%（${top.n - mb.staff_only}番中 ${top.ok + mb.two_stage_draft}番）`] : []),
         ...uniq.slice(0, 4).map((i) => `- 見込み${(i.forecast_exam as { phase?: string } | null)?.phase ? `（${(i.forecast_exam as { phase?: string }).phase}）` : ""} #${i.id}（${STAGE_JA[i.stage] ?? i.stage}）: ${i.forecast_before ?? "—"}% → ${rng(i)}${i.blocker ? `・止まり: ${String(i.blocker).slice(0, 30)}` : ""}`),
         ...ranked.slice(0, 3).map((r, k) => { const it = r.items.length ? its.find((x) => x.id === r.items[0]) ?? null : null; // 葉に近い作業が先頭（rankLeaves の並び）
-          return `- 次の一手 ${k + 1}: ${leafJa(r.key)}（外れ ${r.misses}${r.hold ? "・数が少ない" : ""}）→ ${r.hole || !it ? "作業がまだ無い所（持ち主を決める）" : `#${it.id}（${STAGE_JA[it.stage] ?? it.stage}${it.blocker ? `・止まり: ${String(it.blocker).slice(0, 20)}` : ""}）`}`; }),
-        ...(hs.length ? [`- 作業がまだ無い所: ${hs.slice(0, 4).map((h) => `${leafJa(h.key)}（${h.misses}）`).join("・")}`] : []),
+          return `- 次の一手 ${k + 1}: ${leafJa(r.key)}（外れ ${r.misses}${r.hold ? "・数が少ない" : ""}）→ ${r.idleOnly ? `穴のまま・行だけ ${(r.idleItems ?? []).slice(0, 2).map((x) => `#${x.id}（${x.days ?? "?"}日）`).join("・")}（動いていない todo・新しい行は作らない）` : r.hole || !it ? "作業がまだ無い所（持ち主を決める）" : `#${it.id}（${STAGE_JA[it.stage] ?? it.stage}${it.blocker ? `・止まり: ${String(it.blocker).slice(0, 20)}` : ""}）`}`; }),
+        ...(hs.some((h) => !h.idleOnly) ? [`- 作業がまだ無い所: ${hs.filter((h) => !h.idleOnly).slice(0, 4).map((h) => `${leafJa(h.key)}（${h.misses}）`).join("・")}`] : []),
+        ...(idleLine ? [idleLine] : []),
         ...(bad.length ? [`- ⚠ 数え方の点検: 子を足して親に戻らない所 ${bad.length}（数え方の誤り）`] : []));
     }
-    if (!(def.compare && !def.primary)) for (const r of ranked) if (r.hole || !r.items.length) weakLeaves.push({ key: r.key, n: r.n, misses: r.misses, rootOwner: def.owner });
+    // 弱い葉の台帳の候補は今まで通り（行が1本あれば覆う順位 rankedCover）＝動いていない行の葉で新しい行を作らない（2027-01-02 W1）
+    if (!(def.compare && !def.primary)) for (const r of rankedCover) if (r.hole || !r.items.length) weakLeaves.push({ key: r.key, n: r.n, misses: r.misses, rootOwner: def.owner });
     for (const b of bad) fix.push(`地図の数え方の誤り: ${b.key} の子の合計 n ${b.childN}/${b.n}・外れ ${b.childMisses}/${b.misses} → ${def.owner}`);
     // 並べて見る用の版（主でない compare 付き）の穴は台帳に足さない（主の版と重なる）
     // 2026-11-23 作業員N2（竹内さんの決定 KB 0f38f47f・統括役の頼み・作業員P と揃えた）: 上位3つの線を外し、本当の外れが3以上の穴を全部台帳へ（題で重ねない・--write の時だけ）。
@@ -466,15 +474,16 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
       const prev = new Map(((pq ?? []) as Array<{ metric: string; value: number | null; n: number | null }>).map((r) => [r.metric.replace(/^route:station:/, "").replace(/:progress$/, ""), { n: r.n ?? 0, value: num(r.value) }]));
       weak = weakStationHolesOf(nodes, prev);
     }
+    // 台帳に足す地図の穴は今まで通り（行が1本あれば覆う hsCover）＝穴のまま・行だけの葉に新しい行を作らない（2027-01-02 W1・統括役「新しい行は作らず」）
     const holeList: Array<{ key: string; n: number; misses: number; reasons?: string[] }> = [
       ...weak,
-      ...(def.compare && !def.primary ? [] : holesAll ? hs.filter((x) => x.misses >= 3) : hs.slice(0, 3)).filter((h) => !weak.some((w) => h.key === w.key || h.key.startsWith(`${w.key}/`))),
+      ...(def.compare && !def.primary ? [] : holesAll ? hsCover.filter((x) => x.misses >= 3) : hsCover.slice(0, 3)).filter((h) => !weak.some((w) => h.key === w.key || h.key.startsWith(`${w.key}/`))),
     ];
     // 2026-12-31 統括役（台帳 #2162・柱9）: 地図の穴の行を閉じる手の材料（weak-leaf-ledger.mapHoleLedgerClose）＝地図の穴の行が無いとして今朝の点検が穴にする鍵
     //   （作る側と同じ rankLeaves・holesOf・HOLE_MISSES・弱い駅）と今朝の木の葉。並べて見る用の版（穴を足さない）は入れない
     if (!(def.compare && !def.primary)) {
       const noHoleRows = its.filter((it) => !String((it as { title?: string | null }).title ?? "").startsWith(HOLE_TITLE_HEAD));
-      const r0 = noHoleRows.length === its.length ? ranked : rankLeaves(nodes, noHoleRows, { examByLeaf, writerSelect: def.writerSelect });
+      const r0 = noHoleRows.length === its.length ? rankedCover : rankLeaves(nodes, noHoleRows, { examByLeaf, writerSelect: def.writerSelect });
       const keys0 = holesOf(r0, nodes).filter((h) => !h.hold && h.misses >= HOLE_MISSES).map((h) => h.key);
       holeTrees.push({ root: def.metric, day: built ? day : prev.day, fresh: built || prev.day === day, nodes: nodes.map((x) => ({ key: x.key, n: x.n, misses: x.misses })), holeKeys: [...new Set([...keys0, ...weak.map((w) => w.key)])] });
     }
@@ -501,9 +510,10 @@ export async function mapDaily(sb: SupabaseClient, o: { now?: number; write?: bo
     }
     qd.push({ day, metric: `map:${def.metric}:value`, scope: "all", value, n, detail: { writer_select: def.writerSelect, built, count_version: countVersionOf(def.metric, { routeFullTurns: routeFullTurnsOn() }) } },
       { day, metric: `map:${def.metric}:sum_mismatch`, scope: "all", value: bad.length, n: nodes.length },
-      { day, metric: `map:${def.metric}:holes`, scope: "all", value: hs.length, n: ranked.length },
+      // 2027-01-02 W1: 穴の数は動いていない行を数えない数（穴のまま・行だけを含む）。detail に行だけの穴と行の番号・前の数え方（行が1本あれば覆う）の数
+      { day, metric: `map:${def.metric}:holes`, scope: "all", value: hs.length, n: ranked.length, detail: { idle_only: split.idleHoles.length, idle_rows: split.idleRows.slice(0, 40).map((x) => x.id), cover_holes: hsCover.length, idle_todo_days: IDLE_TODO_DAYS } },
       { day, metric: `map:${def.metric}:hold`, scope: "all", value: ranked.filter((r) => r.hold).length, n: ranked.length },
-      ...ranked.slice(0, 5).map((r) => ({ day, metric: `map:${def.metric}:rank${r.rank}`, scope: "all", value: r.score, n: r.n, detail: { leaf: r.key, misses: r.misses, gain: r.gain, items: r.items, next: r.nextStep, hold: r.hold, hole: r.hole, writer_select: def.writerSelect } })));
+      ...ranked.slice(0, 5).map((r) => ({ day, metric: `map:${def.metric}:rank${r.rank}`, scope: "all", value: r.score, n: r.n, detail: { leaf: r.key, misses: r.misses, gain: r.gain, items: r.items, next: r.nextStep, hold: r.hold, hole: r.hole, idle_only: r.idleOnly ?? false, writer_select: def.writerSelect } })));
     if (built) qd.push({ day, metric: def.metric, scope: def.qdScope, value, n, detail: { writer_select: def.writerSelect, source: def.source } });
   }
   // 2026-12-24 作業員W1（台帳 #1591・統括役の決め 3・C 確かめ）: 見込みの物差し＝見張りの番（watch:match_7d）。夜の回に7日の一致を quality_daily に1行

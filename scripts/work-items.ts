@@ -668,7 +668,8 @@ async function cmdMap() {
     } else { const p = await m.readLatestTree(db, def.metric, def.writerSelect); nodes = m.nodesFromRows(p.rows); note = p.day ? `${p.day} に作った木` : "木がまだ無い（夜に self-improve か --live）"; }
     if (!nodes.length) { console.log(`  木: ${note}`); continue; }
     const examByLeaf = await m.examCountByLeaf(db, def.metric);
-    const ranked = m.rankLeaves(nodes, its, { examByLeaf, writerSelect: def.writerSelect });
+    // 2027-01-02 W1（#2235 の続き）: 動いていない todo の行（app/lib/metric-map の idleItemOf）は葉の作業に数えない＝穴のまま・行だけ（朝の1枚と同じ数え方）
+    const ranked = m.rankLeaves(nodes, its, { examByLeaf, writerSelect: def.writerSelect, nowMs: Date.now() });
     const bad = m.sumMismatches(nodes);
     console.log(`  木（${note}）: 根 ${nodes[0].value}%（n ${nodes[0].n}・外れ ${nodes[0].misses}）・子の合計の食い違い ${bad.length}${bad.length ? `（${bad.slice(0, 3).map((b) => b.key).join("・")}）` : "（全部の親で子の合計が戻る）"}`);
     for (const x of nodes.filter((x) => x.depth === 1)) {
@@ -678,7 +679,7 @@ async function cmdMap() {
     console.log(`  次の一手（伸びしろ＝外れ × 直る見込み ÷ 費用・n<5 は判断保留で 0.3倍・止まりは 0.5倍）:`);
     for (const r of ranked.slice(0, top)) console.log(`   ${m.leafLine(r)}`);
     const hs = m.holesOf(ranked, nodes).filter((h) => !h.hold);
-    console.log(`  穴（作業も見込みも無い・外れ ${3} 以上）${hs.length}: ${hs.slice(0, 8).map((h) => `${h.key.split("/").slice(1).join(" › ")}（${h.misses}）`).join("・") || "なし"}`);
+    console.log(`  穴（作業も見込みも無い・外れ ${3} 以上）${hs.length}: ${hs.slice(0, 8).map((h) => `${h.key.split("/").slice(1).join(" › ")}（${h.misses}${h.idleOnly ? `・行だけ ${h.idle.slice(0, 2).map((x) => `#${x.id} ${x.days ?? "?"}日`).join("・")}` : ""}）`).join("・") || "なし"}${hs.some((h) => h.idleOnly) ? `（うち穴のまま・行だけ ${hs.filter((h) => h.idleOnly).length}＝動いていない todo の行が覆う・新しい行は作らない）` : ""}`);
   }
 }
 
@@ -686,7 +687,7 @@ async function cmdMap() {
 //   申込までの地図＝作業員R の audit-route-progress-takeuchi.ts）。読むのは json と、端末の版の場面の見張りの scene_key（番の id で引く・軽い）だけ＝昼でも回せる
 async function cmdMapBuild() {
   const m = await import("./lib/metric-map-server");
-  const { itemsForRoot } = await import("../app/lib/metric-map");
+  const { itemsForRoot, IDLE_TODO_DAYS } = await import("../app/lib/metric-map");
   const def = m.MAP_ROOTS.find((r) => r.metric === arg("map-build"));
   if (!def || !(def.builder && m.JSON_SOURCES[def.builder])) throw new Error(`--map-build=<根>（json から作る根: ${m.MAP_ROOTS.filter((r) => r.builder && m.JSON_SOURCES[r.builder]).map((r) => r.metric).join("・")}）`);
   if (!arg("json")) throw new Error("--json=<出所の台本の json> が要る");
@@ -699,7 +700,8 @@ async function cmdMapBuild() {
   if (!t || !t.nodes.length) throw new Error("木が作れない（行が無い）");
   const items = itemsForRoot(await m.loadForecastItems(db), def);
   const examByLeaf = await m.examCountByLeaf(db, def.metric);
-  const ranked = m.rankLeaves(t.nodes, items, { examByLeaf, writerSelect: def.writerSelect });
+  // 2027-01-02 W1（#2235 の続き）: 動いていない todo の行は葉の作業に数えない（朝の1枚の mapDaily と同じ・行を作る側は mapDaily の cover だけ）
+  const ranked = m.rankLeaves(t.nodes, items, { examByLeaf, writerSelect: def.writerSelect, nowMs: Date.now() });
   const bad = m.sumMismatches(t.nodes);
   console.log(`■ ${def.label}: 根 ${t.value}%（n ${t.n}・外れ ${t.nodes[0].misses}）・葉 ${m.leavesOf(t.nodes).length}・外れのある葉 ${ranked.length}・穴 ${m.holesOf(ranked, t.nodes).filter((h) => !h.hold).length}・判断保留 ${ranked.filter((r) => r.hold).length}・子の合計の食い違い ${bad.length}`);
   const decN = t.nodes.filter((x) => x.dim === "miss" && x.val === "decided").reduce((s, x) => s + x.n, 0);
@@ -731,7 +733,7 @@ async function cmdMapBuild() {
   for (const x of t.nodes.filter((x) => x.depth === 1)) console.log(`   ├ ${x.label}: ${x.value}%（n ${x.n}・外れ ${x.misses}）`);
   for (const r of ranked.slice(0, Number(arg("top", "10")) || 10)) console.log(`   ${m.leafLine(r)}`);
   const hl = m.holesOf(ranked, t.nodes);
-  console.log(`  穴（作業も見込みも無い・葉か場面の段で外れ 3 以上）${hl.length}: ${hl.map((h) => `${h.key.split("/").slice(1).join(" › ")}（外れ ${h.misses}/${h.n}${h.hold ? "・判断保留" : ""}）`).join("・") || "なし"}`);
+  console.log(`  穴（作業も見込みも無い・葉か場面の段で外れ 3 以上）${hl.length}: ${hl.map((h) => `${h.key.split("/").slice(1).join(" › ")}（外れ ${h.misses}/${h.n}${h.hold ? "・判断保留" : ""}${h.idleOnly ? `・行だけ ${h.idle.slice(0, 2).map((x) => `#${x.id} ${x.days ?? "?"}日`).join("・")}` : ""}）`).join("・") || "なし"}`);
   const scenes = t.nodes.filter((x) => x.dim === "scene" || (x.dim === "station" && x.depth === 1));
   const noP = scenes.filter((x) => x.misses > 0 && ![...examByLeaf].some(([k]) => m.covers(x.key, k)));
   console.log(`  試験の問題: ${scenes[0]?.dim === "station" ? "駅" : "種類×場面"}の段 ${scenes.length} のうち 外れがあって問題0 ${noP.length}: ${noP.sort((a, b) => b.misses - a.misses).map((x) => `${x.key.split("/").slice(1).join(" › ")}（${x.misses}）`).join("・") || "なし"}`);
@@ -761,7 +763,10 @@ async function cmdMapBuild() {
       { day, metric: `map:${def.metric}:two_stage_draft`, scope: "all", value: tsdN, n: t.n, detail: { ok_with_two_stage: t.nodes[0].ok + tsdN, rate_with_two_stage: t.n ? Math.round(((t.nodes[0].ok + tsdN) / t.n) * 1000) / 10 : null } },
       { day, metric: `map:${def.metric}:n_short`, scope: "all", value: nShort.length, n: t.n, detail: { turns: Object.fromEntries(nShort.map(([id, v]) => [id, v.n])) } },
       { day, metric: `map:${def.metric}:misses_net`, scope: "all", value: t.nodes[0].misses - decN - minN - timedN - fixedN - splitN - tsdN - soN, n: t.n, detail: { ok: t.nodes[0].ok, two_stage_draft: tsdN, staff_only: soN, decided: decN, minority: minN, split: splitN, timed: timedN, fixed_since: fixedN, n_short: nShort.length } },
-      { day, metric: `map:${def.metric}:holes`, scope: "all", value: m.holesOf(ranked, t.nodes).filter((h) => !h.hold).length, n: ranked.length },
+      // 2027-01-02 W1: 朝の1枚（mapDaily）と同じ detail（穴のまま・行だけの穴と行・前の数え方の穴の数）
+      ...(() => { const hsW = m.holesOf(ranked, t.nodes).filter((h) => !h.hold), idleW = hsW.filter((h) => h.idleOnly);
+        const coverN = m.holesOf(m.rankLeaves(t.nodes, items, { examByLeaf, writerSelect: def.writerSelect }), t.nodes).filter((h) => !h.hold).length;
+        return [{ day, metric: `map:${def.metric}:holes`, scope: "all", value: hsW.length, n: ranked.length, detail: { idle_only: idleW.length, idle_rows: [...new Set(idleW.flatMap((h) => h.idle.map((x) => x.id)))].slice(0, 40), cover_holes: coverN, idle_todo_days: IDLE_TODO_DAYS } }]; })(),
       { day, metric: `map:${def.metric}:hold`, scope: "all", value: ranked.filter((r) => r.hold).length, n: ranked.length },
       ...ranked.slice(0, 5).map((r) => ({ day, metric: `map:${def.metric}:rank${r.rank}`, scope: "all", value: r.score, n: r.n, detail: { leaf: r.key, misses: r.misses, gain: r.gain, items: r.items, next: r.nextStep, hold: r.hold, hole: r.hole, writer_select: def.writerSelect } })),
     ];

@@ -11,7 +11,7 @@
 //      持ち主は土台の受け持ち表（CONDUCTOR_DUTY）から付ける（weakLeafOwnerOf）。書き込みは夜の仕事（self-improve --write）だけ。
 // 止める: MAP_WEAK_LEAF_LEDGER=off（③だけ止まる・①は行の欄を足すだけ）
 import { CONDUCTOR_DUTY } from "./conductor-duty";
-import { covers, materialRowsOfLeaf, ownerOfLeaf, MIN_N, HOLE_MISSES } from "../../app/lib/metric-map";
+import { covers, materialRowsOfLeaf, ownerOfLeaf, idleItemOf, MIN_N, HOLE_MISSES } from "../../app/lib/metric-map";
 
 export const WEAK_LEAF_TITLE_HEAD = "弱い葉: ";
 export const HOLE_TITLE_HEAD = "地図の穴: ";
@@ -157,4 +157,26 @@ export function mapHoleLedgerClose(open: readonly HoleOpenRow[], trees: readonly
     // 外れが線の上で今朝の点検が穴にしない（別の作業が葉を持つ・穴の鍵が上の段に移った等）＝閉じない（人が見る）
   }
   return out;
+}
+
+// 2027-01-02 作業員W1（台帳 #2235・統括役「動いていない行（stage が todo で、progress_at が空か14日より古い）は「作業がある」に数えない。
+//   ただし同じ葉の行がもうあるので、新しい行は作らず、その行を「穴のまま・行だけ N日」として出す（次の手の字・holes の数・流れの点検の今ある地図の行）」）
+// 理解の書面（決まり8）
+//   ① 形＝見張る段の数え（分かれ道ではない）。台帳の行を1本ずつ見て、動いていない地図の穴の行だけを出す。
+//   ② 前提＝入口は流れの点検が柱の読みで1回読んだ台帳の全部の行（DB を2回読まない）。出口は流れの点検の地図の行（map_children_stale）の訳の後ろの1節。
+//      例外: 段が todo でない行（人が持つ・作り中）は出さない・題が「地図の穴: 」でない行は出さない・時刻が読めない行は日数 null（出す）。
+//   ③ 入れ物＝動いていないの定めは app/lib/metric-map の idleItemOf（地図の穴の数と同じ定め・写しを作らない）。
+//   ④ 言い直し＝「地図の穴の行が立っているだけで誰も動かしていない物を、行があるから緑と見ずに、日数付きで毎朝見せる」
+export type IdleHoleRow = { id: number; owner: string | null; days: number | null };
+/** 開いた地図の穴の行のうち動いていない物（todo・progress_at が空か14日より古い）。日数の多い順・同じなら番号の小さい順（純関数） */
+export function idleHoleRowsOf(
+  rows: ReadonlyArray<{ id: number; title: string | null; stage: string; owner?: string | null; progress_at?: string | null; created_at?: string | null }>, nowMs: number,
+): IdleHoleRow[] {
+  const out: IdleHoleRow[] = [];
+  for (const r of rows) {
+    if (!(r.title ?? "").startsWith(HOLE_TITLE_HEAD)) continue;
+    const it = idleItemOf({ id: r.id, stage: r.stage, progress_at: r.progress_at ?? null, created_at: r.created_at ?? null }, nowMs);
+    if (it) out.push({ id: r.id, owner: r.owner ?? null, days: it.days });
+  }
+  return out.sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || a.id - b.id);
 }
