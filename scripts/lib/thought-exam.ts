@@ -270,11 +270,15 @@ export function totalScoresOf(ledger: ScoreLedger | null | undefined): ThoughtSc
 export function sureListOf(totals: ReadonlyArray<ThoughtScore>): ThoughtScore[] {
   return totals.filter((x) => thoughtSure(x));
 }
-/** 表に書く値（知っている考えだけ）。列は hit_n・miss_n・outside_n だけ（status・confirmed_by は書かない） */
-export function thoughtColumnsToWrite(totals: ReadonlyArray<ThoughtScore>, known: ReadonlySet<string>): { rows: Array<{ id: string; hit_n: number; miss_n: number; outside_n: number }>; unknown: string[] } {
+/**
+ * 表に書く値（知っている考えだけ）。列は hit_n・miss_n・outside_n だけ（status・confirmed_by は書かない）
+ *   2027-01-02 作業員W1（#2235 B・統括役の決め ア）: hit_n・miss_n は試験のブレインの予想の採点（scripts/lib/pick-thought-score-run.ts・控え exam-brain/thought-score.json）と
+ *   同じ列＝pick（その控えの合計）を渡した時は足す＝どちらの台本が後に書いても表の値は同じ和（試験 pick-thought-score.test）。outside_n（当てすぎ）は考えの試験だけの数
+ */
+export function thoughtColumnsToWrite(totals: ReadonlyArray<ThoughtScore>, known: ReadonlySet<string>, pick?: ReadonlyMap<string, { hit: number; miss: number }> | null): { rows: Array<{ id: string; hit_n: number; miss_n: number; outside_n: number }>; unknown: string[] } {
   const cols = thoughtScoreColumns(totals);
   return {
-    rows: cols.filter((c) => known.has(c.id)).map((c) => ({ id: c.id, hit_n: c.hit_n, miss_n: c.miss_n, outside_n: c.outside_n })),
+    rows: cols.filter((c) => known.has(c.id)).map((c) => ({ id: c.id, hit_n: c.hit_n + (pick?.get(c.id)?.hit ?? 0), miss_n: c.miss_n + (pick?.get(c.id)?.miss ?? 0), outside_n: c.outside_n })),
     unknown: cols.filter((c) => !known.has(c.id)).map((c) => c.id),
   };
 }

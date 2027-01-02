@@ -8,7 +8,11 @@
 //      出口＝問題の id ごとの PickSt2。LLM 0・埋め込み 0・DB は読むだけ。
 //      例外: 埋め込みが無い（形が違う）問題は引かない（空の組）・考えの表が読めない時は考えを空に・近い番の RPC が落ちた問題は近い番を空にして数える。
 //   ③ 入れ物: 考え＝takeuchi_thoughts（01/02 の今 46本）。仕事の場面（scenes に work）の16本は頭の固定の部分に全部入る＝ここでは外す。退役した考えも外す。
+//      外し方は表の側（.not の work の絞り・scenes は NOT NULL 既定 '{}'＝空の行は落ちない・01/02 の実測 30本）＋手元でもう1度（isWorkThought）。
+//      表を読む台本の見張り（scripts/lib/__tests__/second-takeuchi-thoughts.test.ts）が、絞りの無い読み口を止める。
 //      場面の限り（scenes）がある考えは、その場面の問題にだけ出す（場面が英字の鍵の時だけ当てる・空なら当てない）。
+//      並べ方: 8問以上を渡した呼び出しでは、考えごとの「渡された問題の全部への近さの平均」を引いた値で並べる（ハブの考えを均す・01/02 統括役「アの軽い形」
+//      ＝実測で or:promise_then_aix が7問中6問で1番目だった・出す sim は近さのまま・8問より少ない時は近さの順）。
 //      近い番＝conductor_turn_vectors（竹内さん本人の番だけ 1,583・AIX 456・返信 1,127）を、本番と同じ RPC match_conductor_focus（embedding_v2）で引く
 //      （01/02 の実測: 問題の埋め込みとの距離は v2 が近い＝最も近い番 0.24〜0.33・v1 は 0.30〜0.39。RPC の既定の線 0.25 では殆ど空＝線は 0.45）。
 //      takeuchi_compose_examples は返信だけ（AIX の番が無い）＝一手が AIX か返信か言えない。近い番は turn の表から引き、返信の要旨だけ compose の main_line
@@ -24,6 +28,7 @@ import { REPLY_KIND_LABEL, situationGist } from "../../app/lib/conductor-near-op
 import { maskForEmbedding } from "../../app/lib/pii-mask";
 import { AIX_BUTTON_LABELS } from "../../app/lib/aix-taxonomy";
 import { AIX_PICKERS } from "../../app/lib/aix-pickers";
+import { ST2_NOT_WORK_CS } from "./second-takeuchi-thoughts";
 
 export type PickSt2Thought = { id: string; name: string; statement: string; whenYes: string; whenNo: string; sim: number };
 /** move は機械で読む一手の鍵（"AIX:ボタン/ピッカー"・"返信:種類"・"返信"）。did は読む人向けの言葉 */
@@ -35,6 +40,7 @@ export type PickSt2Opts = { thoughts?: number; turns?: number; maxDistance?: num
 export type PickSt2Stat = {
   items: number; noEmbedding: number; thoughtsRead: number; thoughtsUsable: number; thoughtsError: string | null;
   withThoughts: number; withTurns: number; rpcErrors: number; selfConvResolved: number; selfConvUnknown: number; replyWithMainLine: number; replyNoMainLine: number;
+  /** ハブの考えを均したか（問題が PICK_ST2_CENTER_MIN 以上の時） */ centered: boolean;
 };
 
 export const PICK_ST2_THOUGHTS = 3;
@@ -86,12 +92,29 @@ export function thoughtUsableFor(t: ThoughtRowLite, scene: string | null | undef
   return true;
 }
 
-/** 問題の埋め込みに近い考えを k 個（近い順・同点は id 順） */
-export function pickThoughts(query: ReadonlyArray<number>, rows: ReadonlyArray<ThoughtRowLite & { vec: number[] | null }>, scene: string | null | undefined, k = PICK_ST2_THOUGHTS): PickSt2Thought[] {
+/**
+ * ハブの考えを均す（01/02 統括役「アの軽い形」）: どの問題にも近い考え（01/02 の実測 or:promise_then_aix が7問中6問で1番目）が全部の外れに付かないように、
+ *   その呼び出しで渡された問題の全部への近さの平均を考えごとに出す（並べる時だけ引く・出す sim はそのまま）。問題が PICK_ST2_CENTER_MIN より少ない時は均さない（null）
+ */
+export const PICK_ST2_CENTER_MIN = 8;
+export function thoughtCenterOf(queries: ReadonlyArray<ReadonlyArray<number>>, rows: ReadonlyArray<{ id: string; vec: number[] | null }>, min = PICK_ST2_CENTER_MIN): Map<string, number> | null {
+  if (queries.length < min) return null;
+  const out = new Map<string, number>();
+  for (const t of rows) {
+    if (!t.vec) continue;
+    const sims = queries.filter((q) => q.length === t.vec!.length).map((q) => cosineSim(q, t.vec as number[]));
+    if (sims.length) out.set(t.id, sims.reduce((a, b) => a + b, 0) / sims.length);
+  }
+  return out;
+}
+
+/** 問題の埋め込みに近い考えを k 個（近い順・center を渡すと「近さ − その考えの平均の近さ」の順・同点は近さ→id の順） */
+export function pickThoughts(query: ReadonlyArray<number>, rows: ReadonlyArray<ThoughtRowLite & { vec: number[] | null }>, scene: string | null | undefined, k = PICK_ST2_THOUGHTS, center?: ReadonlyMap<string, number> | null): PickSt2Thought[] {
+  const lift = (id: string, sim: number) => sim - (center?.get(id) ?? 0);
   return rows
     .filter((t) => t.vec && t.vec.length === query.length && thoughtUsableFor(t, scene))
     .map((t) => ({ t, sim: cosineSim(query, t.vec as number[]) }))
-    .sort((a, b) => b.sim - a.sim || a.t.id.localeCompare(b.t.id))
+    .sort((a, b) => lift(b.t.id, b.sim) - lift(a.t.id, a.sim) || b.sim - a.sim || a.t.id.localeCompare(b.t.id))
     .slice(0, Math.max(0, k))
     .map(({ t, sim }) => ({
       id: t.id, name: cleanText(t.name, 60), statement: cleanText(t.statement), whenYes: cleanText(t.when_yes), whenNo: cleanText(t.when_no), sim: r3(sim),
@@ -194,7 +217,7 @@ async function inChunks<T>(ids: ReadonlyArray<string | number>, read: (chunk: Ar
 /** 数え付き（朝の行・晩の記録に数を出す時） */
 export async function loadPickSt2Detailed(sb: SupabaseClient, items: ReadonlyArray<PickSt2Item>, o: PickSt2Opts = {}): Promise<{ picks: Map<string, PickSt2>; stat: PickSt2Stat }> {
   const kT = o.thoughts ?? PICK_ST2_THOUGHTS, kR = o.turns ?? PICK_ST2_TURNS;
-  const stat: PickSt2Stat = { items: items.length, noEmbedding: 0, thoughtsRead: 0, thoughtsUsable: 0, thoughtsError: null, withThoughts: 0, withTurns: 0, rpcErrors: 0, selfConvResolved: 0, selfConvUnknown: 0, replyWithMainLine: 0, replyNoMainLine: 0 };
+  const stat: PickSt2Stat = { items: items.length, noEmbedding: 0, thoughtsRead: 0, thoughtsUsable: 0, thoughtsError: null, withThoughts: 0, withTurns: 0, rpcErrors: 0, selfConvResolved: 0, selfConvUnknown: 0, replyWithMainLine: 0, replyNoMainLine: 0, centered: false };
   const picks = new Map<string, PickSt2>();
   const its = items.map((it) => ({ it, vec: vecOf(it.embedding), self: selfRefOf(it.selfTurn) }));
   stat.noEmbedding = its.filter((x) => !x.vec).length;
@@ -202,7 +225,7 @@ export async function loadPickSt2Detailed(sb: SupabaseClient, items: ReadonlyArr
   // 考え（46本・軽い）: 全部読んで手元で近さ
   let thoughts: Array<ThoughtRowLite & { vec: number[] | null }> = [];
   if (kT > 0 && its.some((x) => x.vec)) {
-    const { data, error } = await sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, scenes, status, retired_by, embedding");
+    const { data, error } = await sb.from("takeuchi_thoughts").select("id, name, statement, when_yes, when_no, scenes, status, retired_by, embedding").not("scenes", "cs", ST2_NOT_WORK_CS);
     if (error) stat.thoughtsError = error.message;
     else thoughts = ((data ?? []) as ThoughtRowLite[]).map((t) => ({ ...t, vec: vecOf(t.embedding) }));
     stat.thoughtsRead = thoughts.length;
@@ -264,8 +287,10 @@ export async function loadPickSt2Detailed(sb: SupabaseClient, items: ReadonlyArr
     } catch { /* 要旨が無くても返信の種類は言える */ }
   }
 
+  const center = kT > 0 && thoughts.length ? thoughtCenterOf(withVec.map((x) => x.vec as number[]), thoughts) : null;
+  stat.centered = !!center;
   for (const x of its) {
-    const th = x.vec && thoughts.length && kT > 0 ? pickThoughts(x.vec, thoughts, x.it.scene, kT) : [];
+    const th = x.vec && thoughts.length && kT > 0 ? pickThoughts(x.vec, thoughts, x.it.scene, kT, center) : [];
     const lt = x.vec && kR > 0 ? pickTurns(hitsOf.get(x.it.id) ?? [], meta, mainLines, { key: x.self.key, conv: selfConv.get(x.it.id) ?? null }, kR) : [];
     if (th.length) stat.withThoughts++;
     if (lt.length) stat.withTurns++;
@@ -282,5 +307,5 @@ export async function loadPickSt2(sb: SupabaseClient, items: ReadonlyArray<PickS
 
 /** 朝の行・晩の記録の1行（数だけ・本文は出さない） */
 export function pickSt2StatLine(s: PickSt2Stat): string {
-  return `竹内さんならの材料（pick-st2・#2235）: 問題 ${s.items}（埋め込み無し ${s.noEmbedding}）・考え ${s.withThoughts}問に（使える考え ${s.thoughtsUsable}/${s.thoughtsRead}${s.thoughtsError ? `・読めない: ${s.thoughtsError}` : ""}）・近い竹内さんの番 ${s.withTurns}問に（RPC の落ち ${s.rpcErrors}・その問題の会話が分からず番の鍵だけで外した ${s.selfConvUnknown}）・返信の要旨あり ${s.replyWithMainLine}／種類だけ ${s.replyNoMainLine}`;
+  return `竹内さんならの材料（pick-st2・#2235）: 問題 ${s.items}（埋め込み無し ${s.noEmbedding}）・考え ${s.withThoughts}問に（使える考え ${s.thoughtsUsable}/${s.thoughtsRead}${s.centered ? "・ハブの考えを均した" : ""}${s.thoughtsError ? `・読めない: ${s.thoughtsError}` : ""}）・近い竹内さんの番 ${s.withTurns}問に（RPC の落ち ${s.rpcErrors}・その問題の会話が分からず番の鍵だけで外した ${s.selfConvUnknown}）・返信の要旨あり ${s.replyWithMainLine}／種類だけ ${s.replyNoMainLine}`;
 }

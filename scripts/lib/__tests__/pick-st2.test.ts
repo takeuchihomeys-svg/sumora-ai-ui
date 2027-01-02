@@ -2,8 +2,8 @@
 // 2027-01-02 作業員W1（#2235・統括役の頼み A）: 外れた問題ごとの「竹内さんならどう考えるか」の材料（考えの近い3つ・竹内さん本人の近い番3つ）。偽の DB・値はすべて作った物
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  afterOf, cleanText, cosineSim, didOf, gistOf, loadPickSt2, loadPickSt2Detailed, moveOf, pickSt2StatLine, pickThoughts, pickTurns, selfRefOf, thoughtUsableFor, vecOf, whenOf,
-  PICK_ST2_TEXT_MAX, type ThoughtRowLite, type TurnMeta,
+  afterOf, cleanText, cosineSim, didOf, gistOf, loadPickSt2, loadPickSt2Detailed, moveOf, pickSt2StatLine, pickThoughts, pickTurns, selfRefOf, thoughtCenterOf, thoughtUsableFor, vecOf, whenOf,
+  PICK_ST2_CENTER_MIN, PICK_ST2_TEXT_MAX, type ThoughtRowLite, type TurnMeta,
 } from "../pick-st2";
 
 let pass = 0, fail = 0;
@@ -54,6 +54,24 @@ t("thoughtUsableFor: 場面の限りは英字の場面の鍵の時だけ当て�
   t("pickThoughts: 内覧の場面なら内覧の考えも入る・k で切る", v.map((x) => x.id).join(",") === "or:c,ax:a", v.map((x) => x.id));
 }
 
+// ── ハブの考えを均す（01/02 統括役「アの軽い形」） ──
+{
+  const HUB = [
+    { id: "ax:hub", name: "どこにも近い", statement: "ハブ", scenes: [], status: "hypothesis", vec: [1, 1, 1] },
+    { id: "pr:x", name: "x", statement: "x", scenes: [], status: "hypothesis", vec: [1, 0, 0] },
+    { id: "pr:y", name: "y", statement: "y", scenes: [], status: "hypothesis", vec: [0, 1, 0] },
+    { id: "pr:z", name: "z", statement: "z", scenes: [], status: "hypothesis", vec: [0, 0, 1] },
+  ];
+  const Q = [[1, 0.8, 0.8], [0.8, 1, 0.8], [0.8, 0.8, 1], [1, 0.2, 0.2], [0.2, 1, 0.2], [0.2, 0.2, 1], [1, 1, 0.2], [0.2, 1, 1]];
+  t("thoughtCenterOf: 問題が8より少ない時は均さない（null）", PICK_ST2_CENTER_MIN === 8 && thoughtCenterOf(Q.slice(0, 7), HUB) === null);
+  const c = thoughtCenterOf(Q, HUB)!;
+  t("thoughtCenterOf: 考えごとの平均の近さ（ハブが一番高い）", !!c && c.size === 4 && (c.get("ax:hub") ?? 0) > (c.get("pr:x") ?? 1), c && [...c]);
+  const raw = pickThoughts(Q[0], HUB, "cost", 2);
+  const cen = pickThoughts(Q[0], HUB, "cost", 2, c);
+  t("pickThoughts: 均さないとハブが1番目・均すとこの問題に固有の考えが1番目", raw[0].id === "ax:hub" && cen[0].id === "pr:x", { raw: raw.map((x) => x.id), cen: cen.map((x) => x.id) });
+  t("pickThoughts: 均しても出す sim は近さのまま", cen[0].sim === Math.round(cosineSim(Q[0], [1, 0, 0]) * 1000) / 1000 && cen[0].sim === raw.find((x) => x.id === "pr:x")?.sim, cen);
+}
+
 // ── 近い番の選び（純） ──
 const META: TurnMeta[] = [
   { source_key: `msg:${U(1)}`, conversation_id: C(1), situation: "場面: cost\nお客様: 自分の番", turn_at: "2026-12-20T09:30:00Z", next_customer_kind: "thanks", outcome_stage: "open", actual: { route: "reply" }, focus: "answer" },
@@ -89,16 +107,18 @@ const COMPOSE = [{ message_id: U(5), main_line: "見積書を作成しお送り�
 type Res = { data: unknown; error: { message: string } | null };
 function fakeDb(o: { failThoughts?: boolean; failRpcFor?: (q: number[]) => boolean; watch?: Array<{ id: number; conversation_id: string }> } = {}) {
   const rpcCalls: Array<Record<string, unknown>> = [];
-  const reads: Array<{ table: string; col: string; n: number; vals: unknown[] }> = [];
+  const reads: Array<{ table: string; col: string; n: number; vals: unknown[]; not?: string | null }> = [];
   const sb = {
     from: (table: string) => {
-      let col = "", vals: unknown[] | null = null;
+      let col = "", vals: unknown[] | null = null, not: string | null = null;
       const q = {
         select: () => q,
+        not: (c: string, op: string, v: string) => { not = `${c}.${op}.${v}`; return q; },
         in: (c: string, v: unknown[]) => { col = c; vals = v; return q; },
         then: (res: (v: Res) => unknown) => {
-          reads.push({ table, col, n: vals?.length ?? -1, vals: [...(vals ?? [])] });
-          if (table === "takeuchi_thoughts") return res(o.failThoughts ? { data: null, error: { message: "考えの表が読めない" } } : { data: TH.map((x) => ({ ...x })), error: null });
+          reads.push({ table, col, n: vals?.length ?? -1, vals: [...(vals ?? [])], not });
+          // 表の側の work の絞り（PostgREST の not.cs.{work}＝場面に work を持つ行を外す）を偽の DB でも当てる
+          if (table === "takeuchi_thoughts") return res(o.failThoughts ? { data: null, error: { message: "考えの表が読めない" } } : { data: TH.filter((x) => !(not === "scenes.cs.{work}" && (x.scenes ?? []).includes("work"))).map((x) => ({ ...x })), error: null });
           if (table === "conductor_turn_vectors") return res({ data: META.filter((m) => (vals ?? []).includes(m.source_key)).map((m) => (col === "source_key" ? { ...m } : m)), error: null });
           if (table === "takeuchi_compose_examples") return res({ data: COMPOSE.filter((c) => (vals ?? []).includes(c.message_id)), error: null });
           if (table === "line_watch_turns") return res({ data: (o.watch ?? []).filter((w) => (vals ?? []).includes(w.id)), error: null });
@@ -147,12 +167,14 @@ function fakeDb(o: { failThoughts?: boolean; failRpcFor?: (q: number[]) => boole
     t("読む: 埋め込みの無い問題は空の組", picks.get("qD")!.thoughts.length === 0 && picks.get("qD")!.likeTurns.length === 0 && stat.noEmbedding === 1);
     const e = picks.get("qE")!;
     t("読む: 会話の分からない問題は p_exclude_conv を空で呼ぶ（数える）", f.rpcCalls.some((x) => x.p_exclude_conv === "") && stat.selfConvUnknown === 1 && e.likeTurns.length === 3, { u: stat.selfConvUnknown });
-    t("読む: 数え（問題 5・考え 4問・近い番 4問・会話の分かった 3）", stat.items === 5 && stat.withThoughts === 4 && stat.withTurns === 4 && stat.selfConvResolved === 3 && stat.thoughtsRead === TH.length && stat.thoughtsUsable === 4, stat);
+    t("読む: 数え（問題 5・考え 4問・近い番 4問・会話の分かった 3）", stat.items === 5 && stat.withThoughts === 4 && stat.withTurns === 4 && stat.selfConvResolved === 3 && stat.thoughtsRead === TH.length - 1 && stat.thoughtsUsable === 4, stat);
+    t("読む: 考えの表は表の側で work の絞りを付けて読む（仕事の考え em:work1 は届かない）", f.reads.some((r) => r.table === "takeuchi_thoughts" && r.not === "scenes.cs.{work}") && ![...picks.values()].some((p) => p.thoughts.some((x) => x.id === "em:work1")), f.reads.filter((r) => r.table === "takeuchi_thoughts"));
     t("読む: 返信の要旨あり・種類だけを数える", stat.replyWithMainLine >= 1 && stat.replyNoMainLine >= 1, stat);
     t("読む: compose は返信の番だけ引く（AIX の番の id は渡さない）", f.reads.some((r) => r.table === "takeuchi_compose_examples" && r.vals.includes(U(5))) && !f.reads.some((r) => r.table === "takeuchi_compose_examples" && r.vals.includes(U(3))), f.reads.filter((r) => r.table === "takeuchi_compose_examples"));
     const all = [...picks.values()].flatMap((p) => [...p.thoughts.flatMap((x) => [x.statement, x.name, x.whenYes, x.whenNo]), ...p.likeTurns.flatMap((x) => [x.gist, x.did, x.after ?? ""])]);
     t("読む: 渡す文は全部 160字まで・電話と URL は残らない", all.every((s) => s.length <= PICK_ST2_TEXT_MAX) && !all.some((s) => /example\.com|1234-5678/.test(s)));
     const line = pickSt2StatLine(stat);
+    t("問題が8より少ない呼び出しは均さない", stat.centered === false && !line.includes("均した"));
     t("数えの1行（数だけ）", line.includes("問題 5") && line.includes("考え 4問") && line.includes("近い竹内さんの番 4問") && !line.includes("見積"), line);
   }
   {
@@ -163,6 +185,12 @@ function fakeDb(o: { failThoughts?: boolean; failRpcFor?: (q: number[]) => boole
     ]);
     t("考えの表が読めない時: 考えは空・訳を数える・近い番は出す（止めない）", picks.get("qA")!.thoughts.length === 0 && picks.get("qA")!.likeTurns.length === 3 && stat.thoughtsError === "考えの表が読めない", stat);
     t("RPC が落ちた問題: 近い番は空・数える・他の問題は出す", picks.get("qC")!.likeTurns.length === 0 && stat.rpcErrors === 1 && stat.withTurns === 1, stat);
+  }
+  {
+    const f = fakeDb();
+    const many = Array.from({ length: 8 }, (_, i) => ({ id: `qm${i}`, embedding: i % 2 ? [0.5, 0.5, 0] : [1, 0, 0], scene: "cost" }));
+    const { stat } = await loadPickSt2Detailed(f.sb, many, { turns: 0 });
+    t("8問以上の呼び出しはハブの考えを均す（数えと1行に出る）", stat.centered === true && pickSt2StatLine(stat).includes("ハブの考えを均した"), stat);
   }
   {
     const f = fakeDb();
