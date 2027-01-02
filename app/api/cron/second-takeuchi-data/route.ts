@@ -42,7 +42,9 @@ function importSummary(r: St2ImportReport) {
   };
 }
 function predictSummary(r: St2PredictReport) {
-  return { ok: r.ok, dry: r.dry, questions: r.questions, built: r.built, written: r.written, keptHumanVerdict: r.keptHumanVerdict, verdicts: r.verdicts, knownThoughts: r.knownThoughts, errors: r.errors.slice(0, 3) };
+  // 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 考えの根拠の決めの読み替え（切れた＝後継ぎの無い退役だけが直す物）を記録に残す
+  const kbHeir = r.kbHeir ? { refs: r.kbHeir.refs, retired: r.kbHeir.retired, inherited: r.kbHeir.inherited, broken: r.kbHeir.broken.slice(0, 6) } : r.kbHeirError ? { error: r.kbHeirError.slice(0, 160) } : null;
+  return { ok: r.ok, dry: r.dry, questions: r.questions, built: r.built, written: r.written, keptHumanVerdict: r.keptHumanVerdict, verdicts: r.verdicts, knownThoughts: r.knownThoughts, errors: r.errors.slice(0, 3), kbHeir };
 }
 
 /** #1763 (d): ②考えの種＝表（根拠の記録の引き直しは取り込みの台本 scripts/second-takeuchi-import.ts --thoughts と同じ thoughtRows）。書かない */

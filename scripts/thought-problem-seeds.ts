@@ -12,6 +12,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { readRowsUpTo } from "../app/lib/read-all-rows";
+import { thoughtsWithKbHeir } from "../app/lib/kb-heir-server";
+import { thoughtKbHeirLine } from "../app/lib/kb-heir";
 import { decisionIdsInExam, planSeeds, type SeedDecision, type SeedSend, type SeedThought } from "./lib/thought-problem-seeds";
 // 2026-12-26 統括役（#1827）: 仕事の進め方の考え（場面 work）は読まない＝働き方の決めからお客様の試験の種を作らない
 import { ST2_NOT_WORK_CS } from "./lib/second-takeuchi-thoughts";
@@ -52,7 +54,9 @@ async function main() {
   const thoughtsRaw = await readAll<{ id: string; kind: string; kb_ids: string[] | null }>("takeuchi_thoughts", (a, b) => sb.from("takeuchi_thoughts").select("id, kind, kb_ids").neq("status", "retired").not("scenes", "cs", ST2_NOT_WORK_CS).order("id").range(a, b));
   const decisions: SeedDecision[] = decisionsRaw.map((r) => ({ recordId: r.id, kbId: r.source_id, quote: r.quote, context: r.context, scene: r.scene, saidAt: r.said_at }));
   const sends: SeedSend[] = sendsRaw.map((r) => ({ recordId: r.id, quote: r.quote, scene: r.scene, saidAt: r.said_at }));
-  const thoughts: SeedThought[] = thoughtsRaw.map((r) => ({ id: r.id, kind: r.kind, kb_ids: r.kb_ids ?? [] }));
+  // 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 根拠の決めが退役していたら、読む時に今の後継ぎの id も持たせて決めと結ぶ（元の id は残す・表には書かない・app/lib/kb-heir.ts）
+  const heir = await thoughtsWithKbHeir(sb, thoughtsRaw);
+  const thoughts: SeedThought[] = heir.rows.map((r) => ({ id: r.id, kind: r.kind, kb_ids: r.kb_ids ?? [] }));
   if (!thoughts.length) { console.error("考えの表（takeuchi_thoughts）が空＝先に second-takeuchi-import.ts --thoughts-only --write"); process.exit(1); }
   const plan = planSeeds({ decisions, thoughts, sends, examIds, origin: "backfill" });
   let written = 0;
@@ -66,6 +70,7 @@ async function main() {
   const seededDecisions = new Set(plan.rows.map((r) => r.kb_id)).size;
   console.log(`#1624 種: 直近${days}日の決め ${plan.decisions}本（試験の問題あり ${plan.withProblems}・無し ${plan.decisions - plan.withProblems}）→ 種にした決め ${seededDecisions}本・種 ${plan.rows.length}行${write ? `（新しく ${written}・既に ${plan.rows.length - written}）` : "（dry）"}・考えに当たらない決め ${plan.noThought.length}本`);
   console.log(`   考えごと: ${Object.entries(plan.byThought).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join("・")}`);
+  console.log(`   ${thoughtKbHeirLine(heir.stat, heir.error)}`);
   console.log(`   正解の出どころ: ${Object.entries(plan.bySource).map(([k, v]) => `${k} ${v}`).join("・")}`);
   const noScene = new Map<string, number>();
   for (const x of plan.noThought) noScene.set(x.scene ?? "場面なし", (noScene.get(x.scene ?? "場面なし") ?? 0) + 1);
@@ -75,7 +80,7 @@ async function main() {
     if (plan.noThought.length) console.log(`   考えに当たらない決め: ${plan.noThought.map((x) => x.kb8).join(" ")}`);
   }
   const j = arg("json");
-  if (j) writeFileSync(j, JSON.stringify({ days, decisions: plan.decisions, withProblems: plan.withProblems, seededDecisions, rows: plan.rows.length, written, noThought: plan.noThought.length, byThought: plan.byThought, bySource: plan.bySource }, null, 2));
+  if (j) writeFileSync(j, JSON.stringify({ days, decisions: plan.decisions, withProblems: plan.withProblems, seededDecisions, rows: plan.rows.length, written, noThought: plan.noThought.length, byThought: plan.byThought, bySource: plan.bySource, kbHeir: heir.stat ?? { error: heir.error } }, null, 2));
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

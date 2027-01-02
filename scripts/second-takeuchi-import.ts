@@ -27,6 +27,7 @@ import { st2CoverageLines, st2ThoughtCoverageOf, st2ThoughtText, type St2Thought
 import type { MemoryFileIn } from "../app/lib/second-takeuchi-records";
 import { seedThoughts, workThoughts, thoughtRows, thoughtEmbedText, isWorkThought } from "./lib/second-takeuchi-thoughts";
 import { embedTexts } from "../app/lib/design-knowledge-rag-server";
+import { thoughtKbHeirLine } from "../app/lib/kb-heir";
 
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const has = (k: string) => process.argv.includes(`--${k}`);
@@ -150,6 +151,7 @@ async function main() {
     const p = await importQuestionPredictions(sb, { sinceIso, write });
     out.predictions = p;
     console.log(`③予想: 問い ${p.questions}・予想の行 ${p.built}${write ? `・書いた ${p.written}` : "（dry）"}・人の採点を残した ${p.keptHumanVerdict}・考えの表 ${p.knownThoughts}本（無い考えの id を外した ${p.missThoughtDropped}）・${Object.entries(p.verdicts).map(([k, v]) => `${k} ${v}`).join("・")}${p.errors.length ? `・誤り ${p.errors.join(" ／ ")}` : ""}`);
+    console.log(`   ${thoughtKbHeirLine(p.kbHeir ?? null, p.kbHeirError)}`);
   }
   const j = arg("json");
   if (j) writeFileSync(j, JSON.stringify(out, null, 2));

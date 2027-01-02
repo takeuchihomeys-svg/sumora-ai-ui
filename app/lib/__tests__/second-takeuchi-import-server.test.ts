@@ -253,6 +253,36 @@ const UNTIL = "2026-12-31T00:00:00Z";
     t("dry は書かない", dry.written === 0 && dry.built === 1);
   }
 
+  // 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 考えの根拠の決めが退役していても、読む時に今の後継ぎへ読み替えて外れを考えに結ぶ（元の id は残す・表には書かない）
+  console.log("③問いの予想: 退役した決めの後継ぎ");
+  {
+    const OLD = "aaaaaaaa-0000-4000-8000-000000000001", NEW = "bbbbbbbb-0000-4000-8000-000000000002";
+    const mk = (lines: Row[], cite = "bbbbbbbb") => {
+      const db = seed();
+      db.tables.system_design_thinking.push(...lines);
+      db.tables.takeuchi_thoughts = [{ id: "pr:heir_test", kind: "principle", name: "後継ぎの試しの考え", kb_ids: [OLD], status: "hypothesis" }];
+      db.tables.owner_questions = [{ id: U(40), topic: "x", question: "y", recommended: "A", status: "answered", answer: "B にする", answered_at: at("2026-12-24T07:00:00Z"), kb_id: null, created_at: at("2026-12-24T06:50:00Z"),
+        ai_verdict: `予想: A｜軸: 近さの軸｜原則: 決め ${cite} の線｜自信: 中`, owner_verdict: "外れ:原則" }];
+      return db;
+    };
+    const lines = [{ id: OLD, title: "【決定】古い決め（まとめ直し前）", is_current: false, superseded_by: NEW, tags: ["竹内さんの決定"], priority: 1, created_at: at("2026-12-01T00:00:00Z") }, { id: NEW, title: "【決定】まとめ直した決め", is_current: true, superseded_by: null, tags: ["竹内さんの決定"], priority: 1, created_at: at("2026-12-20T00:00:00Z") }];
+    const d0 = mk([]);
+    const p0 = await importQuestionPredictions(asSb(d0), { sinceIso: SINCE, write: true });
+    t("前と同じ: 決めの系譜が表に無ければ、新しい決めの id8 から考えへ渡れない（数は表に無い 1）", p0.ok && (d0.tables.takeuchi_predictions ?? [])[0]?.miss_thought_id == null && p0.kbHeir?.unknown === 1 && p0.kbHeir?.retired === 0, JSON.stringify({ k: p0.kbHeir, p: (d0.tables.takeuchi_predictions ?? [])[0]?.miss_thought_id }));
+    const d1 = mk(lines);
+    const p1 = await importQuestionPredictions(asSb(d1), { sinceIso: SINCE, write: true });
+    const r1 = (d1.tables.takeuchi_predictions ?? [])[0] as Row | undefined;
+    t("退役した決めの今の後継ぎへ読み替えて、外れを考えに結ぶ（how kb）", p1.ok && r1?.miss_thought_id === "pr:heir_test" && ((r1?.elements as Row | null)?.miss_link as Row | undefined)?.how === "kb", JSON.stringify({ r: r1?.miss_thought_id, e: r1?.elements }));
+    t("数: 参照 1・退役 1・読み替え 1・切れた 0", p1.kbHeir?.refs === 1 && p1.kbHeir?.retired === 1 && p1.kbHeir?.inherited === 1 && p1.kbHeir?.broken.length === 0 && !p1.kbHeirError, JSON.stringify(p1.kbHeir));
+    t("考えの表の kb_ids は書き換えない（元の id だけ・表へ書いたのは予想の行だけ）", JSON.stringify(d1.tables.takeuchi_thoughts[0].kb_ids) === JSON.stringify([OLD]) && !d1.writes.includes("takeuchi_thoughts"), JSON.stringify({ kb: d1.tables.takeuchi_thoughts[0].kb_ids, w: d1.writes }));
+    const d2 = mk(lines, "aaaaaaaa");
+    await importQuestionPredictions(asSb(d2), { sinceIso: SINCE, write: true });
+    t("元の id も残る: 古い決めの id8 の外れも同じ考えに結ぶ", (d2.tables.takeuchi_predictions ?? [])[0]?.miss_thought_id === "pr:heir_test");
+    const d3 = mk([{ ...lines[0], superseded_by: null }]);
+    const p3 = await importQuestionPredictions(asSb(d3), { sinceIso: SINCE, write: true });
+    t("後継ぎの無い退役は切れたに数える（考えと決めの id8）・結べない外れは考え null のまま", JSON.stringify(p3.kbHeir?.broken) === JSON.stringify([{ thought: "pr:heir_test", kb8: "aaaaaaaa" }]) && (d3.tables.takeuchi_predictions ?? [])[0]?.miss_thought_id == null, JSON.stringify(p3.kbHeir));
+  }
+
   console.log(`\n${pass} pass / ${fail} fail`);
   if (fail) process.exit(1);
 })().catch((e) => { console.error(e); process.exit(1); });

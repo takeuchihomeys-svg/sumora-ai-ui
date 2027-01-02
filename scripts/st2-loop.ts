@@ -22,6 +22,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { importQuestionPredictions, secondTakeuchiPredictOn } from "../app/lib/second-takeuchi-import-server";
+import { thoughtsWithKbHeir } from "../app/lib/kb-heir-server";
+import { thoughtKbHeirLine } from "../app/lib/kb-heir";
 import { questionPrediction, isOwnerAnswered, type QuestionRowIn, type St2Prediction } from "../app/lib/second-takeuchi-records";
 import { replyCompletionFrom, COMPLETION_WINDOW_DAYS } from "./lib/owner-model-metrics";
 import { examCacheRoot } from "./lib/llm-cassette";
@@ -138,6 +140,10 @@ async function main() {
   if (imp && !imp.ok) { console.error(`問いの予想の取り込み: 落ちた（${imp.errors.slice(0, 2).join("／")}）`); process.exitCode = 1; } // 晩の鎖の記録に「落ちた」と出す（続きの数えは回す）
   const qs = await fetchAllRows<QRow>((f, t) => sb.from("owner_questions").select("id, topic, status, answer, answered_at, owner_verdict, recommended, ai_verdict, options, ref_watch_turn_id, created_at, kb_id").order("id").range(f, t) as never, { label: "owner_questions（輪）" });
   let thoughts = await readThoughts(sb);
+  // 2027-01-02 作業員W1（#2235・統括役の頼み 3）: 考えの根拠の決め（kb_ids）は、読む時に退役の今の後継ぎへも読み替えて結ぶ（元の id は残す・app/lib/kb-heir.ts）。
+  //   読み替えた写しは結ぶ所（dry の取り込みの作り直し simulateAfter）だけに渡す。書く所（考えの新しい版・行き先）は元の kb_ids のまま。
+  //   書く晩は取り込み（importQuestionPredictions）が同じ読み替えで結ぶ。数は「切れた（後継ぎの無い退役）」だけが直す物
+  const kbHeir = await thoughtsWithKbHeir(sb, thoughts);
 
   // 3 竹内さん本人の番（本番の見張り・外れの層）
   const tree = await readMissLayerTree(sb);
@@ -154,7 +160,7 @@ async function main() {
     }
   }
   // 書いた後は読み直す・スイッチが off で書かなかった晩は前のまま（書いていない行を数えない）・dry は同じ関数で作り直した形
-  const after: PredRow[] = wantWrite ? (predictOn ? await readPreds(sb) : before) : simulateAfter(before, kept.rows, qs, thoughts);
+  const after: PredRow[] = wantWrite ? (predictOn ? await readPreds(sb) : before) : simulateAfter(before, kept.rows, qs, kbHeir.rows);
 
   // 採点の訳・自由文の一覧
   const qById = new Map(qs.map((q) => [q.id, q] as const));
@@ -269,7 +275,7 @@ async function main() {
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, JSON.stringify({
       day: mainDay, made_at: nowIso, write: wantWrite, predict_on: predictOn, window: { from: fromIso, to: toIso, all }, read: prod.read,
-      counts, unscored, questions: { n: qs.length, answered: answeredQ }, import: imp ? { ok: imp.ok, built: imp.built, written: imp.written, verdicts: imp.verdicts, kept_human: imp.keptHumanVerdict } : null,
+      counts, unscored, questions: { n: qs.length, answered: answeredQ }, kb_heir: kbHeir.stat ?? { error: kbHeir.error }, import: imp ? { ok: imp.ok, built: imp.built, written: imp.written, verdicts: imp.verdicts, kept_human: imp.keptHumanVerdict } : null,
       watch: { marks: prod.marks.length, rows: kept.rows.length, kept_human: kept.kept, written: watchWritten },
       free_text: { n: freeText.length, cost_line: freeTextCostLine(freeText.length), items: freeText },
       send_misses: sendLinks.map(({ r, l }) => ({ turn: r.target_ref.replace(/^turn:/, ""), layer: elOf(r).layer ?? null, link: l.link, candidates: l.candidates, type_key: elOf(r).type_key ?? null })),
@@ -285,6 +291,7 @@ async function main() {
     console.log(`json: ${out}`);
   }
   console.log(line);
+  console.log(`  ${thoughtKbHeirLine(kbHeir.stat, kbHeir.error)}`);
   for (const c of plan.write) console.log(`  書く${writeOn ? "" : "（dry）"}: ${c.row.id}（${c.act}・${c.from}・${c.row.status === "confirmed" ? "確か" : "仮"}${c.row.supersedes ? `・元 ${c.row.supersedes}` : ""}・効く外れ ${c.effects}）${c.note}`);
   for (const c of life.changes) console.log(`  行き先${writeOn ? "" : "（dry）"}: ${c.id} → ${c.to === "confirmed" ? "確か" : "退く"}（${c.reason}）`);
   for (const x of life.warns) console.log(`  ⚠ 確かの考えが2回続けて外れ: ${x.id}（${x.refs.join("・")}）＝統括役が読む`);
