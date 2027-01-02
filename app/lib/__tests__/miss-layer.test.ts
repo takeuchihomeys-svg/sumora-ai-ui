@@ -4,7 +4,7 @@
 //   竹内さんの言葉の字）を見る。壊れた印を止める自己点検（checkMissLayerMark）も当てる。
 import {
   missLayerOf, missLayerTally, missLayerQdRows, missLayerOwnedQdRows, missLayerLinesOf, missLayerOwnedBy, ownedDaysOf, checkMissLayerMark, controlVerdictOf,
-  missBreakKeyOf, missBreakJaOf, MISS_LAYER_ORDER, MISS_LAYER_JA, MISS_LAYER_OWNER, ELIMINATION_NEEDS, LINK_STAGE_JA, LINK_BREAK_JA, MISS_LAYER_TITLE_HEAD,
+  missBreakKeyOf, missBreakJaOf, MISS_LAYER_ORDER, MISS_LAYER_JA, MISS_LAYER_OWNER, ELIMINATION_NEEDS, LINK_STAGE_JA, LINK_BREAK_JA, MISS_LAYER_TITLE_HEAD, MISS_LAYER_OWNER_ITEMS, MISS_LAYER_OWNER_ITEM_IDS,
   type LayerFlag, type MissLayerInput, type MissLayerMark, type MissLayerId,
 } from "../miss-layer";
 
@@ -109,8 +109,22 @@ console.log("■ 台帳の行と持ち主・続いた朝");
     { id: 4, stage: "testing", owner: "作業員W1", title: "別の行", forecast_leaf: "miss_layer/station" },
   ];
   t("閉じた行・持ち主の無い行は数えない・層の鍵が題より先", missLayerOwnedBy(top, items)?.id === 4);
-  t("題の頭と層の名前で結ぶ", missLayerOwnedBy(top, items.filter((x) => x.id !== 4))?.id === 3);
+  // 2027-01-02 W1（統括役の頼み）: 題では結ばない（題を変えても持ち主は変わらない・題に層の字が入った別の行が黙って持ち主にならない）
+  t("題の頭と層の名前だけの行は持ち主にしない（題では決めない）", missLayerOwnedBy(top, items.filter((x) => x.id !== 4), []) === null);
   t("行が無ければ null", missLayerOwnedBy(top, items.filter((x) => x.id <= 2)) === null && missLayerOwnedBy(null, items) === null);
+  // 決め打ちの表（型 → 行の id）
+  const tree = { key: "miss_layer/tree/木:delivered", layer: "tree" as const };
+  const tbl = [{ key: tree.key, item: 2289 }, { key: "miss_layer/unknown", item: 2290 }];
+  const rows = [
+    { id: 2289, stage: "todo", owner: "作業員W1", title: `${MISS_LAYER_TITLE_HEAD} 木×届く`, forecast_leaf: null },
+    { id: 2290, stage: "building", owner: "作業員W1", title: `${MISS_LAYER_TITLE_HEAD} 試験の分からない 20番（木を読んでいない）`, forecast_leaf: null },
+  ];
+  t("表の鍵で持ち主が決まる", missLayerOwnedBy(tree, rows, tbl)?.id === 2289);
+  t("題を変えても持ち主は変わらない", missLayerOwnedBy(tree, rows.map((r) => ({ ...r, title: "題を全部書き換えた行" })), tbl)?.id === 2289);
+  t("表の行が閉じたら、題に「木」のある別の行（#2290 の形）に黙って移らず持ち主なし", missLayerOwnedBy(tree, rows.map((r) => (r.id === 2289 ? { ...r, stage: "done" } : r)), tbl) === null);
+  t("層だけの鍵も表で決まる（分からない → #2290）", missLayerOwnedBy({ key: "miss_layer/unknown", layer: "unknown" }, rows, tbl)?.id === 2290);
+  t("葉（forecast_leaf）は表より先", missLayerOwnedBy(tree, [...rows, { id: 7, stage: "todo", owner: "統括役", title: "x", forecast_leaf: tree.key }], tbl)?.id === 7);
+  t("既定の表: 鍵は重ならず・id は正の数・今の3つの型を持つ", new Set(MISS_LAYER_OWNER_ITEMS.map((x) => x.key)).size === MISS_LAYER_OWNER_ITEMS.length && MISS_LAYER_OWNER_ITEMS.every((x) => x.item > 0 && x.key.startsWith("miss_layer/")) && MISS_LAYER_OWNER_ITEM_IDS.length >= 3 && MISS_LAYER_OWNER_ITEMS.some((x) => x.key === "miss_layer/thinking/now_fulfillable:used"));
   const h = [{ day: "2026-12-31", value: 1 }, { day: "2026-12-30", value: 1 }, { day: "2026-12-29", value: 0 }, { day: "2026-12-28", value: 1 }];
   t("続いた朝: 今日＋前の2日（途中の 0 で切れる）＝3", ownedDaysOf("2027-01-01", true, h) === 3);
   t("今日が無ければ 0", ownedDaysOf("2027-01-01", false, h) === 0);

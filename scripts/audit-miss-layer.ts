@@ -15,7 +15,7 @@ import { replyCompletionFrom, COMPLETION_WINDOW_DAYS } from "./lib/owner-model-m
 import { examCacheRoot } from "./lib/llm-cassette";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import {
-  missLayerTally, missLayerLinesOf, missLayerQdRows, missLayerOwnedQdRows, missLayerOwnedBy, ownedDaysOf, checkMissLayerMark, MISS_LAYER_TITLE_HEAD,
+  missLayerTally, missLayerLinesOf, missLayerQdRows, missLayerOwnedQdRows, missLayerOwnedBy, ownedDaysOf, checkMissLayerMark, MISS_LAYER_TITLE_HEAD, MISS_LAYER_OWNER_ITEM_IDS,
   type LedgerItem, type MissLayerMark, type MissLayerQdRow, type MissLayerTally,
 } from "../app/lib/miss-layer";
 import { foundationGapLinesOf, foundationGapNightOf, foundationGapQdRow, missLayerGapTypesOf } from "../app/lib/foundation-gap";
@@ -90,8 +90,9 @@ async function main() {
 
   // ── 台帳の行・続いた朝 ──
   // 値の「:」は PostgREST の or の区切りの字なので、値を "" で囲む
+  // 2027-01-02 W1: 持ち主は葉か決め打ちの表の id で決める（題では決めない）＝表の行も id で引く
   const { data: items, error: itemsErr } = await fetchAllRowsResult<LedgerItem>((f, t) => sb.from("work_items").select("id, stage, owner, title, forecast_leaf")
-    .or(`title.like."${MISS_LAYER_TITLE_HEAD}%",forecast_leaf.like."miss_layer/%"`).order("id").range(f, t) as never, { max: 2_000, label: "work_items（外れの層の行）" });
+    .or(`title.like."${MISS_LAYER_TITLE_HEAD}%",forecast_leaf.like."miss_layer/%",id.in.(${MISS_LAYER_OWNER_ITEM_IDS.join(",") || "0"})`).order("id").range(f, t) as never, { max: 2_000, label: "work_items（外れの層の行）" });
   if (itemsErr) { console.error(`work_items: ${itemsErr.message}`); process.exitCode = 1; }
   const led = items ?? [];
   const ownP = missLayerOwnedBy(tp.breaks[0] ?? null, led);

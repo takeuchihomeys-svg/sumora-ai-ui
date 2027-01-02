@@ -160,4 +160,14 @@ t("judgeFlow を通すと、事実が無い時はまとめも ？（赤にしな
   const b = judgeFlow({ ...base, missLearn: F({ qd: [] }) }, rows).find((r) => r.id === "miss_learn_loop")!; assert.equal(b.state, "bad"); assert.ok(b.why.includes("①層を数える") && b.why.includes("②多い型に持ち主"));
 });
 
+// ── 案A の期限（統括役 01/02: 01/06（火）の朝の点検でまだ 0 なら案B） ──
+t("対: 期限の前は待ち・期限の朝（JST 01/06）からは「案B に切り替える」を赤の訳に出す・next に期限", () => {
+  const sh = { ...SHADOW_GREEN, oaRows2d: 0, candMarks: [{ name: "PREF_MAP_BRAIN", mark: "pref_map_material", onBucket: 3, offBucket: 0 }] };
+  assert.ok(!missLearnOaPairVerdict(F({ shadow: sh }), NOW).why.includes("案B"));
+  const at = Date.parse("2027-01-05T22:00:00Z"); // JST 01/06 07:00
+  const j = missLearnOaPairVerdict(F({ shadow: sh }), at); assert.equal(j.state, "bad"); assert.ok(j.why.includes("期限 01-06 を過ぎた＝案B に切り替える"));
+  assert.ok(missLearnOaPairVerdict(F({ shadow: { ...SHADOW_GREEN, oaRows2d: 3 } }), at).state === "ok"); // 行が来ていれば期限は関係ない
+  const oa = missLearnFlowRows().find((x) => x.id === "miss_learn_oa_pair")!; assert.ok(oa.next.startsWith("期限: 案A") && oa.next.includes("01/06（火）の朝") && oa.next.includes("案B"));
+});
+
 console.log(`miss-learn-loop ok ${ok}`);

@@ -31,6 +31,8 @@ export const MISS_LEARN_OA_DAYS = 2;
 /** 段の途中の表の行のうち、直しでなく道具のスイッチ（影・見張りの動かし方）は効きを測る物でないので外す */
 export const MISS_LEARN_TOOL_SWITCH_RE = /^(?:BRAIN_SHADOW_|ROLLOUT_|SHADOW_)/;
 export const MISS_LEARN_OA_SWITCH = "BRAIN_SHADOW_OPENAI_STAGE_UP";
+/** 2027-01-02 統括役の決め（bbe581308 の報告への答え）: 案A＝off の組の番を待つ。01/06（火）の朝の点検で provider=openai の行がまだ 0 なら案B（既定 off のスイッチで on の組の番も比べに入れる）に切り替える＝黙って待ち続けない */
+export const MISS_LEARN_OA_PLAN_B_AT = "2027-01-06";
 
 export type MissLearnQdRow = { metric: string; scope: string; day: string; value: number | null; n: number | null; atMs: number | null; detail: Record<string, unknown> | null };
 /** 段上げの候補（段の途中 ∩ 影の名簿で on）ごとの、直近2日の影の番のうち印の出た番: onBucket＝本番がもう on の組（影の候補から外れる）・offBucket＝off の組（対に回るはず） */
@@ -141,13 +143,14 @@ export function missLearnStageMeasureVerdict(f: MissLearnFacts | null | undefine
 }
 
 /** ⑦ の続き: BRAIN_SHADOW_OPENAI_STAGE_UP が on なのに直近2日に provider=openai の行が 0 なら赤（訳を分ける）。行があれば #2185 の朝の1行（作った・見送り）に任せる */
-export function missLearnOaPairVerdict(f: MissLearnFacts | null | undefined): FlowJudgement {
+export function missLearnOaPairVerdict(f: MissLearnFacts | null | undefined, nowMs?: number): FlowJudgement {
   if (f === undefined) return { state: "unknown", why: "段と影の表を集めていない" };
   if (!f || !f.shadow) return { state: "unknown", why: "段の表・影の名簿・影の行を読めなかった" };
   const s = f.shadow;
   if (!isOnStage(s.oaStage)) return { state: "ok", why: `${MISS_LEARN_OA_SWITCH} は ${s.oaStage ?? "表に無い"}（off＝見ない）` };
   if (s.oaRows2d > 0) return { state: "ok", why: `OpenAI の対の行 ${s.oaRows2d}（直近${MISS_LEARN_OA_DAYS}日・作った／見送りの数は #2185 の朝の1行「影の比べ OpenAI の対」が見る）` };
-  const head = `${MISS_LEARN_OA_SWITCH}=${s.oaStage} なのに直近${MISS_LEARN_OA_DAYS}日の provider=openai の行 0`;
+  const due = nowMs != null && new Date(nowMs + 9 * H).toISOString().slice(0, 10) >= MISS_LEARN_OA_PLAN_B_AT;
+  const head = `${MISS_LEARN_OA_SWITCH}=${s.oaStage} なのに直近${MISS_LEARN_OA_DAYS}日の provider=openai の行 0${due ? `・期限 ${MISS_LEARN_OA_PLAN_B_AT.slice(5)} を過ぎた＝案B に切り替える（統括役）` : ""}`;
   if (s.rows2d === 0) return { state: "bad", why: `${head}・訳: 影の番そのものが ${MISS_LEARN_OA_DAYS}日 0（影が回っていない＝対も作れない）` };
   const mids = s.midStage.filter((m) => isMidStage(m.stage) && !MISS_LEARN_TOOL_SWITCH_RE.test(m.name));
   if (!s.candMarks.length) return { state: "bad", why: `${head}・訳: 対に回す候補が無い（段の途中 ${mids.length}本のうち影の名簿 shadow_targets に on で入っている物 0）` };
@@ -158,7 +161,7 @@ export function missLearnOaPairVerdict(f: MissLearnFacts | null | undefined): Fl
   return { state: "bad", why: `${head}・訳: 候補と印はあるのに対が 0（off の組で印の出た番 ${off}）｜${cand}` };
 }
 
-const OA_NEXT = "訳で分ける。影の番 0: shadow_brain_runs の一番新しい行と本番のログ tag brain-shadow（DeepSeek の残高 402・1日の上限 daily_cap）を見る。候補が無い: 段の途中のスイッチを shadow_targets に target_mark 付きで足す（統括役）。印が来ない: 候補の印が下見で立つか audit-switch-marks で確かめる。全部 on の組: off の組の番を待つか、OpenAI の対だけ on の組も比べに入れるかを統括役が決める。対が 0: get_runtime_logs で tag brain-shadow の oa（oa_halted・oa_daily_cap）と brain-shadow:oa-halted を読む（作業員W1・#2185）";
+const OA_NEXT = `期限: 案A（off の組の番を待つ）は ${MISS_LEARN_OA_PLAN_B_AT.slice(5).replace("-", "/")}（火）の朝まで・その朝の点検でまだ 0 なら案B（既定 off のスイッチで on の組の番も比べに入れる・統括役の決め 01/02）。訳で分ける。影の番 0: shadow_brain_runs の一番新しい行と本番のログ tag brain-shadow（DeepSeek の残高 402・1日の上限 daily_cap）を見る。候補が無い: 段の途中のスイッチを shadow_targets に target_mark 付きで足す（統括役）。印が来ない: 候補の印が下見で立つか audit-switch-marks で確かめる。全部 on の組: off の組の番を待つか、OpenAI の対だけ on の組も比べに入れるかを統括役が決める。対が 0: get_runtime_logs で tag brain-shadow の oa（oa_halted・oa_daily_cap）と brain-shadow:oa-halted を読む（作業員W1・#2185）`;
 
 /** 流れの点検の行（improve-flow-bottlenecks.ts の IMPROVE_FLOW_BOTTLENECKS に ...missLearnFlowRows() で入る） */
 export function missLearnFlowRows(): FlowRow[] {
@@ -199,7 +202,7 @@ export function missLearnFlowRows(): FlowRow[] {
       next: OA_NEXT,
       kb: ["599027c6", "1986c79e"],
       ledgerItem: 2185,
-      judge: (f) => missLearnOaPairVerdict(f.missLearn),
+      judge: (f) => missLearnOaPairVerdict(f.missLearn, f.nowMs),
     },
     {
       id: "miss_learn_loop",
