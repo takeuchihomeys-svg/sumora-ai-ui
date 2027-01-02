@@ -226,16 +226,32 @@ const LEDGER_DONE: ReadonlySet<string> = new Set(["done", "dropped"]);
 /** 外れの層の台帳の行の題の頭（work-items.ts --add で足す行はこの頭で始める） */
 export const MISS_LAYER_TITLE_HEAD = "外れの層:";
 /**
- * 一番多い切れ目に台帳の行と持ち主があるか（純関数）: 閉じていない行で、forecast_leaf が切れ目の鍵か層の鍵（miss_layer/<層>）、
- *   または題が「外れの層:」で始まり層の名前を含む行。持ち主の無い行は数えない
+ * 型（切れ目の鍵 missBreakKeyOf・層だけの鍵 miss_layer/<層>）→ 持ち主の台帳の行（決め打ちの表）。
+ * 2027-01-02 作業員W1（統括役の頼み・#2293 の続き）: 題の一致で持ち主を決めると、題に層の名の字（「木」など）が入った別の行が、本当の行が閉じた時に
+ *   黙って持ち主になる（#2290「試験の分からない 20番」の題に「木」→ #2289 を閉じると木の型の持ち主になる形）。題を変えても持ち主が変わらないよう、
+ *   持ち主は forecast_leaf（DB の列）かこの表の id だけで決める。新しい型に行を作ったら、ここに1行足す（足さない型は持ち主なし＝② の赤で出る）
  */
-export function missLayerOwnedBy(top: Pick<BreakCount, "key" | "layer"> | null, items: readonly LedgerItem[]): LedgerItem | null {
+export const MISS_LAYER_OWNER_ITEMS: ReadonlyArray<{ key: string; item: number; note: string }> = [
+  { key: "miss_layer/tree/木:delivered", item: 2289, note: "本番の外れ 9番・木×届く（01/02）" },
+  { key: "miss_layer/unknown", item: 2290, note: "試験の分からない 20番（01/02）" },
+  { key: "miss_layer/thinking/now_fulfillable:used", item: 2291, note: "試験の外れ 12番・考え方・今果たせる約束×使う（01/02）" },
+];
+/** 表の行の id（audit-miss-layer が台帳を読む時に題・葉の条件と一緒に id でも引く） */
+export const MISS_LAYER_OWNER_ITEM_IDS: ReadonlyArray<number> = [...new Set(MISS_LAYER_OWNER_ITEMS.map((x) => x.item))];
+/**
+ * 一番多い切れ目に台帳の行と持ち主があるか（純関数）: 閉じていない・持ち主のある行で、次の順の最初の1つ。
+ *   ① forecast_leaf が切れ目の鍵 → ② 表で切れ目の鍵の行 → ③ forecast_leaf が層の鍵（miss_layer/<層>）→ ④ 表で層の鍵の行。
+ *   題では決めない（2027-01-02 から・上の表の注）。表の行が閉じていれば、その鍵は持ち主なし（別の行に黙って移らない）
+ */
+export function missLayerOwnedBy(top: Pick<BreakCount, "key" | "layer"> | null, items: readonly LedgerItem[], table: ReadonlyArray<{ key: string; item: number }> = MISS_LAYER_OWNER_ITEMS): LedgerItem | null {
   if (!top) return null;
   const layerKey = `miss_layer/${top.layer}`;
   const live = items.filter((it) => !LEDGER_DONE.has(it.stage) && !!String(it.owner ?? "").trim());
+  const byTable = (k: string) => { const e = table.find((x) => x.key === k); return e ? live.find((it) => it.id === e.item) : undefined; };
   return live.find((it) => it.forecast_leaf === top.key)
+    ?? byTable(top.key)
     ?? live.find((it) => it.forecast_leaf === layerKey)
-    ?? live.find((it) => String(it.title ?? "").startsWith(MISS_LAYER_TITLE_HEAD) && String(it.title ?? "").includes(MISS_LAYER_JA[top.layer]))
+    ?? byTable(layerKey)
     ?? null;
 }
 /** 続いた朝の数（純関数）: 今日の値＋前の日々の値（day → 1/0）で、今日から切れずに 1 が続いた日数 */
@@ -295,7 +311,7 @@ export function missLayerLinesOf(t: MissLayerTally, o: { label: string; owned?: 
   const top = t.breaks[0] ?? null;
   if (top) {
     const own = MISS_LAYER_OWNER[top.layer];
-    lines.push(`    一番多い所: ${MISS_LAYER_JA[top.layer]}・${LINK_BREAK_JA} ${missBreakJaOf(top.brk)}（${top.n}番）→ ${o.owned ? `#${o.owned.id}（${o.owned.owner}）` : `台帳の行が無い（持ち主の案 ${own.pillar}・${own.owner}・work-items.ts --add で「${MISS_LAYER_TITLE_HEAD} ${MISS_LAYER_JA[top.layer]}」の行）`}`);
+    lines.push(`    一番多い所: ${MISS_LAYER_JA[top.layer]}・${LINK_BREAK_JA} ${missBreakJaOf(top.brk)}（${top.n}番）→ ${o.owned ? `#${o.owned.id}（${o.owned.owner}）` : `台帳の行が無い（持ち主の案 ${own.pillar}・${own.owner}・work-items.ts --add で「${MISS_LAYER_TITLE_HEAD} ${MISS_LAYER_JA[top.layer]}」の行を作り、miss-layer.ts の MISS_LAYER_OWNER_ITEMS に「${top.key} → 行の id」を1行）`}`);
     const rest = t.breaks.slice(1, 4);
     if (rest.length) lines.push(`    次に多い: ${rest.map((b) => `${MISS_LAYER_JA[b.layer]}・${missBreakJaOf(b.brk)} ${b.n}`).join("／")}`);
   }
