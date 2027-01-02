@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { weakestFromQdRows, runsHittingWeakest, missExamCandidate } from "../app/lib/search-miss-daily";
 import { loadMissDay } from "../app/lib/search-miss-daily-server";
+import { withoutThinDay } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255 の次）: 材料の足りない日の行（_thin）は外す
 import { examCacheRoot } from "./lib/llm-cassette";
 
 const argv = process.argv.slice(2);
@@ -23,7 +24,7 @@ async function main() {
   q = DAY ? q.eq("day", DAY) : q.order("day", { ascending: false });
   const { data: qd, error } = await q.limit(30);
   if (error) throw new Error(`quality_daily: ${error.message}`);
-  const w = weakestFromQdRows((qd ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>, SITE);
+  const w = weakestFromQdRows(withoutThinDay((qd ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>).rows, SITE);
   if (!w) { console.log(`一番弱い外れの行が無い（${DAY || "最新"}・${SITE}）。SEARCH_MISS_DAILY の cron が書いた後に回す`); return; }
   console.log(`一番弱い外れ: ${w.day} ${w.site} 型=${w.kind} 項目=${w.item} ${w.n}回／判定${w.judged ?? "?"}回`);
   const { runs, customers } = await loadMissDay(sb, w.day);

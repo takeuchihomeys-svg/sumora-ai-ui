@@ -28,6 +28,13 @@ export function estimatePropertyMatchOf(pm: { day?: string; prodMixups?: Record<
   const n = (e.match ?? 0) + (e.miss ?? 0); if (!n) return null;
   return { value: Math.round(((e.match ?? 0) / n) * 1000) / 10, n };
 }
+/** 2027-01-02 作業員W2（#2255 の次）: 材料の足りない日の1行（estimate:_thin）の材料の数（純）。今日の物件の地図に本番の照らし（prodMixups）があり、
+ *  見積書の照らしが0番（押下が無い）の日だけ 0。地図が無い・古い・本番の照らしが無い・照らしがある（estimate:property_match を書く）日は null＝書かない */
+export function estimateThinInputOf(pm: { day?: string; prodMixups?: Record<string, { match?: number; miss?: number }> } | null | undefined, day: string): number | null {
+  if (!pm || pm.day !== day || !pm.prodMixups) return null;
+  const e = pm.prodMixups.estimate_sheet;
+  return (e ? (e.match ?? 0) + (e.miss ?? 0) : 0) === 0 ? 0 : null;
+}
 /** 2026-12-02 #6 物件出し pickup:chosen_rate（上がると良い・竹内さんの答え 12/02「内覧が決まった段から」）＝送った物件の葉のうち、内覧が決まった段まで進んだ割合（募集終了は除く）。物件の地図の段の数（byStage）から */
 export function pickupChosenRateOf(byStage: Record<string, number> | null | undefined): { value: number; n: number } | null {
   if (!byStage) return null;

@@ -7,6 +7,7 @@
 //           scripts/search-miss-daily.ts（手で・既定は書かない）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildMissDaily, missDailyRows, type MissDaily, type MissRun } from "./search-miss-daily";
+import { thinDayRowsFor, withoutThinDay, THIN_DAY_FAMILIES } from "./quality-thin-day"; // 2027-01-02 作業員W2（#2255 の次）: 検索0回の日は <族>:_thin の1行・読む時は外す
 
 export const SEARCH_MISS_DAILY = "SEARCH_MISS_DAILY";
 /** 1日に読む検索の回の上限（本番は1日 20〜60回） */
@@ -39,7 +40,11 @@ export async function loadMissDay(sb: SupabaseClient, day: string): Promise<{ ru
 }
 
 export async function writeMissDaily(sb: SupabaseClient, day: string, days: ReadonlyArray<MissDaily>, source: string): Promise<number> {
-  const payload = days.flatMap((d) => missDailyRows(d)).map((r) => ({ day, metric: r.metric, scope: "all", value: r.value, n: r.n, source, detail: r.detail }));
+  const real = days.flatMap((d) => missDailyRows(d)).map((r) => ({ day, metric: r.metric, scope: "all", value: r.value, n: r.n, source, detail: r.detail }));
+  // 2027-01-02 作業員W2（#2255 の次）: 前の日の検索が0回（days が空）の日は1行も書かず、流れの点検が止まった書き手と見分けられなかった（条件つきの表に手で足していた）。
+  //   書く行の無い族に <族>:_thin の1行（value は null・n＝検索の回・app/lib/quality-thin-day.ts）。本物の行の形は前のまま
+  const thin = thinDayRowsFor({ families: ["pro_search_miss", "pro_search_miss_weakest"], rows: real, day, source, inputN: days.find((d) => d.site === "all")?.runs ?? 0, min: 1, why: THIN_DAY_FAMILIES.pro_search_miss.why });
+  const payload = [...real, ...thin];
   if (!payload.length) return 0;
   const { error } = await sb.from("quality_daily").upsert(payload, { onConflict: "day,metric,scope" });
   if (error) throw new Error(`quality_daily: ${error.message}`);
@@ -96,7 +101,7 @@ export async function withSearchMissEvidence<T extends AdvLike>(adv: T, opts: { 
       const since = jstDay(Date.now() - 3 * 86400e3);
       const { data, error } = await supabase.from("quality_daily").select("day, metric, value, n, detail").like("metric", "pro_search_miss_weakest:%").eq("scope", "all").gte("day", since).limit(30);
       if (error) throw new Error(error.message);
-      return (data ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>;
+      return withoutThinDay((data ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>).rows; // 材料の足りない日の行（_thin）は外す（#2255 の次）
     });
     let timer: ReturnType<typeof setTimeout> | null = null;
     const rows = await Promise.race([load(), new Promise<null>((r) => { timer = setTimeout(() => r(null), opts.timeoutMs ?? 3000); })]).finally(() => { if (timer) clearTimeout(timer); });

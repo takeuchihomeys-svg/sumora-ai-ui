@@ -1248,7 +1248,7 @@ async function main() {
     try {
       const { data: qm } = await sb.from("quality_daily").select("day, metric, value, n, detail").like("metric", "pro_search_miss_weakest:%").eq("scope", "all").gte("day", jstDay(now - 3 * 86_400_000)).limit(50);
       const { missWeakestMorningLine } = await import("../app/lib/search-miss-daily");
-      const mw = missWeakestMorningLine((qm ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>);
+      const mw = missWeakestMorningLine(withoutThinDay((qm ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>).rows); // 材料の足りない日の行（_thin）は外す（#2255 の次）
       if (mw.line) { lines.push(mw.line); growthFix.push(...mw.fixes); }
     } catch { /* 記録だけ・読めなければ出さない */ }
   }
