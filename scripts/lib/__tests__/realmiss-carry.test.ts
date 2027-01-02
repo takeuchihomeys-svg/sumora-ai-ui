@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CARRY_AGAIN_NIGHTS, CARRY_MAT_MISS_WHY, CARRY_NET_STOP_WHY, CARRY_STAGE_DIFF_WHY, CARRY_SWITCH, CARRY_UNCOMPARABLE_MOVE, carryLine, carryOf, carryOn, lostWhyOf, type CarryPair, type CarryRec } from "../realmiss-carry";
+import { CARRY_AGAIN_NIGHTS, CARRY_MAT_MISS_WHY, CARRY_NET_STOP_WHY, CARRY_STAGE_DIFF_WHY, CARRY_SWITCH, CARRY_UNCOMPARABLE_MOVE, carryLine, carryOf, carryOn, carryOutcomeLines, carryOutcomeOf, lostWhyOf, type CarryPair, type CarryRec } from "../realmiss-carry";
 import { MAT_MISS_WHY, NET_STOP_WHY, STAGE_DIFF_WHY, uncomparableOf } from "../realmiss-compare";
 import { PLAN_FIT_SWITCH, planFitOn, planLines, planNight, type NightPlan, type PlanProblem } from "../realmiss-plan";
 
@@ -154,5 +154,58 @@ t("つなぎ: 係の組み方は fitCap を付け、前の晩の上限で次の�
 t("壊す試し: fitCap を外すと落ちる", !wiredFit(run.replace("planNight({ problems, carry, fitCap: planFitOn(), capUsd: a.capUsd,", "planNight({ problems, carry, capUsd: a.capUsd,")));
 t("壊す試し: 上限で次の晩へ回した問を渡さないと落ちる", !wiredFit(run.replace("capDeferred: (prev.capDeferred ?? []).map((x) => x.id)", "capDeferred: []")));
 t("壊す試し（持ち越し）: 上限で次の晩へ回した問を読まないと持ち越しに入らない", !carryOf({ night: "2027-01-02", planned: [], pairs: [], tonight: new Set(problems.map((p) => p.id)) }).ids.length);
+
+// ─── 2027-01-02 W2（#2297・統括役 01/02 12時台）: 持ち越しの結果（持ち越した問のうち今夜比べた数・訳ごと・今夜も消えた問の id と訳） ───
+{
+  // 前の晩（01/01）: q1 材料・q4 網・q5 結果なし・q6 数えられる回なし・q8 上限・q9 結果なし を持ち越した（q4 は 12/31 からの2晩目）
+  const prevPairs: CarryPair[] = [
+    { id: "q1", move: U, why: `${MAT_MISS_WHY}（main だけ）`, main: R, on: R },
+    { id: "q4", move: U, why: `${NET_STOP_WHY}（両方）`, main: R, on: R },
+    { id: "q5", move: U, main: R, on: null },
+    { id: "q6", move: U, main: R, on: R },
+    { id: "q8", move: U, main: R, on: null },
+  ];
+  const all = new Set(["q1", "q2", "q4", "q5", "q6", "q8", "q9"]);
+  const cIn = carryOf({ night: "2027-01-01", planned: ["q1", "q4", "q5", "q6", "q8", "q9"], pairs: prevPairs, tonight: all, capIds: { on: new Set(["q8"]) }, prev: { ids: ["q4"], streak: { q4: 1 } } });
+  t("持ち越しの結果の前提: 前の晩の持ち越しの訳と続けた晩", cIn.ids.join() === "q1,q4,q5,q6,q8,q9" && cIn.whyOf.q8 === "上限" && cIn.streak.q4 === 2 && cIn.streak.q1 === 1);
+  // 今夜（01/02）: q1 比べた・q4 また網・q5 段の違い・q6 比べた（動き）・q8 は組み方の上限で次の晩へ・q9 は流していない（capDeferred に無い）
+  const tonightPlanned = ["q1", "q2", "q4", "q5", "q6"];
+  const tonightPairs: CarryPair[] = [
+    { id: "q1", move: "同じ", main: R, on: R },
+    { id: "q2", move: "良くなった", main: R, on: R },
+    { id: "q4", move: U, why: `${NET_STOP_WHY}（両方）`, main: R, on: R },
+    { id: "q5", move: U, why: `${STAGE_DIFF_WHY}（main は下書きなし）`, main: R, on: R },
+    { id: "q6", move: "悪くなった", main: R, on: R },
+  ];
+  const o = carryOutcomeOf({ carry: cIn, planned: tonightPlanned, pairs: tonightPairs, capDeferred: ["q8"] })!;
+  t("持ち越しの結果: 持ち越した 6・流した 4・比べた 2・段の違い 1・流していない 2", o.n === 6 && o.ran === 4 && o.compared === 2 && o.stage === 1 && o.notRun === 2 && o.from === "2027-01-01");
+  t("持ち越しの結果: 前の晩の訳ごとの 比べた/持ち越した", JSON.stringify(o.byWhy) === JSON.stringify({ 材料: { n: 1, compared: 1 }, 網: { n: 1, compared: 0 }, 結果なし: { n: 2, compared: 0 }, 数えられる回なし: { n: 1, compared: 1 }, 上限: { n: 1, compared: 0 } }));
+  t("持ち越しの結果: 今夜も消えた問の今夜の訳（上限で次の晩へは capDeferred・capDeferred に無い流していない問は結果なし＝隠さない）", JSON.stringify(o.lostByWhy) === JSON.stringify({ 網: 1, 上限で次の晩へ: 1, 結果なし: 1 }));
+  t("持ち越しの結果: 続けて消えた問は id・前の晩の訳・今夜の訳・晩数（多い順・同じ晩数は持ち越しの順）", JSON.stringify(o.again) === JSON.stringify([{ id: "q4", prevWhy: "網", why: "網", nights: 3 }, { id: "q8", prevWhy: "上限", why: "上限で次の晩へ", nights: 2 }, { id: "q9", prevWhy: "結果なし", why: "結果なし", nights: 2 }]));
+  // 次の晩の持ち越しと同じ数え（続けた晩・持ち越す問）＝朝の1行と次の晩の組み方が食い違わない
+  const cNext = carryOf({ night: "2027-01-02", planned: tonightPlanned, pairs: tonightPairs, tonight: all, prev: cIn, capDeferred: ["q8"] });
+  //   q9（持ち越したのに組み方に無く capDeferred にも無い）は planNight では起きない形（持ち越しは各部の先頭か capDeferred＝上の「入る分だけ・残りは次の晩へ」の試験）。結果の側は「結果なし」で見せ、次の晩の持ち越しは組み方の問だけ読む
+  const againRun = o.again.filter((a) => a.id !== "q9");
+  t("持ち越しの結果と次の晩の持ち越しが同じ問・同じ晩数（段の違いは次も持ち越さない）", cNext.ids.filter((id) => cIn.ids.includes(id)).sort().join() === againRun.map((a) => a.id).sort().join() && againRun.every((a) => cNext.streak[a.id] === a.nights) && !cNext.ids.includes("q5") && againRun.length === 2);
+  const ls = carryOutcomeLines(o);
+  t("持ち越しの結果の字: 頭の1行", ls.length === 2 && ls[0] === "持ち越しの結果（#2297）: 前の晩 01/01 から持ち越した 6問（今夜流した 4・流していない 2）のうち比べた 2（前の晩の訳ごとに 比べた/持ち越した: 材料 1/1・網 0/1・上限 0/1・結果なし 0/2・数えられる回なし 1/1）・段の違い 1（わざと比べない）・今夜も消えた 3（網 1・上限で次の晩へ 1・結果なし 1）");
+  t("持ち越しの結果の字: 続けて消えた問の id の1行", ls[1] === `⚠ ${CARRY_AGAIN_NIGHTS}晩以上続けて消えた 3問（一番長い 3晩）: q4（網→網・3晩）、q8（上限→上限で次の晩へ・2晩）、q9（結果なし→結果なし・2晩）`);
+  t("持ち越しの結果の字: k を越えた id はファイルへ", carryOutcomeLines(o, 1)[1].endsWith("q4（網→網・3晩） ほか 2（比べのファイルの carryOutcome.again）"));
+  t("持ち越しの結果: 持ち越しの無い晩（前の版・off）は null・字も無い", carryOutcomeOf({ carry: null, planned: [], pairs: [] }) === null && carryOutcomeLines(null).length === 0);
+  const z = carryOutcomeOf({ carry: { from: "2027-01-01", ids: [], whyOf: {}, streak: {} }, planned: tonightPlanned, pairs: tonightPairs })!;
+  t("持ち越しの結果: 持ち越し 0 も 0 を見せる", z.n === 0 && carryOutcomeLines(z).length === 1 && carryOutcomeLines(z)[0].includes("持ち越した 0問（今夜流した 0）のうち比べた 0（前の晩の訳ごとに 比べた/持ち越した: 0）・今夜も消えた 0"));
+  t("持ち越しの結果: 今夜の上限の回で結果の行が無い問は「上限」（次の晩の持ち越しと同じ lostWhyOf）", carryOutcomeOf({ carry: cIn, planned: ["q1"], pairs: [{ id: "q1", move: U, main: R, on: null }], capIds: { on: new Set(["q1"]) } })!.again.find((x) => x.id === "q1")?.why === "上限");
+  // 壊す試し: capDeferred を渡さないと上限で次の晩へ回した問が「結果なし」に数わる（訳が変わる）
+  t("壊す試し: capDeferred を渡さないと上限の訳が消える", carryOutcomeOf({ carry: cIn, planned: tonightPlanned, pairs: tonightPairs })!.lostByWhy["上限で次の晩へ"] === undefined);
+  // つなぎ（置き所）: 比べの口で表の全部を比べた時に数え、1行を出し、比べのファイルと晩の控えに残す・上限は持ち越しと同じ口（capIdsOfLabel）
+  const cap = run.slice(run.indexOf("function compareAndPrint("), run.indexOf("\n}\n", run.indexOf("function compareAndPrint(")));
+  const wiredOut = (src: string) => src.includes("if (!only) {") && src.includes("carryOut = carryOutcomeOf({ carry: plan?.carry ?? null, planned: ran.size ? [...ran] : table.map((t) => t.id), pairs: rep.pairs, capIds: { main: capIdsOfLabel(mainLabel), on: capIdsOfLabel(onLabel) }, capDeferred: (plan?.capDeferred ?? []).map((x) => x.id) })")
+    && src.includes("for (const l of carryOutcomeLines(carryOut)) console.log(") && src.includes("...(carryOut ? { carryOutcome: carryOut } : {})") && src.includes("nstd, lostRec, nightCarryOf(carryOut))")
+    && src.indexOf("carryOut = carryOutcomeOf(") < src.indexOf("writeFileSync(compareFile(onLabel)") && src.indexOf("writeFileSync(compareFile(onLabel)") < src.indexOf("nightCarryOf(carryOut)");
+  t("つなぎ: 比べの口が持ち越しの結果を数えて1行・比べのファイル・晩の控えに残す", wiredOut(cap));
+  t("壊す試し: 今夜の capDeferred を渡さないと落ちる", !wiredOut(cap.replace("capDeferred: (plan?.capDeferred ?? []).map((x) => x.id) })", "capDeferred: [] })")));
+  t("壊す試し: 比べのファイルに残さないと落ちる", !wiredOut(cap.replace("...(carryOut ? { carryOutcome: carryOut } : {})", "")));
+  t("つなぎ: 上限の問は持ち越しと持ち越しの結果で同じ口（capIdsOfLabel）", /capIds: \{ main: capIdsOfLabel\(labels\.main\), on: capIdsOfLabel\(labels\.on\) \}/.test(run) && /\nfunction capIdsOfLabel\(label: string\): Set<string> \{/.test(run) && !/const capIdsOf = /.test(run));
+}
 
 console.log(`realmiss-carry ok ${n}`);
