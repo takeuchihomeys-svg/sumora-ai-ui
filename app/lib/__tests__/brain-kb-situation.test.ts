@@ -2,7 +2,7 @@
 // 実行: npx tsx app/lib/__tests__/brain-kb-situation.test.ts（自己完結ハーネス。全 PASS で exit 0）
 import {
   priorityKbSituationOn, triggersOf, knowerOf, qualifiersOf, turnSituationOf, matchOne, matchKbSituations, normalizeKbSituation, refineKbSituation, customerParts, factTopicsOf, ackForm,
-  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, forwardStageOk, FORWARD_STAGE, childBodyOf, PARENT_REF_RE, imageCountsAsPropertyShare, stageOfStatus, type KbSituation, type TurnSituation,
+  TRIGGER_KEYS, QUALIFIER_KEYS, SENT_KEYS, STAGES, holdAsk, isAckLoose, spokenTriggerOf, forwardStageOk, FORWARD_STAGE, childBodyOf, PARENT_REF_RE, imageCountsAsPropertyShare, stageOfStatus, type KbSituation, type TurnSituation,
 } from "../brain-kb-situation";
 import { pickPulledRows, SIT_MATCH } from "../brain-priority-server";
 import { renderPulledBlock, sitTitleOf, SIT_TITLE_MAX } from "../brain-priority";
@@ -312,6 +312,60 @@ ok("ec545624 は申込状況の問い（空き）・段を決めない", !!ec54 
     ["ライフラインの問い", { text: "ガスはプロパンガスですか？", propertiesSent: 3, status: "proposing" }, "567b219d"],
     ["申込はどれくらい前から", { text: "申込は入居のどれくらい前からできますか？", propertiesSent: 3, status: "proposing" }, "d26c69ee"],
   ] as const) ok(`決めを生んだ番に届く: ${name} → ${kb}`, hitIds(f as never).includes(kb), J2(hitIds(f as never)));
+}
+// 2027-01-02 統括役（台帳 #2291・外れ12問の根＝決めはあるのに番の読みが外れて届いていない）
+{
+  const T = (s: string, f: Parameters<typeof triggersOf>[1] = {}) => triggersOf(s, f), J = JSON.stringify;
+  // 語の型に足した物
+  ok("空きが出たかの問い → 空き", T("ここってまた出てきたんですけど空きでたんですか？").includes("availability"));
+  ok("床の色の問い → 中身", J(T("402号室がフローリング白系ですか")) === J(["property_fact"]), J(T("402号室がフローリング白系ですか")));
+  ok("送った部屋の駐車場の頼み → 中身", T("承知しました\nこちらのマンションで、駐車場ひとつ借りたいです").includes("property_fact"));
+  ok("契約の条件（クリーニング代）の問い → 送った見積の確かめ＋中身", has(T("クリーニング代は記載がないように思えたのですが、別途かかることはありますか？", { estimateSent: true }), "cost_confirm_sent", "property_fact"));
+  // どれにも当たらなかった番（話し言葉）
+  for (const [s, want] of [
+    ["やっぱ2LDKまで広げると予算超えちゃいますかね？", "conditions"], ["出してもらったとこ申し訳ないんですけど他でお願いしたいです😭", "conditions"], ["別のところでお願いしたいです", "conditions"],
+    ["今里は範囲に入れてなくて、なるべく布施〜八戸ノ里辺りでお願いしたいです！", "conditions"], ["職場が本町なのでアクセスしやすいところがいいです", "conditions"], ["できればカウンターキッチンだと嬉しいんです。", "conditions"],
+    ["すみません💦 予算オーバーです", "conditions"], ["4人です！", "conditions"], ["大阪府内", "conditions"],
+    ["お手数ですがお願いします", "ack_thanks"], ["お世話になっております。\n本日は本当にありがとうございました！\n即決できず申し訳ありませんでした。\n宜しくお願い致します！", "ack_thanks"], ["アーバンかしこまりました！", "ack_thanks"],
+    ["すみません。もう決まりました。ありがとうございました。", "decline"], ["こっちのマンションにしようと思います！", "apply_intent"], ["ここいきたいです！", "viewing_request"],
+    ["めちゃくちゃ安いですね！", "interest"], ["できればすぐにでも入居したいのでその予定で考えていただければ助かります", "move_in_state"], ["物件No.113", "property_share"],
+    ["そーなるとここ無くなるかもですよね💦", "availability"], ["ただ家賃もう少し下がったりしないですよね", "discount_request"],
+  ] as const) ok(`話し言葉: 「${s.slice(0, 18)}」→ ${want}`, T(s).includes(want), J(T(s)));
+  ok("お礼＋あとで見ます → あとで見ます＋お礼", has(T("ありがとうございます！！\n確認させていただきます！"), "considering", "ack_thanks"), J(T("ありがとうございます！！\n確認させていただきます！")));
+  ok("あとで見ますだけで、ほかの中身がある番はお礼にしない", !T("仕事終わりにゆっくり拝見して、気になる部屋の番号をお送りします").includes("ack_thanks"));
+  // 入れない物（分かれ道を広げすぎない）
+  ok("頼みの中身がある了承はお礼にしない", !isAckLoose("承知しました！時間的に厳しそうなので、写真またお願いします") && !isAckLoose("お手数ですが確認していただけますか？") && !isAckLoose(""));
+  ok("問いの番は、はっきりした形だけ（「駅から遠いですか？」を条件にしない）", spokenTriggerOf("駅から遠いですか？", true) === null && spokenTriggerOf("駅から遠いところは嫌です", false) === "conditions");
+  ok("前から当たっていた番は変わらない", J(T("初期費用いくらですか？")) === J(["cost_request"]) && J(T("角部屋はもう空いてないですか？")) === J(["availability", "conditions"]) && J(T("ありがとうございます！")) === J(["ack_thanks"]));
+  // SNS の初回（決め b13a287b）: 初回で「〇〇の物件の詳細送って」だけ
+  const q = (first: boolean) => qualifiersOf("難波の物件の詳細送って下さい。", ["conditions"], { firstContact: first });
+  ok("SNS の初回は SNS の語が無くても分かる・やり取りの途中は付けない", q(true).includes("sns_origin") && !q(false).includes("sns_origin"), J([q(true), q(false)]));
+  // 答えを知っている人: 審査の相談は番の文だけでは決めつけない
+  const none = { estimate_sent: false, properties_sent: false, viewing_booked: false, promise_open: false, applied: false } as Parameters<typeof knowerOf>[1];
+  ok("審査の相談は誰が知っているか決めつけない・空きと中身はスタッフのまま", knowerOf("screening_concern", none) === null && knowerOf("availability", none) === "staff" && knowerOf("property_fact", none) === "staff");
+  // 決めを生んだ番と同じ形の番に、その決めが引かれる
+  const all = new Map(((sitsJson as { items?: unknown[] }).items ?? []).map((s) => { const r = s as { id: string }; return [r.id, normalizeKbSituation(r.id, r)!] as const; }));
+  const ids = (f: Parameters<typeof turnSituationOf>[0]) => matchKbSituations([...all.values()], turnSituationOf(f), 3, SIT_MATCH).map((m) => m.id.slice(0, 8));
+  for (const [name, f, kb] of [
+    ["床の色の問い", { text: "402号室がフローリング白系ですか", propertiesSent: 3, estimateSent: true, status: "proposing" }, "0a644df5"],
+    ["駐車場の頼み", { text: "こちらのマンションで、駐車場ひとつ借りたいです", propertiesSent: 3, estimateSent: true, status: "proposing" }, "0a644df5"],
+    ["SNS の初回", { text: "難波の物件の詳細送って下さい。", firstContact: true }, "b13a287b"],
+    ["まだ何も送っていない番の審査の相談", { text: "ブラックなど審査は通らないですか", status: "hearing" }, "633b5aa4"],
+    ["送った後の審査の相談", { text: "ちなみにここの物件が審査厳しいって聞いたんですけど、やっぱり審査難しいんですかね", propertiesSent: 3, status: "proposing" }, "1a1cc443"],
+    // 札を本文どおりに直した物（前提・条件・知っている人の付け違い）
+    ["内覧の時間帯の問い", { text: "朝方は空いてないでしょうか？", propertiesSent: 3, status: "proposing" }, "f44ca5c3"],
+    ["物件を指さない入居の時期", { text: "最短でいつ入居できますか？", propertiesSent: 3, status: "proposing" }, "a9f6477a"],
+    ["入居の時期から申込の時期を聞く", { text: "10月末入居希望だといつ頃申し込めばいいでしょうか？", status: "hearing" }, "a9f6477a"],
+    ["他県のお部屋", { text: "ご紹介いただける物件についてですが、関西のみでしょうか？\n福岡県は可能ですか？", status: "hearing" }, "92b034a2"],
+    ["気に入った部屋の家賃", { text: "すきです！！！\nただ家賃もう少し下がったりしないですよね", propertiesSent: 3, status: "proposing" }, "365e5ccd"],
+    ["初めての連絡で物件", { text: "https://suumo.jp/chintai/bc_100/", firstContact: true }, "4e437821"],
+    ["持ち込んだ物件の見積", { text: "https://suumo.jp/chintai/bc_100/\nこちらの初期費用いくらになりますか？", propertiesSent: 2, status: "proposing" }, "7b18f795"],
+    ["言い直して謝った", { text: "何度もすみません、心斎橋より左側で考えてて", propertiesSent: 3, status: "proposing" }, "317c7a7c"],
+  ] as const) ok(`決めが届く（上位3本）: ${name} → ${kb}`, ids(f as never).includes(kb), J(ids(f as never)));
+  // 出しすぎない側
+  ok("時刻を決めた番に「時間帯の指定→内覧へ」は出ない（待ち合わせ場所の番・q879）", !ids({ text: "1/5 17:00~は可能ですか？", propertiesSent: 3, status: "proposing" } as never).includes("f44ca5c3"));
+  ok("物件を指した入居日の問いに「物件を指さない」の決めは出ない", !ids({ text: "こちらの物件は最短でいつ入居できますか？", propertiesSent: 3, status: "proposing" } as never).includes("a9f6477a"));
+  ok("朝方は空いてないか → 内覧の時間帯・朝の入居や電話は内覧にしない", T("朝方は空いてないでしょうか？").includes("viewing_time") && !T("朝の入居は可能ですか？").includes("viewing_time") && !T("夜は電話大丈夫です").includes("viewing_time"));
 }
 console.log(`brain-kb-situation: ${passed} passed, ${failed} failed`);
 if (failed) { for (const f of failures) console.log("  FAIL " + f); process.exit(1); }

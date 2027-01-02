@@ -890,9 +890,7 @@
     "screening_concern"
    ],
    "qualifiers": [],
-   "stages": [
-    "applying"
-   ],
+   "stages": [],
    "requires": [],
    "excludes": [],
    "knower": "staff",
@@ -2422,9 +2420,7 @@
    "triggers": [
     "conditions"
    ],
-   "qualifiers": [
-    "after_promise"
-   ],
+   "qualifiers": [],
    "stages": [
     "hearing",
     "proposing"
@@ -2432,9 +2428,17 @@
    "requires": [],
    "excludes": [],
    "knower": "materials",
-   "action": "reply",
+   "action": "promise",
    "aix": null,
-   "summary": "条件の言い直し・謝罪→要望を歓迎・感謝して受け入れ、満足の部屋探しの姿勢を示す"
+   "summary": "条件の言い直し・謝罪→要望を歓迎・感謝して受け入れ、満足の部屋探しの姿勢を示す",
+   "cue": [
+    "何度も",
+    "何回も",
+    "わがまま",
+    "注文が多",
+    "注文多",
+    "細かくて"
+   ]
   },
   {
    "id": "31a0490b-e67c-42cc-850e-f8ace55d6440",
@@ -2669,10 +2673,9 @@
    "id": "365e5ccd-49fb-4e2f-b63b-a3aadb511d8f",
    "general": false,
    "about": "handling",
-   "match": "all",
+   "match": "any",
    "triggers": [
-    "discount_request",
-    "interest"
+    "discount_request"
    ],
    "qualifiers": [],
    "stages": [
@@ -2683,7 +2686,7 @@
    ],
    "excludes": [],
    "knower": "staff",
-   "action": "aix",
+   "action": "promise",
    "aix": "物件確認した",
    "summary": "気に入った物件の費用不満は交渉を申し出る・迷っていれば代わりを探す"
   },
@@ -3719,10 +3722,9 @@
    "id": "4e437821-383e-4c67-af4f-0fa96d6f1930",
    "general": false,
    "about": "handling",
-   "match": "all",
+   "match": "any",
    "triggers": [
-    "property_share",
-    "ack_thanks"
+    "property_share"
    ],
    "qualifiers": [
     "first_contact"
@@ -3733,7 +3735,7 @@
    "requires": [],
    "excludes": [],
    "knower": "materials",
-   "action": "reply",
+   "action": "promise",
    "aix": "【物件確認した】 / 条件ヒアリング",
    "summary": "初回の物件持ち込みは返信→AIX の2手で信頼を築く"
   },
@@ -4748,11 +4750,11 @@
    ],
    "qualifiers": [],
    "stages": [
-    "applying"
+    "hearing"
    ],
    "requires": [],
    "excludes": [
-    "applied"
+    "properties_sent"
    ],
    "knower": "materials",
    "action": "reply",
@@ -6936,7 +6938,7 @@
    "stages": [],
    "requires": [],
    "excludes": [],
-   "knower": "materials",
+   "knower": "any",
    "action": "reply",
    "aix": null,
    "summary": "他県の部屋は『関西のみ』と断らず、紹介可・内覧は地場業者と答える"
@@ -8242,7 +8244,7 @@
    "stages": [],
    "requires": [],
    "excludes": [],
-   "knower": "materials",
+   "knower": "any",
    "action": "reply",
    "aix": null,
    "summary": "物件を指さない入居時期は目安を返信で答える。特定物件は確かめる"
@@ -10320,10 +10322,8 @@
   {
    "general": false,
    "about": "handling",
-   "match": "any",
-   "qualifiers": [
-    "estimate_only_share"
-   ],
+   "match": "all",
+   "qualifiers": [],
    "stages": [
     "hearing",
     "proposing"
@@ -11903,7 +11903,7 @@
   {
    "id": "ef5b7dbe-0576-44b6-8594-03e68d5faa6c",
    "general": false,
-   "about": "handling",
+   "about": "content",
    "match": "any",
    "triggers": [
     "conditions"
@@ -11919,8 +11919,8 @@
    ],
    "excludes": [],
    "knower": "materials",
-   "action": "reply",
-   "aix": null,
+   "action": "aix",
+   "aix": "物件オススメ／物件ピックアップした",
    "summary": "新着の約束後は1件ならオススメ・複数ならピックアップをブレインが選択"
   },
   {
@@ -12154,23 +12154,31 @@
    "id": "f44ca5c3-49e6-486a-8e3a-892b238facdd",
    "general": false,
    "about": "handling",
-   "match": "all",
+   "match": "any",
    "triggers": [
-    "viewing_time",
-    "viewing_request"
+    "viewing_time"
    ],
    "qualifiers": [],
    "stages": [
+    "proposing",
     "viewing"
    ],
-   "requires": [
-    "viewing_booked"
-   ],
+   "requires": [],
    "excludes": [],
    "knower": "staff",
    "action": "aix",
    "aix": "内覧へ",
-   "summary": "内覧の日にちと時間帯が指定されたら、確認の約束にせず AIX【内覧へ】に日時を入れて送る"
+   "summary": "内覧の日にちと時間帯が指定されたら、確認の約束にせず AIX【内覧へ】に日時を入れて送る",
+   "cue": [
+    "空い",
+    "空き",
+    "朝",
+    "午前",
+    "午後",
+    "昼",
+    "夕方",
+    "夜"
+   ]
   },
   {
    "id": "f50830bd-8559-4ac3-81e4-7d71ca073400",
@@ -13176,7 +13184,11 @@
     "も気に",
     "も可能",
     "もお願い",
-    "もいけ"
+    "もいけ",
+    "のあと",
+    "の後",
+    "全て見",
+    "全部見"
    ],
    "triggers": [
     "viewing_request",
@@ -13195,7 +13207,8 @@
    "knower": "any",
    "action": "aix",
    "aix": "物件確認した",
-   "summary": "決まった内覧に前の部屋を足す時はその日に空きが分かる部屋だけそのまま・ほかは確かめて送る"
+   "summary": "決まった内覧に前の部屋を足す時はその日に空きが分かる部屋だけそのまま・ほかは確かめて送る",
+   "wide": true
   },
   {
    "id": "2302ca81-b19e-4f30-a339-0d8d954d37b5",
@@ -13636,7 +13649,6 @@
    ],
    "qualifiers": [],
    "stages": [
-    "viewing",
     "applying"
    ],
    "requires": [],

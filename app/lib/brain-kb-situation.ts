@@ -17,6 +17,7 @@ import { stagedOn, STAGE_OFF } from "@/app/lib/switch-stage";
 import { resolveReplyScene } from "@/app/lib/reply-scene"; // 2027-01-02 統括役（#2304）: 語の型に当たらない番は場面の正本に聞く（fallbackTriggerOf）
 import { contextQualifiersOf } from "@/app/lib/kb-situation-context";
 import { moveInLaterBeyondLine } from "@/app/lib/move-in-later-branch-110";
+import { isFirstContactSnsDetailAsk } from "@/app/lib/first-contact-sns-detail";
 
 const envOf = (): Env => (typeof process !== "undefined" ? process.env : {});
 /** BRAIN_PRIORITY_KB_SITUATION（段階で読む・既定 off・2026-12-01 作業員L が作業場所 brain-kb-situation の fb8918612 から今の main の上に作り直した・台帳 #902） */
@@ -238,7 +239,7 @@ export function qualifiersOf(text0: string, triggers: ReadonlyArray<Trigger>, f:
   if (f.promiseOpen) out.push("after_promise");
   if (triggers.filter((t) => REQUEST_TRIGGERS.has(t)).length >= 2) out.push("multi_request");
   if (OTHERS_ASK_RE.test(text)) out.push("others_ask");
-  if (tr.has("cost_request") && !tr.has("property_share") && !NAMED_PROPERTY_RE.test(text)) out.push("unspecified_property");
+  if ((tr.has("cost_request") || tr.has("move_in_date")) && !tr.has("property_share") && !NAMED_PROPERTY_RE.test(text)) out.push("unspecified_property"); // 2027-01-02 統括役（#2291）: 入居の時期の問いも（決め a9f6477a「物件を指さない『最短でいつ入居できるか』」が引かれなかった）
   if (tr.has("property_share") && tr.has("cost_request") && !["availability", "property_fact", "viewing_request", "viewing_time", "conditions"].some((t) => tr.has(t as Trigger))) out.push("estimate_only_share");
   if (DISTANT_RE.test(text)) out.push("distant_or_busy");
   if (FAMILY_RE.test(text)) out.push("family_consult");
@@ -249,7 +250,7 @@ export function qualifiersOf(text0: string, triggers: ReadonlyArray<Trigger>, f:
   if (f.promiseOpen && PROMISE_CHECK_RE.test(staff)) out.push("promise_check");
   if (f.promiseOpen && PROMISE_NEGO_RE.test(staff)) out.push("promise_nego");
   if (OTHERS_APPLIED_RE.test(staff) || OTHERS_APPLIED_RE.test(text)) out.push("others_applied");
-  if (SNS_RE.test(text)) out.push("sns_origin");
+  if (SNS_RE.test(text) || (f.firstContact && isFirstContactSnsDetailAsk([text], false))) out.push("sns_origin"); // 2027-01-02 統括役（#2291・q778）: 初回で「〇〇の物件の詳細送って」は SNS の語が無くても SNS から（決め b13a287b・見分けは first-contact-sns-detail の1つ）
   out.push(...contextQualifiersOf(staff)); // 募集なしを伝えた後（前のこちらの通から決まった計算で分かる）
   if ((tr.has("move_in_state") || tr.has("move_in_date") || tr.has("conditions")) && moveInLaterBeyondLine(text, f.nowMs ?? Date.now())) out.push("movein_far");
   return out;
@@ -282,8 +283,10 @@ const COST_CONFIRM_RE = /(?:合って|あって)(?:ます|る|い)|[0-9０-９,�
 const DISCOUNT_RE = /安く|値下げ|値引|割引|調整(?:する|して|でき)|交渉|下げ(?:られ|て)|礼金(?:を|の)?(?:なし|無し|調整|交渉)|敷金礼金(?:なし|無し)|もっと安/;
 const PAYMENT_RE = /支払|払い|カード(?:払|で|決済)|クレジット|分割|振込|振り込/;
 // 2026-12-23 W2: 「ハイラインっていつあきますか？？」（q554）・申込の番手の問い（「13階は何人待ちですか？」・KB ec545624）も空き・募集の問い
-const AVAIL_RE = /空いて(?:ない|ます|る|い)|空き(?:は|あり|が|状況)|募集(?:中|終わ|終了|して)|まだ(?:あり|空|募集)|取引(?:でき|可能)|紹介(?:でき|可能)|代理契約|埋まっ|いつ(?:頃|ごろ|から)?(?:空|あ)(?:き|く)|(?:空|あ)き(?:ます|ません|そう)(?:か|でしょう)|何人待ち|何番手|申(?:し)?込(?:み)?(?:が|は)?(?:入って|あり(?:ます|ません)か)/;
-const FACT_RE = /子(?:ども|供)|二人|ふたり|2人|同居|ペット|猫|犬|駐車場|駐輪場|バイク|設備|洗濯|エアコン|ネット|オートロック|宅配|日当たり|騒音|間取|広さ|何階|角部屋|入居(?:可|でき)|可能ですか|不可/;
+const AVAIL_RE = /空いて(?:ない|ます|る|い)|空き(?:は|あり|が|状況)|募集(?:中|終わ|終了|して)|まだ(?:あり|空|募集)|取引(?:でき|可能)|紹介(?:でき|可能)|代理契約|埋まっ|いつ(?:頃|ごろ|から)?(?:空|あ)(?:き|く)|(?:空|あ)き(?:ます|ません|そう)(?:か|でしょう)|空き(?:が|も)?(?:で|出)(?:た|て|ました|ます)|何人待ち|何番手|申(?:し)?込(?:み)?(?:が|は)?(?:入って|あり(?:ます|ません)か)/;
+const FACT_RE = /子(?:ども|供)|二人|ふたり|2人|同居|ペット|猫|犬|駐車場|駐輪場|バイク|設備|洗濯|エアコン|ネット|オートロック|宅配|日当たり|騒音|間取|広さ|何階|角部屋|入居(?:可|でき)|可能ですか|不可|フローリング|床(?:の|は|が|って)|クロス|壁紙|白系|木目|何色|クリーニング|退去時|更新料|違約金|短期解約|鍵交換|契約期間|定期借家|収納|バルコニー|エレベーター|築(?:年|何年)/;
+/** 2027-01-02 統括役（#2291・q662「〇〇で、駐車場ひとつ借りたいです」）: 送った部屋の駐車場の頼み＝中身の問い（答えは資料か管理会社） */
+const PARKING_WISH_RE = /(?:駐車場|駐輪場)[^。？?\n]{0,10}(?:借り|契約し|使い|止め|停め)(?:たい|られ|れ(?:ます|る))/;
 const CONDITIONS_RE = /(?:物件|部屋)[^。？?\n]{0,8}(?:ない|あり|ござい)(?:です|ます)?か|探して|送って(?:貰|もら|頂|いただ|くださ|下さ)|ピックアップ|紹介して|(?:物件|部屋|お部屋)(?:は|って|とか)?(?:あり|ござい|ない)(?:ます|ません)?(?:か|かね)|良さそうな|あれば|条件|希望|エリア|家賃|[1-4１-４]\s*(?:K|DK|LDK)\b|ワンルーム/i;
 /** 2027-01-02 統括役（#2304）: 設備の希望の言い切り（「ガスコンロがいいんです」が other だった）＝条件の番 */
 const EQUIP_WISH_RE = /(?:コンロ|洗面台|浴室乾燥|オートロック|宅配ボックス|バストイレ別|セパレート|カウンターキッチン|駐車場|ベランダ|ペット可)[^。？?\n]{0,6}(?:が(?:いい|良い|よい|欲しい|ほしい)|は?必須)/;
@@ -299,6 +302,10 @@ const VIEW_DAY_RE = /向かって|着きました|到着|遅れ|現地|待ち合
  */
 const VIEW_CHANGE_RE = /(?:ご)?案内(?:の(?:時間|日|日程|日時|時刻))?(?:を|に|は|って)?(?:変更|ずら|早め|遅ら|前倒|後ろ倒)|(?:時間|日程|日時|日にち|時刻|待ち合わせ)(?:を|の|は|って|も)?(?:変更|ずら|早め|遅ら|前倒|後ろ倒)|その(?:時間|時間帯|日時)で(?:お願い|大丈夫|問題|いけ|行け)/;
 const VIEW_CHANGE_NOT_RE = /入居|退去|契約|申込|申し込|審査|引っ越|引越|電話|振込|支払/;
+/** 2027-01-02 統括役（#2291・q893「10月末入居希望だといつ頃申し込めばいいでしょうか？」）: 入居の時期から申込の時期を聞く問い＝入居の目安の問い（決め a9f6477a） */
+const APPLY_WHEN_RE = /いつ(?:頃|ごろ|くらい|ぐらい)?(?:まで)?(?:に|から)?[^。？?\n]{0,4}(?:申し?込|契約)/;
+/** 2027-01-02 統括役（#2291）: 時間帯の語＋空き・可否の問い＝内覧の時間帯 */
+const VIEW_BAND_RE = /(?:朝(?:方|一|イチ)?|午前中?|お?昼(?:頃|ごろ|過ぎ|すぎ)?|夕方|夜|午後)(?:の方|とか|なら|だと|は|も|に|で|から)?[^。？?\n]{0,6}(?:空い|空き|可能|大丈夫|いけ|行け)/;
 /**
  * 2026-12-23 W2: 日・月の目安＋入居・引越しの可否の問いも入居日（move_in_date）。実物 q669「こちらの物件に決めたとして、12/30に入居することは可能でしょうか？」（b37b3859・12/11）は
  *   MOVEIN_RE（入居日・入居時期・いつから・最短）に当たらず other だった。日の目安の後 6字以内に入居・引越しの語、その後 10字以内に問い・可否の語がある時だけ。
@@ -415,17 +422,19 @@ export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estim
     if (PAYMENT_RE.test(p) && /[？?]|ですか|ますか|でしょう/.test(p)) out.add("payment_question");
     if (AVAIL_RE.test(p)) out.add("availability");
     if (FACT_RE.test(p) && /[？?]|ですか|ますか|でしょう|かね/.test(p) && !AVAIL_RE.test(p.replace(/駐車場|駐輪場/g, ""))) out.add("property_fact");
+    else if (PARKING_WISH_RE.test(p)) out.add("property_fact"); // 2027-01-02 統括役（#2291・q662）
     if (SCREEN_CONCERN_RE.test(p)) out.add("screening_concern");
     else if (SCREEN_RESULT_RE.test(p)) out.add("screening_result");
     if (APPLY_INTENT_RE.test(p) && !APPLY_INTENT_NOT_RE.test(p) && !/内覧|内見|見学|見に/.test(p)) out.add("apply_intent");
     if (holdAsk(p, ps.slice(Math.max(0, pi - 2), pi).join(" "))) out.add("hold_ask");
     if (APPLY_PROC_RE.test(p) && (/審査|申込|申し込|契約|入居|手続|書類|流れ/.test(p) || out.has("apply_intent"))) out.add("apply_process");
-    if (MOVEIN_RE.test(p) || MOVEIN_WHEN_RE.test(p)) out.add("move_in_date");
+    if (MOVEIN_RE.test(p) || MOVEIN_WHEN_RE.test(p) || (APPLY_WHEN_RE.test(p) && /入居|引っ越|引越/.test(p))) out.add("move_in_date");
     else if (MOVEIN_STATE_RE.test(p) && !ASK_RE.test(p)) out.add("move_in_state");
     if (VIEW_DAY_RE.test(p)) out.add("viewing_day");
     if (VIEW_REQ_RE.test(p)) out.add(DATE_RE.test(p) ? "viewing_time" : "viewing_request");
     else if (DATE_RE.test(p) && (/お願い|可能|空いて|大丈夫|いけ|行け|ですか|でしょう|から/.test(p)) && !/入居|退去|引っ越|引越/.test(p)) out.add("viewing_time");
     if (VIEW_CHANGE_RE.test(p) && !VIEW_CHANGE_NOT_RE.test(p)) out.add("viewing_time");
+    if (VIEW_BAND_RE.test(p) && !VIEW_CHANGE_NOT_RE.test(p)) out.add("viewing_time"); // 「朝方は空いてないでしょうか？」（q191・決め f44ca5c3）は部屋の空きではなく内覧の時間帯
     if (INTEREST_RE.test(p) && !out.has("viewing_request")) out.add("interest");
     if (CONSIDER_RE.test(p)) out.add("considering");
     if (DECLINE_RE.test(p)) out.add("decline");
@@ -436,7 +445,13 @@ export function triggersOf(text0: string, f: Pick<TurnFacts, "hasImage" | "estim
     else if (EQUIP_WISH_RE.test(p)) out.add("conditions");
     else if (MORE_ROOMS_RE.test(p) && /[？?]|か(?:ね)?[。！!]*$|でしょう/.test(p)) out.add("conditions");
   });
-  if (!out.size) out.add(fallbackTriggerOf(text));
+  if (!out.size) {
+    const ft = fallbackTriggerOf(text);
+    out.add(ft);
+    // 「ありがとうございます！確認させていただきます！」＝お礼＋あとで見ます。約束が開いていれば AIX をセットした後のお礼の決め（d9dbb756・4caa9324）も当たるように、お礼も付ける（2027-01-02 #2291）
+    const rest = ft === "considering" ? text.replace(SPOKEN_LOOK_LATER_RE, "") : "";
+    if (rest && rest !== text && (isAckOnly(rest) || isAckLoose(rest))) out.add("ack_thanks");
+  }
   else if (parts.every((p) => isAckOnly(p))) out.add("ack_thanks");
   return [...out];
 }
@@ -459,7 +474,63 @@ export function fallbackTriggerOf(text: string): Trigger {
   if (scene === "conditions" && !ask) return "conditions";
   if (scene === "considering") return "considering";
   if (scene === "viewing") return DATE_RE.test(text) ? "viewing_time" : "viewing_request";
-  return ask ? "question_other" : "other";
+  return spokenTriggerOf(text, ask) ?? (ask ? "question_other" : "other");
+}
+
+/**
+ * 2027-01-02 統括役（台帳 #2291・「今果たせる約束×使う」12問の根）: 話し言葉の番が「どれでもない」（748問のうち 62問・全部 決めが1本も引かれない）になり、竹内さんの決めが届いていなかった。
+ *   ① 形: 分かれ道（語の型にも場面の正本にも当たらなかった番を、話し言葉の形で1つに分ける）。② 前提: 入口は前の2つが外れた番だけ＝当たっていた番は1字も変わらない。
+ *   ③ 入れ物: 問いの番（ask）は、はっきりした形（値下げ・予算や間取りを広げる・別の所・断り・選んだ・空き）だけ。言い切りの番は 条件・気に入った・あとで見ます・お礼 も見る。
+ *   ④ 言い直し: 「お手数ですがお願いします」はお礼、「〇〇辺りでお願いしたいです」は条件、「こっちのマンションにしようと思います」は申込の意思、「確認させていただきます」はあとで見て返事。
+ */
+export function spokenTriggerOf(text: string, ask: boolean): Trigger | null {
+  const t = String(text ?? "").normalize("NFKC");
+  if (!ask && isAckLoose(t)) return "ack_thanks";
+  if (SPOKEN_DISCOUNT_RE.test(t)) return "discount_request";
+  if (SPOKEN_DECLINE_RE.test(t)) return "decline";
+  if (SPOKEN_OTHER_PLACE_RE.test(t) || SPOKEN_WIDEN_RE.test(t)) return "conditions";
+  if (SPOKEN_CHOOSE_RE.test(t)) return "apply_intent";
+  if (SPOKEN_GO_SEE_RE.test(t)) return "viewing_request";
+  if (/物件\s*(?:No|NO|no|番号|ナンバー)[.．:： ]*[0-9]+/.test(t)) return "property_share";
+  if (/(?:無|な)くなる(?:かも|かな|可能|ん(?:じゃ|です))|(?:物件|お部屋|部屋)[^。？?\n]{0,8}(?:確認|調べ)(?:を)?(?:お願い|して)/.test(t)) return "availability";
+  if (ask) return null;
+  if (SPOKEN_CONDITION_RE.test(t)) return "conditions";
+  if (/(?:早急|さっきゅう|そうきゅう|至急|すぐに(?:でも)?|なるべく早く|早め)[^。？?\n]{0,12}(?:入居|引(?:っ)?越|住み)/.test(t)) return "move_in_state";
+  if (SPOKEN_LIKE_RE.test(t)) return "interest";
+  if (/予定(?:が)?(?:あり|入って|ある)/.test(t)) return "viewing_time";
+  if (SPOKEN_LOOK_LATER_RE.test(t)) return "considering";
+  return null;
+}
+const SPOKEN_DISCOUNT_RE = /(?:家賃|賃料|費用|金額|値段)[^。？?\n]{0,10}(?:下が|さが)(?:っ|ら|り)/;
+const SPOKEN_DECLINE_RE = /(?:もう|別で|他で|自分で)(?:決まり|決まっ|決め)(?:ました|て)|(?:申(?:し)?込(?:み)?|確認|見積(?:もり)?|内覧|連絡)[^。？?\n]{0,8}(?:しなくて|不要|結構)(?:です|も)|(?:件|物件|部屋)は?もう(?:大丈夫|結構)/;
+/** 別の所・ほかの物件の頼み（q792「他でお願いしたいです」・q841「別のところでお願いしたいです」） */
+const SPOKEN_OTHER_PLACE_RE = /(?:別|他|ほか)の?(?:ところ|とこ|所|お部屋|部屋|物件|マンション)?(?:で|を)(?:お願い|探|さが|見たい)|似た(?:ような)?(?:物件|部屋|お部屋)/;
+/** 予算・間取り・範囲を広げる／超える（q754「2LDKまで広げると予算超えちゃいますかね？」） */
+const SPOKEN_WIDEN_RE = /予算[^。？?\n]{0,8}(?:オーバー|超え|こえ|厳し|きびし|足り|上げ|あげ)|(?:[1-4]\s*(?:LDK|DK|K|R)|家賃|間取り|範囲|エリア|広さ)[^。？?\n]{0,8}(?:広げ|ひろげ|増や|上げ|あげ|下げ|さげ)|視野に|範囲(?:に|は|を)|圏内/i;
+const SPOKEN_CHOOSE_RE = /(?:こっち|こちら|これ|ここ|そっち|そちら)(?:の(?:マンション|物件|お部屋|部屋|方|ほう))?に(?:しよう|します|したい|決め)/;
+const SPOKEN_GO_SEE_RE = /(?:ここ|こちら|そこ|これ)(?:に|へ|は|も)?(?:いき|行き|み|見に(?:いき|行き))たい/;
+/** 言い切りの条件（場所・暮らす人・避けたい物・高い／狭い／遠い 等の不満＝条件の言い直し） */
+const SPOKEN_CONDITION_RE = new RegExp([
+  "(?<!ここ|こちら|これ|そこ|そちら)(?:で|を)(?:考えて|検討して|探して|さがして)(?:い)?(?:て|ます|る|まし)", // 「心斎橋より左側で考えてて」（決め 317c7a7c の実物）
+  "(?:ところ|所|とこ|辺り|あたり|へん|付近|周辺|近く|沿線|エリア|方面)(?:が|だと|で|に)?(?:いい|良い|よい|嬉し|うれし|助か|有難|ありがた|お願い|希望|住み)",
+  "(?:だと|であれば|なら)(?:とても|大変|すごく)?\\s*(?:嬉し|うれし|助か|有難|ありがた)",
+  "(?:家賃|場所的|値段|価格|金額|ちょっと|少し|[都道府県市区町村]も)[^。？?\\n]{0,8}(?:高い|たかい|高く|高め)",
+  "(?:控えたい|避けたい|苦手|NG)",
+  "(?:一人|ひとり|二人|ふたり|[1-6]人)(?:暮らし|ぐらし|で(?:住|入居)|です|になる|になり)|人数が|(?:猫|犬)[^。？?\\n]{0,8}(?:います|飼って|[0-9]|なる|予定)",
+  "(?:さがして|探して)(?:い)?ます|(?:不便|遠い|遠く|狭い|狭く|うるさ)",
+  "^(?:大阪|京都|兵庫|神戸)?[^\\s。！!？?、]{0,8}(?:府|市|区|県)内?$",
+].join("|"));
+const SPOKEN_LIKE_RE = /(?:(?:いい|良い|よい|綺麗|きれい|キレイ|素敵|好き|すき)(?:です)?(?:ね|よ|な|けど|が|[！!]|$))|(?:あり|有力|第一候補|候補)(?:だ|か|です)(?:なあ|な|ね|と)|(?:これ|それ|ここ)です[！!]|安(?:い|っ)(?:です)?(?:ね|[！!])|やす[！!]+/;
+const SPOKEN_LOOK_LATER_RE = /(?:確認|拝見|拝読|検討)(?:させて(?:頂|いただ)きます|致します|いたします|します|してみます|して(?:ご)?連絡)|見てみます|見させて(?:頂|いただ)きます|目を通/;
+/** お礼・了承に丁寧な前置き（お手数ですが・お忙しい所・ご丁寧に・本日は・すみません）や物件の名だけが付いた通か。問い・頼みの中身がある通は入れない */
+const ACK_FILLER_RE = /お手(?:数|隙|間)(?:を)?(?:お)?(?:かけ|掛け)(?:いた|致)?(?:し)?(?:ます|て|しました)?(?:が|けど)?|お手数ですが|お忙しい(?:中|ところ|なか)(?:大変)?(?:恐縮|恐れ入り|すみません|申し訳)?(?:です|ます|ありません|ございません)?(?:が|けど)?|ご丁寧に|(?:本日|今日|昨日|先日|先程|さきほど|いつも)(?:は|も)?|(?:そう|そー)(?:だった|なん|なの)(?:ん)?です(?:ね|か)?|なるほど(?:です)?(?:ね)?|(?:ご)?(?:確認|連絡|返信|返事|対応|提案|案内|説明)(?:や|と)?|(?:お)?(?:写真|動画|資料|物件情報)(?:や|と)?|(?:その|この)(?:方向|形|感じ|内容|予定)で|それで|では|何卒|是非|ぜひ|必ず|(?:引越し|引っ越し)の際は|お願いさせて(?:頂|いただ)きますので|(?:遅く|遅れ|連絡でき|連絡出来|一気に送って|即決でき|行けなく)[^。！!？?\n]{0,10}(?:すみません|申し訳)(?:ありません|ございません|ない)?(?:でした|です)?|(?:すみません|すいません|ごめんなさい|申し訳(?:ありません|ございません|ない)(?:でした|です)?)/g;
+export function isAckLoose(s: string): boolean {
+  const f = ackForm(s);
+  if (!f || /[？?]/.test(f)) return false;
+  // 物件の名などの短い語だけが付いた了承（「〇〇かしこまりました！」）
+  if (/^[^。！!？?、]{1,14}(?:かしこまりました|承知(?:しました|いたしました|致しました)|了解(?:です|しました))[！!。]*$/.test(f)) return true;
+  const g = f.replace(ACK_FILLER_RE, "").replace(/^[、，,をにはがのも]+|[、，,]+/g, "");
+  return g !== "" && g !== f && ACK_RE.test(g);
 }
 
 /** きっかけごとの「答えを知っているのは誰」（話題の語でなく、答えが今ある材料に有るか） */
@@ -470,7 +541,9 @@ export function knowerOf(t: Trigger, sent: Record<SentFlag, boolean>): Exclude<K
     case "company_question": return "materials";
     case "cost_request": return "staff"; // まだ作っていない見積（別の物件の見積を前に送っていても）＝スタッフ。送った見積の確かめは cost_confirm_sent
     case "availability": case "property_fact": case "discount_request": case "screening_result": return "staff";
-    case "screening_concern": return "staff"; // この方の見込みは管理会社・保証会社
+    // 2027-01-02 統括役（#2291）: 審査の相談は「中身で分ける（打ち明けた番は電話・一般的な問いはその場で返信）・保証会社について」（1a1cc443・633b5aa4・340593e9）＝番の文だけでは誰が知っているか分からない。
+    //   「スタッフ」と決めつけていたので、その場で答える決めが1回も引かれていなかった（748問で 0回）。物件の中身（property_fact）も外すと AIX の同じ家族の決めが席を埋めて、届く番が増えず外れが増えた（番 565→567・向きが合う 59.4→59.2%）ので残す
+    case "screening_concern": return null;
     case "work_verification": return "staff"; // 2026-12-23 竹内さんの決め 730c727e: 返信で答えず AIX【確認した】＝スタッフが確かめる
     case "move_in_date": return "staff";
     default: return null;
