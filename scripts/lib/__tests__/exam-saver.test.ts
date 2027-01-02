@@ -8,7 +8,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { importSpecs, resolveSpec, examGraph, classifyFile, combineClasses, stageOfClass, examVersionKeyOf, decideStageFromDiff, type FileMap } from "../exam-scope";
 import { atomicWriteJson, updateJsonFile, withFileLock } from "../exam-shared-file";
-import { specHashOf, publishProblems, fillProblemsFromShared, readSharedProblem, sharedFileOf } from "../exam-problems-store";
+import { specHashOf, publishProblems, fillProblemsFromShared, readSharedProblem, restamp, sharedFileOf } from "../exam-problems-store";
 import { flakeVerdict, shouldRunRep, sigOfRow, recordObs, readObs, importLegacyRows, type FlakeObs } from "../exam-flake";
 import { problemHash, legacyProblemHash, planBaseline, childArgs, mergeBaselines, type BaselineFile } from "../brain-exam-baseline";
 
@@ -122,7 +122,14 @@ const tmp = mkdtempSync(join(tmpdir(), "exam-saver-test-"));
     const r2 = fillProblemsFromShared([spec1, spec2], [stale], { dir, addMissing: (id) => id === "q002" });
     ok("--only で名指しした問題は共有から足す", r2.problems.map((p) => p.id).join() === "q001,q002");
     const r3 = fillProblemsFromShared([{ ...spec1, accept: ["新しい正解"] }], [stale], { dir });
-    ok("共有にも無い新しい正解 → 手元の古い物を残して知らせる", r3.staleKept.join() === "q001" && !r3.changed);
+    ok("共有にも無い新しい正解（会話は同じ）→ 会話の写しに今の正解を付けて使う（2027-01-02・置き直しを忘れても抜けない・古い正解で測らない）", r3.restamped.join() === "q001" && !r3.staleKept.length && r3.changed && String(r3.problems[0].accept) === "新しい正解" && r3.problems[0].builtAt === "old" && specHashOf(r3.problems[0]) === specHashOf({ ...spec1, accept: ["新しい正解"] }), JSON.stringify(r3.problems[0]));
+    const r4 = fillProblemsFromShared([{ ...spec1, accept: ["新しい正解"] }], [] as typeof prob1[], { dir });
+    ok("手元に無い時も、置き場の同じ会話の写しに今の正解を付ける", r4.restamped.join() === "q001" && !r4.missing.length && r4.problems[0].builtAt === prob1.builtAt);
+    const r5 = fillProblemsFromShared([{ ...spec1, at: "2026-10-02T00:00:00Z" }], [stale], { dir });
+    ok("番（時刻）が違う写しは使わない＝手元の古い物を残して知らせる", r5.staleKept.join() === "q001" && !r5.restamped.length && !r5.changed);
+    const r6 = fillProblemsFromShared([{ ...spec1, at: "2026-10-02T00:00:00Z" }], [] as typeof prob1[], { dir });
+    ok("番が違い手元にも無い → 作り直す問題に数える", r6.missing.join() === "q001" && !r6.problems.length);
+    ok("今の正解に無い欄は写しから外れる（古い「言ってはいけない」が残らない）", !("mustNot" in restamp(spec1, { ...prob1, mustNot: ["返信"] })));
   }
 
   // ─── ② 前の取り置き（問題の hash・揃った印・旧の置き場）────────────────────

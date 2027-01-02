@@ -93,7 +93,7 @@ const MECH_EXIT = "出口の決め打ち・書き換え（1行を渡さない・
 export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   // (a) 一手を勧める（digest の欄に勧めが残る）
   check_promise_flow: { kind: "move", rec: (d) => { const s = s0(d.cpf); return s ? (s === "a" ? "property_check_result" : "") : null; } },
-  pickup_promise_flow: { kind: "move", rec: (d) => { const s = s0(d.ppf); return s ? (s === "r" ? "property_send+property_recommendation" : "") : null; } },
+  pickup_promise_flow: { kind: "move", rec: (d) => (s0(d.ppf) ? "property_send+property_recommendation" : null) }, // 2027-01-02 統括役（#2307）: n（候補の記録がまだ無い）も 12/31 の決め 4caa9324 で物件の AIX
   route_backplan: { kind: "move", rec: (d) => BPN_AIX[s0(d.bpn)] ?? null },
   aix_dictionary: { kind: "move", rec: (d) => s0(d.dct) || null },
   mindset_station: { kind: "move", rec: (d) => { const m = s0(d.msm); return m ? (m.startsWith("a:") ? m.slice(2) || "aix:*" : "") : null; } },
@@ -152,6 +152,7 @@ export const PART_SPEC: Readonly<Record<string, PartSpec>> = {
   // 仕組みの印（線・約束・駅の読み方を変える／出口で物件の AIX を守る）
   application_line_docs_only: { mech: MECH_MAT }, estimate_keep_alt: { mech: MECH_MAT }, substate_also_at: { mech: MECH_MAT }, overdue_pickup_strict: { mech: MECH_MAT },
   overdue_check_strict: { mech: MECH_MAT }, our_parts_wide: { mech: MECH_MAT }, tiers_keep_pickup_aix: { mech: MECH_EXIT },
+  aix_set_ack: { mech: MECH_EXIT }, // 2027-01-02 統括役（#2307・AIX_SET_ACK_TURN）: AIX をセットした後のお礼だけの番の、約束を果たす AIX を2段・見積の書き換え・all_reply から守る（印は off でも立つ）
   search_now_keep_aix: { mech: MECH_EXIT }, // 2026-12-30 作業員W1（#598 ③・ALL_REPLY_KEEP_SEARCH_NOW）: 探す今の番のブレインの物件の AIX を出口の all_reply から守る（tiers_keep_pickup_aix と同じ出口の型）
   // 2026-12-26 作業員W1（台帳 #1828・統括役 12/26「型が表に無い部品は柱3 の子 #1828 へ束ねて」）: 試験では持つのに本番の持つが 0 で型が表に無かった 21部品
   //   （exam-part-reach/latest.json の coverage.untyped のうち試験の持つ 1 以上）。型は brain-core の材料の作り（materialBlocks・applyRouteText・meta）と各部品の lib の注を読んで決めた

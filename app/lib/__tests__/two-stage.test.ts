@@ -210,6 +210,10 @@ t("軸: about=vacancy は「空いて」の語が無くても募集状況の約�
   t("on: 印が無い番は今まで通り", resolveTwoStage({ ...v, sentReactionBrainReply: false })?.source === "rule:two_stage_promise(check_question)");
   t("on: 空き・募集の問いは今まで通り（check）", resolveTwoStage({ ...v, askAbout: "vacancy", customerText: "ここまだ空いてますか？" })?.kind === "check");
   delete process.env.TWO_STAGE_SENT_REACTION_NO_REWRITE; }
+// 2027-01-02 統括役（#2307・AIX_SET_ACK_TURN）: 約束の返信は済み・お客様はお礼だけ＝どの2段も言い直しになるので当てない
+{ const v = { ...base, finalAix: "property_send", customerText: "ありがとうございます！よろしくお願いします", askAbout: "search_condition" };
+  const before = resolveTwoStage(v);
+  t("約束の返信が済みの番: 印があれば2段にしない（null）・無ければ今まで通り", resolveTwoStage({ ...v, aixSetKeep: true }) === null && JSON.stringify(resolveTwoStage({ ...v, aixSetKeep: false })) === JSON.stringify(before), JSON.stringify(before)); }
 // 2026-11-10 q118: 初回の守りが条件ヒアリングをピックアップに変えた番（spec q118 の文）
 { const q118 = "お久しぶりです。12月中旬までに引っ越したいのですが、期間短いですが可能でしょうか？難波周辺で家賃7万円まで、バストイレ別希望です";
   t("初回の条件そろい: 既定 off は作らない", firstContactReadyPickupTwoStage(q118, {}) === null);

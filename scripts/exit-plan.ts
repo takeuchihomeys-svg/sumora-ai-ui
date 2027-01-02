@@ -21,7 +21,7 @@ import { ownCodeChangedSince } from "./lib/switch-own-code";
 import { nightFlakyOf } from "./lib/night-problem-marks";
 import { loadOwnerPending, switchNamesOfCell } from "./lib/owner-pending";
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
-import { aggregateSwitchEffect } from "./lib/switch-effect";
+import { aggregateSwitchEffect, firedOf, switchMarkDefOf, type EffectRowLite } from "./lib/switch-effect";
 import { groupRowsOf, nightKeyOfMs, readNightEffects } from "./lib/switch-effect-files";
 import { tallyRows, type ExamRowLite, type SpecLite } from "./lib/realmiss-compare";
 import type { CandRow } from "./lib/realmiss-candidates";
@@ -126,13 +126,15 @@ async function main(): Promise<void> {
   const stackedSw = tonight ? exitStackedOf(jobs, new Set(names)) : new Set<string>();
   const allNames = [...inQ, ...inDone, ...ls(join(Q, "withdrawn"))].join("\n"), oneTonight = new Set([...allNames.matchAll(new RegExp(`-(one-[a-z0-9-]+-${mmdd})\\.json`, "g"))].map((m) => m[1]));
   lap(`列と済み（${jobs.length}）`);
+  // 2027-01-02 統括役（#2307）: off でも立つ印（その型の番に来たら立つ）は、今夜の main の答えから狙いの問題が分かる
+  const mainMarks = [...firedOf(mainRows as unknown as EffectRowLite[])], mainFiredOf = (sw: string): string[] => { const ms = switchMarkDefOf(sw).marks; return ms.length ? mainMarks.filter(([, s]) => ms.some((m) => s.has(m))).map(([id]) => id) : []; };
   const sws: ExitSwitch[] = names.map((sw) => {
     const c = candRow.get(sw), g = oneGroups.get(sw), e = eff.get(sw);
     return {
       sw, ledgerId: ledgerOf.get(sw) ?? c?.ledgerId ?? null, tableStage: table.get(sw) ?? null, prodOn: prodOnWhy(sw), inCand: candOn.has(sw), candWhy: c ? `${c.cls}・${c.why}`.slice(0, 120) : "候補の名簿に無い（コードに読む所が無いか、もう既定で on）",
       gates: exitGatesOf(sw, { staged: known, pending, tableStage: table.get(sw) ?? null, hold: hold.get(sw) ?? null, shadow: shadow.get(sw) ?? null, duty: gateMode !== "off" ? dutyGateDecision(switchDutyOf(sw, dutyOpt), gateMode, dutyBase) : null }),
       offParents: exitOffParents(sw, SWITCH_PREREQ as never, { mainOff, prodOn: (n) => prodOnWhy(n) !== null }), mark: targetMarkOf(sw), isParent: parents.has(sw),
-      hist: exitHistOf(e), one: g ? exitOneOf(g, merged.get(sw)!) : null, effectOk: e?.verdict === "効きあり" ? e.why : null, neverFired: exitNeverFiredOf(e), stackedTonight: stackedSw.has(sw) || oneTonight.has(oneLabelOf(sw, mmdd)),
+      hist: exitHistOf(e), one: g ? exitOneOf(g, merged.get(sw)!) : null, effectOk: e?.verdict === "効きあり" ? e.why : null, neverFired: exitNeverFiredOf(e), mainFired: mainFiredOf(sw), stackedTonight: stackedSw.has(sw) || oneTonight.has(oneLabelOf(sw, mmdd)),
     };
   });
   const slots = Math.max(0, EXIT_LIMITS.perNight - oneTonight.size);
@@ -146,7 +148,7 @@ async function main(): Promise<void> {
   const compared = (id: string, sw: string) => { const o = swOf.get(sw)?.one; return !!o && o.compared.includes(id) && !o.unsure.includes(id); };
   const brain = applyPicks(plan.stack, pick, { okTarget: (id, sw) => { const p = probOf.get(id); return !!p && p.mainPass === false && !p.flaky && !p.ref && !p.netStop && !compared(id, sw); }, keep: (id) => (probOf.get(id)?.kinds.length ?? 0) > 0 });
   const before = new Map(plan.stack.map((r) => [r.sw, r.ids]));
-  const stack = brain.stack.map((r) => (r.ids === before.get(r.sw) ? r : { ...r, capUsd: exitCapUsdOf(r.ids, new Set([...(swOf.get(r.sw)?.hist?.touched ?? []), ...r.ids.filter((id) => !before.get(r.sw)!.includes(id))]), (id) => !!probOf.get(id)?.draft) }));
+  const stack = brain.stack.map((r) => (r.ids === before.get(r.sw) ? r : { ...r, capUsd: exitCapUsdOf(r.ids, new Set([...(swOf.get(r.sw)?.hist?.touched ?? []), ...(swOf.get(r.sw)?.mainFired ?? []), ...r.ids.filter((id) => !before.get(r.sw)!.includes(id))]), (id) => !!probOf.get(id)?.draft) }));
   const stackAt = new Map(stack.map((r, i) => [r.sw, { ids: r.ids, why: r.why, order: i + 1 }]));
   const passable = sws.filter((s) => !(s.tableStage && s.tableStage !== "off") && !s.prodOn && !s.gates.length).length, offN = plan.rows.length - plan.counts.live;
 

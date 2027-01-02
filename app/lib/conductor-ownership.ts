@@ -78,7 +78,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "route_backplan", name: "逆算の計画（APPLY_ROUTE_BACKPLAN）", owner: "作業員A", mark: "route_backplan", want: (d) => BPN_AIX[String(d.bpn ?? "")] ?? undefined },
   { key: "station_state", name: "駅の今の状態（STATION_STATE_LINE）", owner: "作業員A", mark: "station_state" },
   { key: "check_promise_flow", name: "確認の約束の流れ（BRAIN_CHECK_PROMISE_FLOW）", owner: "作業員A", mark: "check_promise_flow", want: (d) => (d.cpf ? (d.cpf === "a" ? "property_check_result" : null) : undefined) },
-  { key: "pickup_promise_flow", name: "探す約束の後のお礼（BRAIN_PICKUP_PROMISE_FLOW）", owner: "作業員A", mark: "pickup_promise_flow", want: (d) => (d.ppf ? (d.ppf === "r" ? "property_send" : null) : undefined) },
+  { key: "pickup_promise_flow", name: "探す約束の後のお礼（BRAIN_PICKUP_PROMISE_FLOW）", owner: "作業員A", mark: "pickup_promise_flow", want: (d) => (d.ppf ? "property_send" : undefined) }, // 2027-01-02 統括役（#2307）: 候補の記録が無い番（n）も 12/31 の決め 4caa9324 で【物件ピックアップした】
   // 2026-12-16 作業員W1（#1366・統括役の決め）: aix_boundary（AIX_BOUNDARY_LINE）の行は退役で外した（off のままで印 abd が一度も出ない・確認の約束の行は check_promise_flow）
   { key: "aix_dictionary", name: "AIX の辞書（AIX_DICTIONARY_LINE）", owner: "作業員A", mark: "aix_dictionary", want: (d) => (d.dct && String(d.aix ?? "").trim() ? String(d.dct).split("+")[0] : undefined) },
   { key: "deal_flow_pre_apply", name: "成約データの1行（DEAL_FLOW_PRE_APPLY_LINE）", owner: "作業員L", mark: "deal_flow_pre_apply" },
@@ -150,6 +150,7 @@ export const OWN_ROWS: readonly OwnRow[] = [
   { key: "condition_tiers", name: "物件出しの条件の段（第一・第二・エリアの駅・要確認）の1行をブレインに渡した番（PROPERTY_CONDITION_TIERS）", owner: "作業員A", mark: "condition_tiers" }, // 2026-12-02 竹内さん「今から優先」
   { key: "tiers_keep_pickup_aix", name: "条件の段で探せる条件が揃った了承だけの番にブレインの物件の AIX を守った番（BRAIN_TIERS_KEEP_PICKUP_AIX）", owner: "作業員A", mark: "tiers_keep_pickup_aix" }, // 2026-12-02 夕 q547・q549
   { key: "search_now_keep_aix", name: "探す約束の後のお礼だけ・条件そろいと読んだ番（印 ack_pickup_search_now）で、今までの守りが無い時にブレインの物件の AIX を最後の all_reply の書き換えから守る扱いにした番（ALL_REPLY_KEEP_SEARCH_NOW）", owner: "作業員W1", mark: "search_now_keep_aix" }, // 2026-12-30 #598 ③（q089・q351・q706・q710・q782）
+  { key: "aix_set_ack", name: "AIX をセットした後のお礼・了承だけの番（約束の返信は済み）に、返信せず約束を果たす AIX の1行を渡した番・出口の書き換えから守る番（AIX_SET_ACK_TURN）", owner: "統括役", mark: "aix_set_ack" }, // 2027-01-02 #2307（2d0f33cf・d9dbb756・4caa9324）・印は off でも立つ
   { key: "first_contact_area_ask", name: "初回のエリアの指定なしで物件ピックアップの道を出さず聞き直しにした番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask" }, // 2026-12-02 夜 q481
   { key: "first_contact_area_ask_two_stage", name: "初回のエリアの指定なしでブレインの2段（ピックアップの約束）を外した番（FIRST_CONTACT_AREA_ASK）", owner: "作業員A", mark: "first_contact_area_ask_two_stage" }, // 2026-12-03 q481（Claude で2段）
   { key: "fresh_volatile_last", name: "今回の層の材料を変わりにくい物と毎回変わる物に分けた番（BRAIN_FRESH_VOLATILE_LAST）", owner: "作業員A", mark: "fresh_volatile_last" }, // 2026-12-02 試験の費用の見直し

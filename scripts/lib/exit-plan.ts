@@ -28,7 +28,7 @@ export const EXIT_NEXT: Record<ExitCode, string> = {
   parent_first: "親のスイッチを先に試す", family: "仲間の結果が出たら次の晩に試す", no_problem: "その場面の問題を作る",
 };
 /** 1晩に自動で積む上限・1回の呼び出しで積む上限・1本の上限の額・fewNights＝届いた問題が足りないまま何晩で「届かない」とみるか */
-export const EXIT_LIMITS = { perNight: 10, perCall: 4, minUsd: 0.4, maxUsd: 0.9, ids: 18, moved: 6, touched: 12, guardPerKind: 2, noHistIds: 20, quitNights: 2, fewNights: 3, neverNights: 2, famTouched: 5 } as const;
+export const EXIT_LIMITS = { perNight: 10, perCall: 4, minUsd: 0.4, maxUsd: 0.9, ids: 18, moved: 6, touched: 12, guardPerKind: 2, noHistIds: 20, mainFail: 10, mainFired: 14, quitNights: 2, fewNights: 3, neverNights: 2, famTouched: 5 } as const;
 
 export type ExitProblem = { id: string; scene: string; part: "miss" | "added" | "guard"; /** 今夜の main の合否（答えが無い＝null） */ mainPass: boolean | null; flaky: boolean; ref: boolean; netStop: boolean; draft: boolean; kinds: readonly GuardKind[] };
 /** 晩ごとの全部 on の組から寄せた効き（揺れ・参考を除く・問題は晩をまたいで重ねない） */
@@ -42,6 +42,8 @@ export type ExitSwitch = {
   hist: ExitHist | null; one: ExitOne | null; stackedTonight: boolean;
   /** 段の表に行が無くても、もう本番で on の訳（本番の組・コードの既定・名簿の既定） */ prodOn?: string | null;
   /** 印があるのに、候補だった晩に1問も立たなかった訳（2晩以上）＝同じ問題で1本だけ流しても届かない */ neverFired?: string | null;
+  /** 2027-01-02 統括役（#2307）: スイッチが off でも目当ての印が立つ物の、今夜の main で印が立った問題（＝その直しが狙う型の番そのもの）。昼に作った直しが、その晩に狙いの問題で試される */
+  mainFired?: readonly string[] | null;
   /** 毎晩の全部 on の組だけで効きあり（悪化0・2晩以上＝朝の判定がもう最後の確かめへ回す） */ effectOk?: string | null;
 };
 export type ExitRow = { sw: string; ledgerId: number | null; code: ExitCode; why: string; next: string; score: number | null; ids: string[]; capUsd: number; nearPrep: boolean; /** 通ったら段の表でなくコードの既定で on にする物 */ exit: "table" | "code_default" };
@@ -57,7 +59,7 @@ export function exitScoreOf(h: ExitHist | null, baseRate: number): number {
 }
 
 /** 試す問題を選ぶ（純関数）: 前に動いた問題 → 触れた問題 → 守りの種類ごと → 足りなければ場面をばらして。揺れる・参考・網で止まる問題は選ばない（守りの種類の付いた物は参考だけ除く） */
-export function exitProblemsOf(s: Pick<ExitSwitch, "sw" | "hist" | "one">, probs: readonly ExitProblem[], requiredKinds: readonly GuardKind[], guardsOnly = false): string[] {
+export function exitProblemsOf(s: Pick<ExitSwitch, "sw" | "hist" | "one" | "mainFired">, probs: readonly ExitProblem[], requiredKinds: readonly GuardKind[], guardsOnly = false): string[] {
   const by = new Map(probs.map((p) => [p.id, p]));
   const ok = (id: string) => { const p = by.get(id); return !!p && p.mainPass !== null && !p.flaky && !p.ref && !p.netStop; };
   const done = new Set((s.one?.compared ?? []).filter((id) => !(s.one?.unsure ?? []).includes(id)));
@@ -67,6 +69,12 @@ export function exitProblemsOf(s: Pick<ExitSwitch, "sw" | "hist" | "one">, probs
   if (!guardsOnly && s.hist && s.hist.touched.length) {
     add(uniq([...s.hist.worse, ...s.hist.better]), EXIT_LIMITS.moved + (s.one?.unsure.length ?? 0));
     add([...s.hist.touched].sort((a, b) => hash(s.sw + a) - hash(s.sw + b)), EXIT_LIMITS.touched);
+  }
+  // その型の番（off でも印が立つ）: 今の main で外れの問題から（直りが見える）・当たりの問題も少し（悪くなるのが見える）
+  if (!guardsOnly && s.mainFired?.length) {
+    const xs = [...s.mainFired].sort((a, b) => hash(s.sw + a) - hash(s.sw + b));
+    add(xs.filter((id) => by.get(id)?.mainPass === false), Math.max(out.length, EXIT_LIMITS.mainFail));
+    add(xs, Math.max(out.length, EXIT_LIMITS.mainFired));
   }
   // 守りの種類: 今夜の main が合格の問題（不合格だと悪くなった事が見えない）。種類を2つ持つ問題から
   for (const k of requiredKinds) {
@@ -118,11 +126,11 @@ export function exitRowOf(s: ExitSwitch, probs: readonly ExitProblem[], o: { bas
   if (!o.mainReady) return mk("no_problem", "今夜の main の組の答えがまだ無い（組が終わってから選ぶ）");
   const ids = exitProblemsOf(s, probs, unseen.length ? unseen : o.requiredKinds, unseen.length > 0);
   if (unseen.length ? !ids.length : ids.length < ONE_MIN_REACHED) return mk("no_problem", `選べる問題が ${ids.length}問（線 ${ONE_MIN_REACHED}）`);
-  const by = new Map(probs.map((p) => [p.id, p])), touched = new Set(s.hist?.touched ?? []);
+  const by = new Map(probs.map((p) => [p.id, p])), touched = new Set([...(s.hist?.touched ?? []), ...(s.mainFired ?? [])]);
   const capUsd = exitCapUsdOf(ids, touched, (id) => !!by.get(id)?.draft);
   const nearPrep = !!one && one.matMiss >= 3; // 前の晩に材料の欠けで比べられない問題が多かった＝下ごしらえから流す
   if (unseen.length) return mk("stack", `悪化0・効きあり。守りの種類 ${unseen.join(",")} だけ前と今でまだ比べていない＝守りの問題だけ流す`, { ids, capUsd, nearPrep });
-  return mk("stack", s.hist?.touchedN ? `全部 on の晩で 良${s.hist.betterN}・悪${s.hist.worseN}・触れた ${s.hist.touchedN}（効く見込み ${score}）` : "全部 on の晩に印が立っていない＝入力が変わるかから見る", { ids, capUsd, nearPrep });
+  return mk("stack", s.hist?.touchedN ? `全部 on の晩で 良${s.hist.betterN}・悪${s.hist.worseN}・触れた ${s.hist.touchedN}（効く見込み ${score}）` : s.mainFired?.length ? `今夜の main でこの型の番 ${s.mainFired.length}問（印は off でも立つ）＝狙いの問題で見る` : "全部 on の晩に印が立っていない＝入力が変わるかから見る", { ids, capUsd, nearPrep });
 }
 
 /** 全部の行と、今夜積む順（純関数）。同じ印の仲間は1晩に1本（親→短い名）・効く見込みの順・4本に1本は歴史の無い物・見込みがマイナスの物は最後 */
@@ -145,8 +153,9 @@ export function planExit(sws: readonly ExitSwitch[], probs: readonly ExitProblem
   }
   const st = rows.filter((r) => r.code === "stack");
   const known = st.filter((r) => info.get(r.sw)!.hist?.touchedN).sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.sw.localeCompare(b.sw));
+  const aimed = (sw: string): boolean => (info.get(sw)!.mainFired?.length ?? 0) >= ONE_MIN_REACHED;
   const plus = known.filter((r) => (r.score ?? 0) >= 0), minus = known.filter((r) => (r.score ?? 0) < 0);
-  const fresh = st.filter((r) => !info.get(r.sw)!.hist?.touchedN).sort((a, b) => Number(!!info.get(a.sw)!.one) - Number(!!info.get(b.sw)!.one) || (b.ledgerId ?? 0) - (a.ledgerId ?? 0) || a.sw.localeCompare(b.sw));
+  const fresh = st.filter((r) => !info.get(r.sw)!.hist?.touchedN).sort((a, b) => Number(!!info.get(a.sw)!.one) - Number(!!info.get(b.sw)!.one) || Number(aimed(b.sw)) - Number(aimed(a.sw)) || (b.ledgerId ?? 0) - (a.ledgerId ?? 0) || a.sw.localeCompare(b.sw)); // 狙いの問題が分かっている物から
   const order: ExitRow[] = [];
   for (let i = 0; plus.length || fresh.length; i++) { const pick = i % 4 === 3 ? fresh.shift() ?? plus.shift() : plus.shift() ?? fresh.shift(); if (pick) order.push(pick); }
   order.push(...minus);

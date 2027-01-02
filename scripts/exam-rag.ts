@@ -18,6 +18,8 @@ import { buildIndex, ragSelect, recordFixedLinks } from "./lib/exam-rag-run";
 import { loadCards, loadLinks, readPendingLinks } from "./lib/exam-rag-store";
 import { fillProblemsFromShared } from "./lib/exam-problems-store";
 import { formatLinks, topLinks } from "./lib/exam-rag";
+import { ackSetMismatches } from "./lib/ack-set-gold";
+import { addFoundGaps } from "./lib/found-gap-ledger";
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -39,9 +41,19 @@ function stageOf(p: Prob): "brain" | "draft" {
   return s === "draft" ? "draft" : "brain";
 }
 
+/** 2027-01-02 統括役（#2307）: 「約束の返信は済み・お客様はお礼だけ」の問題の正解が竹内さんの決め（2d0f33cf・d9dbb756・4caa9324）と食い違っていれば台帳の穴に出す（0 が正しい・失敗しても目録は止めない） */
+async function ackSetGoldCheck(ps: readonly Prob[]): Promise<void> {
+  try {
+    const bad = ackSetMismatches(ps as never);
+    console.log(`お礼だけの番の正解と竹内さんの決めの食い違い: ${bad.length}問${bad.length ? `（${bad.slice(0, 12).map((x) => x.id).join("・")}）` : ""}`);
+    if (bad.length && !arg("only")) await addFoundGaps(sb, [{ title: "試験の正解が竹内さんの決めと食い違う（約束の返信は済み・お客様はお礼だけの番）", owner: "統括役", area: "試験", next: `${bad.length}問: ${bad.slice(0, 20).map((x) => `${x.id} ${x.from.join("|")}→${x.accept.join("|")}`).join("・")}。直し方: npx tsx scripts/exam-ack-set-gold.ts --apply（spec.json を直して会話の写しを置き直す）`.slice(0, 400) }], "exam-rag");
+  } catch (e) { console.warn(`お礼だけの番の正解の点検ができなかった: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
 (async () => {
   if (flag("index")) {
     const ps = problems();
+    await ackSetGoldCheck(ps); // 2027-01-02 統括役（#2307）
     const st = await buildIndex(sb, ps as never, { stageOf: stageOf as never, cassetteDir: DEFAULT_CASSETTE_DIR, relink: flag("relink") });
     // 2027-01-02 統括役: 表に書けないまま 0 で終わり、12/26〜01/01 の問題が目録に無いのに見張り（exam-thinking-canon の晩の台本）が緑だった → 書けない物があれば 3 で終わる
     const why = [st.failed.length ? `表に書けない ${st.failed.length}（${st.failed.slice(0, 8).join("・")}）` : "", flag("need-db") && st.store !== "db" ? "表でなく手元に書いた（鍵か表が無い）" : ""].filter(Boolean);

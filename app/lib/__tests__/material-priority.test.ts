@@ -42,7 +42,8 @@ assert.equal(USED_MARKERS.check_promise_flow({ cpf: "a", aix: "property_check_re
 assert.equal(USED_MARKERS.check_promise_flow({ cpf: "q", aix: "" }), true);
 assert.equal(USED_MARKERS.check_promise_flow({ cpf: "q", aix: "property_check_result" }), false);
 assert.equal(USED_MARKERS.pickup_promise_flow({ ppf: "r", aix: "property_send" }), true);
-assert.equal(USED_MARKERS.pickup_promise_flow({ ppf: "n", aix: "property_send" }), false);
+assert.equal(USED_MARKERS.pickup_promise_flow({ ppf: "n", aix: "property_send" }), true); // 2027-01-02 統括役: 候補の記録が無い番も物件の AIX（竹内さん 12/31・4caa9324）
+assert.equal(USED_MARKERS.pickup_promise_flow({ ppf: "n", aix: "" }), false);
 assert.equal(USED_MARKERS.pickup_promise_flow({ aix: "" }), null);
 assert.equal(USED_MARKERS.route_backplan({ bpn: "estimate", aix: "estimate_sheet" }), true);
 assert.equal(USED_MARKERS.route_backplan({ bpn: "estimate", aix: "viewing_invite" }), false);

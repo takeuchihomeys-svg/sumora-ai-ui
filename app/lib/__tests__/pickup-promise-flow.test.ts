@@ -20,7 +20,9 @@ t("揃っていない → ack_not_ready", pickupPromiseFlowOf(base, [], 0, now).
 t("候補の数が分からない時は場面にしない", pickupPromiseFlowOf(base, [], null, now).scene === null);
 t("約束を果たした後は当たらない", pickupPromiseFlowOf(base, [{ aix_type: "property_send", sent_at: at(8) }], 3, now).scene === null);
 t("お礼以外（問い）は当たらない", pickupPromiseFlowOf([...base.slice(0, 2), { sender: "customer", text: "駐車場はありますか？", createdAt: at(10) }], [], 3, now).scene === null);
-t("1行: 揃っている時は物件ピックアップした・揃っていない時は受けの返信", pickupPromiseFlowLine(r1).includes("property_send") && pickupPromiseFlowLine(pickupPromiseFlowOf(base, [], 0, now)).includes("出来次第") && pickupPromiseFlowLine(null) === "");
+const notReady = pickupPromiseFlowLine(pickupPromiseFlowOf(base, [], 0, now));
+t("1行: 揃っている時は物件ピックアップした", pickupPromiseFlowLine(r1).includes("property_send") && pickupPromiseFlowLine(null) === "");
+t("1行: 送れる候補の記録が無い時も物件ピックアップした（竹内さんの決め 12/31 4caa9324・受けの返信にしない）", notReady.includes("property_send") && notReady.includes("返信を書かず") && !/受けの短い返信（|出来次第お送り/.test(notReady));
 t("既定 off", !brainPickupPromiseFlowOn({}) && brainPickupPromiseFlowOn({ BRAIN_PICKUP_PROMISE_FLOW: "on" }));
 const bc = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
 t("配線: on の時だけ材料に入れる", bc.includes("ppf.brainPickupPromiseFlowOn() && !isPostApplyStatus(convStatus)") && bc.includes("materialMarks.pickup_promise_flow"));

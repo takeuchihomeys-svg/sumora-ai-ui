@@ -35,7 +35,7 @@ console.log("行の中身（今の決まりの id と向き）");
 const row = (id: string) => AIX_BOUNDARIES.find((b) => b.id === id)!;
 t("v2_origin は 9de893ed・44fd05d5 を出所に・送った部屋＝見積書／持ち込み＝確認", /9de893ed/.test(row("estimate_vs_check_v2_origin").source) && /44fd05d5/.test(row("estimate_vs_check_v2_origin").source) && /送った部屋なら 見積書送る/.test(row("estimate_vs_check_v2_origin").take) && /持ち込んだ部屋なら/.test(row("estimate_vs_check_v2_origin").take));
 t("v2_promise は a092eb66・確認＋見積は確認が先・見積だけはすぐ見積書", /a092eb66/.test(row("estimate_vs_check_v2_promise").source) && /確認＋見積/.test(row("estimate_vs_check_v2_promise").take) && /見積だけの約束なら/.test(row("estimate_vs_check_v2_promise").take));
-t("v2_conditions は 1f03674d・d9dbb756・候補の記録が無くても条件が揃えば AIX", /1f03674d/.test(row("pickup_ack_v2_conditions").source) && /d9dbb756/.test(row("pickup_ack_v2_conditions").source) && /候補の記録が無くても/.test(row("pickup_ack_v2_conditions").take));
+t("v2_conditions は 4caa9324・d9dbb756・候補の記録が無くても条件が揃っていなくても AIX", /^竹内さんの決め 4caa9324/.test(row("pickup_ack_v2_conditions").source) && /d9dbb756/.test(row("pickup_ack_v2_conditions").source) && /候補の記録が無くても/.test(row("pickup_ack_v2_conditions").take));
 t("材料の1行は『決めるのはあなた』のまま", aixBoundaryLine(boundariesFor({ ...base, pickupScene: "ack_not_ready", v2On: true })).includes("決めるのはあなた"));
 
 console.log("行が言う向き（当ての物差し）");
@@ -43,8 +43,8 @@ t("旧 prev_none は事実によらず見積書", boundaryExpect("estimate_vs_ch
 t("v2_origin: 送った部屋＝見積書・持ち込み＝物件確認した・分からない＝null", boundaryExpect("estimate_vs_check_v2_origin", { roomOrigin: "sent" }) === "estimate_sheet" && boundaryExpect("estimate_vs_check_v2_origin", { roomOrigin: "brought" }) === "property_check_result" && boundaryExpect("estimate_vs_check_v2_origin", {}) === null);
 t("旧 prev_check は物件確認した", boundaryExpect("estimate_vs_check_prev_check") === "property_check_result");
 t("v2_promise: 確認がまだ＝物件確認した・返した後＝見積書", boundaryExpect("estimate_vs_check_v2_promise", { checkOpen: true }) === "property_check_result" && boundaryExpect("estimate_vs_check_v2_promise", { checkOpen: false }) === "estimate_sheet");
-t("旧 pickup_ack_not_ready は返信", boundaryExpect("pickup_ack_not_ready") === "返信");
-t("v2_conditions: 揃う＝物件ピックアップした・揃わない＝返信", boundaryExpect("pickup_ack_v2_conditions", { conditionsReady: true }) === "property_send" && boundaryExpect("pickup_ack_v2_conditions", { conditionsReady: false }) === "返信");
+t("旧 pickup_ack_not_ready も物件ピックアップした（12/31 の決め 4caa9324）", boundaryExpect("pickup_ack_not_ready") === "property_send" && row("pickup_ack_not_ready").aix === "property_send" && /4caa9324/.test(row("pickup_ack_not_ready").source));
+t("v2_conditions: 条件が揃っていても揃っていなくても物件ピックアップした（12/31 の決め 4caa9324）", boundaryExpect("pickup_ack_v2_conditions", { conditionsReady: true }) === "property_send" && boundaryExpect("pickup_ack_v2_conditions", { conditionsReady: false }) === "property_send");
 t("知らない id は null", boundaryExpect("nope") === null);
 
 console.log("brain-core に V2 の行を足していない");

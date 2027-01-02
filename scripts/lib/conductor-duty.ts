@@ -108,7 +108,7 @@ export const PART_KEYS_1230: Readonly<Record<string, readonly string[]>> = {
 };
 /** 2027-01-02 作業員W2（#2253 の3歩目の続き・統括役の決め 01/02）: 材料の印はあるのに部品の表に行が無かった作ったまま off の3本（app/lib/conductor-ownership の interest_leaf・follows_promise_only・mindset_gap_leaf）を土台の下へ（ほかの表は触らない） */
 export const PART_KEYS_0102: Readonly<Record<string, readonly string[]>> = {
-  "route.path": ["interest_leaf"], "n.promise": ["follows_promise_only"], "n.feeling": ["mindset_gap_leaf"],
+  "route.path": ["interest_leaf", "aix_set_ack" /* 統括役 #2307・AIX_SET_ACK_TURN（search_now_keep_aix と同じ道筋） */], "n.promise": ["follows_promise_only"], "n.feeling": ["mindset_gap_leaf"],
 };
 const DUTY_ROWS_0 = dutyRowsWithFoundations(CONDUCTOR_DUTY_BASE, FOUNDATION_N);
 const PLACED = placedByDuty(DUTY_ROWS_0);

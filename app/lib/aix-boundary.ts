@@ -83,7 +83,8 @@ export const AIX_BOUNDARIES: readonly Boundary[] = [
   { id: "check_brought_new", aix: "返信", vs: "property_check_result", when: "お客様が今の通で物件を送ってきた・まだ確認の約束をしていない", take: "まず「確認させて頂きます」の約束の返信（結果が手元にある時だけすぐ【物件確認した】）", source: "竹内さんの決め 11/25 ③" },
   { id: "check_ack_plus", aix: "返信", vs: "property_check_result", when: "確認の約束の後、お客様が了承に一言足した", take: "足した所に返信・結果が揃ったら【物件確認した】", source: "竹内さんの決め 11/25 ④" },
   { id: "pickup_ack_ready", aix: "property_send", vs: "返信", when: "探す約束の後、お客様がお礼だけ・送れる候補が揃っている", take: "返信は書かず AIX【物件ピックアップした】", source: "竹内さんの決め 11/26（揃っている時 AIX 2/2）" },
-  { id: "pickup_ack_not_ready", aix: "返信", vs: "property_send", when: "探す約束の後、お客様がお礼だけ・送れる候補がまだ揃っていない", take: "受けの短い返信（揃い次第お送り）・揃ったら【物件ピックアップした】", source: "竹内さんの決め 11/26（揃っていない時 返信 4/6）" },
+  // 2027-01-02 統括役（#2307・#598 の残り）: 11/26 の「揃っていない時は受けの短い返信」は 12/02・12/31 の竹内さんの決めで変わった（4caa9324＝候補の記録が無い・条件が揃っていない時も、今ある条件で探して AIX）→ 2行とも今の決めに直した（どちらも off の部品が読む行＝on にする前に直した）
+  { id: "pickup_ack_not_ready", aix: "property_send", vs: "返信", when: "探す約束の後、お客様がお礼だけ・送れる候補の記録はまだ無い", take: "返信は書かず（受けの短い返信・足りない条件を聞く返信にしない）、今ある条件で探して AIX【物件ピックアップした】", source: "竹内さんの決め 12/31 4caa9324（11/26 の受けの短い返信を改めた）" },
   // 2026-12-02 作業員A（夜の読み night-a-1201・audit-aix-pair-boundary・軸 直前の AIX 64%→74%）: 竹内さん本人が 見積書送る か 物件確認した を押した番を直前の AIX で分けた
   { id: "estimate_vs_check_prev_none", aix: "estimate_sheet", vs: "property_check_result", when: "見積・確認の番で、まだこの会話で AIX を送っていない", take: "見積書送る（物件確認した より先）", source: "竹内さん本人の番 16番中12（75%・端末で竹内さんと決まった番（staff_writer_source が device・group_speaker）だけ・night-a-1201 の数え直し 12/02）・本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
   { id: "estimate_vs_check_prev_recommend", aix: "estimate_sheet", vs: "property_check_result", when: "見積・確認の番で、直前に送った AIX が 物件オススメ", take: "見積書送る", source: "竹内さん本人の番 14番中10（71%・端末で竹内さんと決まった番（staff_writer_source が device・group_speaker）だけ・night-a-1201 の数え直し 12/02）・本番の照らし（6/1 以降・竹内さん本人の番・night-a-1201）" },
@@ -97,7 +98,7 @@ export const AIX_BOUNDARIES: readonly Boundary[] = [
   //   直前の AIX が物件オススメでも、その後にお客様が持ち込んだ部屋の見積を頼む番がある＝粗い。V2 の estimate_vs_check_v2_origin と同じ「部屋の出所で分ける」1行に寄せられる（寄せるかは当ての数を見てから）。
   { id: "estimate_vs_check_v2_origin", aix: "estimate_sheet", vs: "property_check_result", when: "見積・確認の番で、まだこの会話で AIX を送っていない", take: "見積を頼まれた部屋がこちらの送った部屋なら 見積書送る／お客様が持ち込んだ部屋なら、まず「募集状況の確認＋最大限割引した御見積書」の約束の返信→確かめた後に【物件確認した】（結果に御見積書を同封）", source: "竹内さんの決め 9de893ed（送った部屋への見積の依頼は見積書 52件中47）・44fd05d5・0f475703（持ち込みは確認＋見積の約束→後で物件確認した）" },
   { id: "estimate_vs_check_v2_promise", aix: "estimate_sheet", vs: "property_check_result", when: "見積・確認の番で、直前に送った AIX が 物件確認した", take: "見積の約束の中身で分ける: 確認＋見積の約束で、その確認の結果をまだ返していなければ【物件確認した】が先（お客様が結果の後に新しく持ち込んだ部屋も、まだ確かめていないので【物件確認した】に御見積書を同封）／結果を返した後か、見積だけの約束なら、返信を挟まずすぐ 見積書送る", source: "竹内さんの決め a092eb66（12/02）・44fd05d5（持ち込みは確認＋見積の両方）" },
-  { id: "pickup_ack_v2_conditions", aix: "property_send", vs: "返信", when: "探す約束の後、お客様がお礼・了承だけ・送れる候補の記録はまだ無い", take: "条件（エリア・家賃・間取りが第一にあり要確認でない）が揃っていれば、返信は書かず AIX【物件ピックアップした】（候補の記録が無くても）／揃っていなければ受けの短い返信", source: "竹内さんの決め 1f03674d（12/02）・d9dbb756（12/09 お礼だけの番は開いた約束を果たす AIX）" },
+  { id: "pickup_ack_v2_conditions", aix: "property_send", vs: "返信", when: "探す約束の後、お客様がお礼・了承だけ・送れる候補の記録はまだ無い", take: "返信は書かず AIX【物件ピックアップした】（候補の記録が無くても・条件が揃っていない時も、今ある条件で探す）", source: "竹内さんの決め 4caa9324（12/31・1f03674d の「条件が揃っていれば」を広げた）・d9dbb756（12/09 お礼だけの番は開いた約束を果たす AIX）" },
   { id: "general_explain", aix: "返信", vs: "property_check_result", when: "退去予定の部屋の一般的な流れ・広告の仕組みなど、物件ごとの確かめが要らない説明を聞かれた", take: "確かめずに返信で説明する（確認の約束・物件確認した ではない）", source: "q059・q069（竹内さん本人は返信）" },
 ];
 export type BoundaryCtx = { checkScene: string | null; pickupScene: string | null; customerAsked: boolean; /** 2026-12-02: 直前の AIX（prevAixOf）・見積か確認の番か・AIX_BOUNDARY_PREVAIX */ prevAix?: string | null; estimateTurn?: boolean; prevAixOn?: boolean; /** 2026-12-13 PREVAIX_BOUNDARY_V2（渡さない時は env／段階の口で読む） */ v2On?: boolean };
@@ -130,11 +131,10 @@ export function boundaryExpect(id: string, f: BoundaryFacts = {}): string | null
     case "estimate_vs_check_prev_none": return "estimate_sheet";
     case "estimate_vs_check_prev_recommend": return "estimate_sheet";
     case "estimate_vs_check_prev_check": return "property_check_result";
-    case "pickup_ack_not_ready": return "返信";
-    case "pickup_ack_ready": return "property_send";
+    case "pickup_ack_not_ready": case "pickup_ack_ready": return "property_send"; // 2027-01-02: 候補の記録が無い番も 12/31 の決め 4caa9324
     case "estimate_vs_check_v2_origin": return f.roomOrigin === "sent" ? "estimate_sheet" : f.roomOrigin === "brought" ? "property_check_result" : null;
     case "estimate_vs_check_v2_promise": return f.checkOpen == null ? null : f.checkOpen ? "property_check_result" : "estimate_sheet";
-    case "pickup_ack_v2_conditions": return f.conditionsReady == null ? null : f.conditionsReady ? "property_send" : "返信";
+    case "pickup_ack_v2_conditions": return "property_send"; // 2027-01-02: 条件の揃いでは分けない（4caa9324）
     default: return null;
   }
 }
