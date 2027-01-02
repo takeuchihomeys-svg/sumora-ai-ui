@@ -10,12 +10,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitGatesOf, exitHistOf, exitMainLabelOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
+import { applyPicks, pickFileOf, pickMode, type PickFile } from "./lib/exam-pick";
+import { EXIT_CODES, EXIT_JA, EXIT_LIMITS, EXIT_PLAN_DIR, exitAddArgv, exitBaseRateOf, exitCapUsdOf, exitGatesOf, exitHistOf, exitMainLabelOf, exitNeverFiredOf, exitOffParents, exitOneOf, exitPlanLine, exitStackedOf, planExit, type ExitProblem, type ExitSwitch } from "./lib/exit-plan";
 import { mergeOneResults, oneGroupsOf, oneLabelOf } from "./lib/one-only";
 import { readOneResults, usableOneResults } from "./lib/one-only-files";
 import { ownCodeChangedSince } from "./lib/switch-own-code";
 import { nightFlakyOf } from "./lib/night-problem-marks";
 import { loadOwnerPending, switchNamesOfCell } from "./lib/owner-pending";
+import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { aggregateSwitchEffect } from "./lib/switch-effect";
 import { groupRowsOf, nightKeyOfMs, readNightEffects } from "./lib/switch-effect-files";
 import { tallyRows, type ExamRowLite, type SpecLite } from "./lib/realmiss-compare";
@@ -43,7 +45,7 @@ const ls = (d: string) => { try { return readdirSync(d); } catch { return [] as 
 type MainNote = { label: string; ids: string[]; parts: Array<{ key: "m" | "a" | "g" | "x"; ids: string[]; draftIds: string[] }>; head: string; at: string; endedAt?: string; candidates: string; dropFp: string };
 type Cand = { on: string[]; keepOff: string[]; rows: CandRow[]; day: string };
 type Job = { label: string; env?: Record<string, string> | null };
-type PlanFile = { v: 1; night: string; runs: Array<{ at: string; main: string; mainReady: boolean; line: string; queued: string[]; refused: Array<{ sw: string; why: string }>; slots: number }>; rows: unknown[] };
+type PlanFile = { v: 1; night: string; runs: Array<{ at: string; main: string; mainReady: boolean; line: string; queued: string[]; refused: Array<{ sw: string; why: string }>; slots: number; /** 試験のブレインの控えをどう使ったか（night＝控えの晩・null は控え無し） */ brain?: { night: string | null; used: string[]; aimed: string[]; note: string } }>; rows: unknown[] };
 
 async function main(): Promise<void> {
   const t0 = Date.now(), lap = ((): ((s: string) => void) => { let p = t0; return (s) => { const n = Date.now(); if (flag("time")) console.log(`  [${n - p}ms] ${s}`); p = n; }; })(), cache = examCacheRoot(), root = arg("root", process.cwd()), Q = join(cache, "exam-queue");
@@ -82,8 +84,9 @@ async function main(): Promise<void> {
   lap(`問題 ${probs.length}`);
   // ─── スイッチ（候補の名簿 ∪ 台帳の off・試験中） ───
   const [led, ovr, hits, pending] = await Promise.all([
-    sb.from("work_items").select("id, switch_name, stage").in("stage", ["built_off", "testing", "passed"]).not("switch_name", "is", null).limit(1000),
-    sb.from("rollout_overrides").select("switch_name, stage").limit(3000), loadShadowHitRows(sb as never), loadOwnerPending(sb)]);
+    // 2027-01-02 統括役（supabase-limit-guard）: 1回 1,000行で黙って切れる読みを頁で（台帳の off は 385行・段の表は 447行＝増えると静かに抜ける）
+    fetchAllRowsResult<{ id: number; switch_name: string; stage: string }>((a, b) => sb.from("work_items").select("id, switch_name, stage").in("stage", ["built_off", "testing", "passed"]).not("switch_name", "is", null).order("id").range(a, b), { label: "work_items" }),
+    fetchAllRowsResult<{ switch_name: string; stage: string }>((a, b) => sb.from("rollout_overrides").select("switch_name, stage").order("switch_name").range(a, b), { label: "rollout_overrides" }), loadShadowHitRows(sb as never), loadOwnerPending(sb)]);
   if (led.error || ovr.error) throw new Error(`台帳か段の表が読めない（${led.error?.message ?? ovr.error?.message}）`);
   if (!pending) throw new Error("竹内さん待ちの問いが読めない＝積まない（答え待ちを越えて試さない）");
   lap("DB");
@@ -131,14 +134,26 @@ async function main(): Promise<void> {
   });
   const slots = Math.max(0, EXIT_LIMITS.perNight - oneTonight.size);
   const plan = planExit(sws, probs, { baseRate, requiredKinds: required, mainReady, slots: sws.length });
+  // 試験のブレイン（scripts/exam-pick.ts・2027-01-02）: 外れを1番ずつ読んだ予想で、どれから試すか・どの番を狙うかを替える（計画の関所・守り・1組の数と額の上限は上のまま）。
+  //   今夜の控えが無い晩（DeepSeek が止まった等）は3晩以内の一番新しい控えで並べる。控えがどれも無い・EXAM_PICK=off は今まで通り数の順
+  const pickAt = (n: string): PickFile | null => { const p = readJson<PickFile>(pickFileOf(cache, n)); return p?.v === 1 && Array.isArray(p.rank) && Array.isArray(p.misses) ? p : null; };
+  const brainMode = pickMode(process.env), found = brainMode === "off" ? null : [0, 1, 2, 3].map((d) => pickAt(new Date(Date.parse(`${nightKey}T00:00:00Z`) - d * 86_400_000).toISOString().slice(0, 10))).find((p) => !!p) ?? null;
+  const pick = found && brainMode === "shadow" ? { ...found, mode: "shadow" as const } : found;
+  const probOf = new Map(probs.map((p) => [p.id, p])), swOf = new Map(sws.map((s) => [s.sw, s]));
+  const compared = (id: string, sw: string) => { const o = swOf.get(sw)?.one; return !!o && o.compared.includes(id) && !o.unsure.includes(id); };
+  const brain = applyPicks(plan.stack, pick, { okTarget: (id, sw) => { const p = probOf.get(id); return !!p && p.mainPass === false && !p.flaky && !p.ref && !p.netStop && !compared(id, sw); }, keep: (id) => (probOf.get(id)?.kinds.length ?? 0) > 0 });
+  const before = new Map(plan.stack.map((r) => [r.sw, r.ids]));
+  const stack = brain.stack.map((r) => (r.ids === before.get(r.sw) ? r : { ...r, capUsd: exitCapUsdOf(r.ids, new Set([...(swOf.get(r.sw)?.hist?.touched ?? []), ...r.ids.filter((id) => !before.get(r.sw)!.includes(id))]), (id) => !!probOf.get(id)?.draft) }));
+  const stackAt = new Map(stack.map((r, i) => [r.sw, { ids: r.ids, why: r.why, order: i + 1 }]));
   const passable = sws.filter((s) => !(s.tableStage && s.tableStage !== "off") && !s.prodOn && !s.gates.length).length, offN = plan.rows.length - plan.counts.live;
 
   lap("計画");
   // ─── 出す ───
   console.log(`${exitPlanLine(plan)}`);
   console.log(`  main の組 ${mainLabel}: ${mainWhy ?? `そろった（${probs.length}問・合格 ${probs.filter((p) => p.mainPass).length}）`}${mainWhy && mainReady ? "（--any-head＝見るだけ）" : ""}・全体の動き ${baseRate}・使った晩 ${agg.nights.length}・1本だけの組の控え ${ones.use.length}（使わない ${ones.dropped.length}）・off ${offN}本のうち後の関所を全部通れる形 ${passable}本・今夜積んだ ${oneTonight.size}/${EXIT_LIMITS.perNight}`);
+  console.log(`  ${brain.note}`);
   for (const d of ones.dropped.slice(0, 6)) console.log(`  使わない控え ${d.label}: ${d.why}`);
-  for (const [i, r] of plan.stack.slice(0, flag("all") ? 999 : 12).entries()) console.log(`  ${String(i + 1).padStart(2)}. ${r.sw}（#${r.ledgerId ?? "—"}・${oneLabelOf(r.sw, mmdd)}・${r.ids.length}問・上限 $${r.capUsd.toFixed(2)}${r.nearPrep ? "・下ごしらえから" : ""}${r.exit === "code_default" ? "・通ったらコードの既定で on" : ""}）: ${r.why}`);
+  for (const [i, r] of stack.slice(0, flag("all") ? 999 : 12).entries()) console.log(`  ${String(i + 1).padStart(2)}. ${r.sw}（#${r.ledgerId ?? "—"}・${oneLabelOf(r.sw, mmdd)}・${r.ids.length}問・上限 $${r.capUsd.toFixed(2)}${r.nearPrep ? "・下ごしらえから" : ""}${r.exit === "code_default" ? "・通ったらコードの既定で on" : ""}）: ${r.why}`);
   for (const c of EXIT_CODES) { if (c === "stack") continue; const xs = plan.rows.filter((r) => r.code === c); if (xs.length) console.log(`  【${EXIT_JA[c]} ${xs.length}】${(flag("all") ? xs : xs.slice(0, 8)).map((r) => (flag("all") ? `\n    ${r.sw}（${r.why}）` : r.sw)).join(flag("all") ? "" : ",")}${!flag("all") && xs.length > 8 ? ` ほか${xs.length - 8}` : ""}`); }
 
   // ─── 積む（今夜の main がそろっている時だけ・上から・晩の上限で断られたら止める） ───
@@ -146,7 +161,7 @@ async function main(): Promise<void> {
   if (flag("queue")) {
     const max = Math.min(slots, Math.max(0, Number(arg("max", String(EXIT_LIMITS.perCall))) || 0));
     if (!tonight || mainWhy) console.log(`  積まない: ${!tonight ? "今夜の晩でない（--night）" : mainWhy}`);
-    else for (const r of plan.stack) {
+    else for (const r of stack) {
       if (queued.length >= max || refused.length >= 8) break;
       const label = oneLabelOf(r.sw, mmdd), argv = exitAddArgv(r, { cwd: root.replace(/\\/g, "/"), label, mainLabel });
       const q = (x: string) => (/[\s"]/.test(x) ? `"${x.replace(/"/g, '\\"')}"` : x);
@@ -159,7 +174,7 @@ async function main(): Promise<void> {
   }
   const file = join(cache, EXIT_PLAN_DIR, `${tonight ? nightKey : `view-${mmdd}`}.json`);
   const prev = readJson<PlanFile>(file);
-  const rec: PlanFile = { v: 1, night: tonight ? nightKey : mmdd, runs: [...(prev?.runs ?? []), { at: new Date().toISOString(), main: mainLabel, mainReady: !mainWhy, line: exitPlanLine(plan), queued, refused, slots }].slice(-40), rows: plan.rows.map((r) => ({ sw: r.sw, id: r.ledgerId, code: r.code, why: r.why, next: r.next, score: r.score, exit: r.exit, ...(r.ids.length ? { ids: r.ids } : {}) })) };
+  const rec: PlanFile = { v: 1, night: tonight ? nightKey : mmdd, runs: [...(prev?.runs ?? []), { at: new Date().toISOString(), main: mainLabel, mainReady: !mainWhy, line: exitPlanLine(plan), queued, refused, slots, brain: { night: pick?.night ?? null, used: brain.used.slice(0, 20), aimed: brain.aimed.slice(0, 20), note: brain.note } }].slice(-40), rows: plan.rows.map((r) => { const s = stackAt.get(r.sw), ids = s?.ids ?? r.ids; return { sw: r.sw, id: r.ledgerId, code: r.code, why: r.why, next: r.next, score: r.score, exit: r.exit, ...(ids.length ? { ids } : {}), ...(s ? { order: s.order } : {}), ...(s && s.why !== r.why ? { brain: s.why } : {}) }; }) };
   mkdirSync(join(cache, EXIT_PLAN_DIR), { recursive: true }); writeFileSync(file, JSON.stringify(rec));
   if (flag("write")) {
     const day = new Date(t0 + 9 * 3_600_000).toISOString().slice(0, 10), source = "scripts/exit-plan.ts（統括役・#2253）";

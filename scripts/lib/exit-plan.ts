@@ -85,6 +85,12 @@ export function exitProblemsOf(s: Pick<ExitSwitch, "sw" | "hist" | "one">, probs
   return out;
 }
 
+/** 1組の上限の額（純関数）: 触れた問題は 1・印の立たない問題は答えが同じで済む事が多いので 0.6 で見積もる。試験のブレインが問題を入れ替えた後も同じ数え方で出し直す（exit-plan.ts） */
+export function exitCapUsdOf(ids: readonly string[], touched: ReadonlySet<string>, draftOf: (id: string) => boolean): number {
+  const est = ids.reduce((a, id) => a + (draftOf(id) ? 0.045 : 0.03) * (touched.has(id) ? 1 : 0.6), 0) + 0.24;
+  return Math.min(EXIT_LIMITS.maxUsd, Math.max(EXIT_LIMITS.minUsd, Math.ceil(est * 1.15 * 20) / 20));
+}
+
 /** 1本の次の手（純関数）。仲間の見分けと順番は planExit が後から */
 export function exitRowOf(s: ExitSwitch, probs: readonly ExitProblem[], o: { baseRate: number; requiredKinds: readonly GuardKind[]; mainReady: boolean }): ExitRow {
   const score = exitScoreOf(s.hist, o.baseRate);
@@ -113,8 +119,7 @@ export function exitRowOf(s: ExitSwitch, probs: readonly ExitProblem[], o: { bas
   const ids = exitProblemsOf(s, probs, unseen.length ? unseen : o.requiredKinds, unseen.length > 0);
   if (unseen.length ? !ids.length : ids.length < ONE_MIN_REACHED) return mk("no_problem", `選べる問題が ${ids.length}問（線 ${ONE_MIN_REACHED}）`);
   const by = new Map(probs.map((p) => [p.id, p])), touched = new Set(s.hist?.touched ?? []);
-  const est = ids.reduce((a, id) => a + (by.get(id)?.draft ? 0.045 : 0.03) * (touched.has(id) ? 1 : 0.6), 0) + 0.24;
-  const capUsd = Math.min(EXIT_LIMITS.maxUsd, Math.max(EXIT_LIMITS.minUsd, Math.ceil(est * 1.15 * 20) / 20));
+  const capUsd = exitCapUsdOf(ids, touched, (id) => !!by.get(id)?.draft);
   const nearPrep = !!one && one.matMiss >= 3; // 前の晩に材料の欠けで比べられない問題が多かった＝下ごしらえから流す
   if (unseen.length) return mk("stack", `悪化0・効きあり。守りの種類 ${unseen.join(",")} だけ前と今でまだ比べていない＝守りの問題だけ流す`, { ids, capUsd, nearPrep });
   return mk("stack", s.hist?.touchedN ? `全部 on の晩で 良${s.hist.betterN}・悪${s.hist.worseN}・触れた ${s.hist.touchedN}（効く見込み ${score}）` : "全部 on の晩に印が立っていない＝入力が変わるかから見る", { ids, capUsd, nearPrep });

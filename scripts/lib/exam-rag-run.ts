@@ -22,7 +22,8 @@ async function embed(texts: string[]): Promise<{ vectors: Array<number[] | null>
   for (let i = 0; i < texts.length; i += 64) { const r = await embedTexts(texts.slice(i, i + 64)); out.push(...r.vectors); tokens += r.tokens; }
   return { vectors: out, tokens };
 }
-async function maskFn(): Promise<(s: string) => string> {
+/** 札の字の伏せ方（目録の台本と、目録にまだ無い問題をその場で札にする exam-pick.ts が使う） */
+export async function maskFn(): Promise<(s: string) => string> {
   const { maskForEmbedding } = await import("../../app/lib/pii-mask");
   return (s: string) => maskRoomNo(maskForEmbedding(maskExamText(s, null)));
 }
