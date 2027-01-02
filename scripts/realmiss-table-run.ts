@@ -38,7 +38,7 @@ import { assignSpareProblems, spareModeOf, spareOn as examSpareOn } from "./lib/
 import { SPARE_PROBLEMS_ENV, spareProblemsEnvValue } from "../app/lib/exam-spare-problem";
 import { nightLabelsOf, REALMISS_GATE_HOLD_CODE, tablePriorityArg, type RealmissGateCounts } from "./lib/realmiss-auto";
 import { carryOf, carryOn, carryOutcomeLines, carryOutcomeOf, type CarryOutcome, type CarryPair, type CarryRec } from "./lib/realmiss-carry"; // 2027-01-02 W2（#2297）: 前の晩に消えた問の持ち越し
-import { autoAddedPath, mergeAdded } from "./lib/miss-cover-run"; // 2027-01-02 統括役（外れの問題集・KB b3532808）: 自動で結んだ番の名簿
+import { autoAddedPath, mergeAdded, type AddedFile } from "./lib/miss-cover-run"; // 2027-01-02 統括役（外れの問題集・KB b3532808）: 自動で結んだ番の名簿
 import { fillProblemsFromShared } from "./lib/exam-problems-store"; // 2027-01-02 統括役: 手元に無い問題を共有の置き場から足す
 import { partStopOf } from "./lib/realmiss-night"; // 2027-01-02 W2（#2297）: 持ち越しの上限の訳（統括役の 52fe61558 と同じ import の行を触らない）
 import { compareGroups, DECISION_TAG_RE, groupMismatchNotes, judgeWorseOf, nightStdOf, reportLines, stdStatusLine, UNCOMPARABLE_FILE, uncomparableLine, uncomparableOf, type ExamRowLite, type SpecLite, type TableRowLite } from "./lib/realmiss-compare";
@@ -70,7 +70,7 @@ const UNMEASURED_HOLD_FILE = "scripts/brain-exam/realmiss-unmeasured-hold.json";
 /** 表に無い1本ずつの試験の問題（比べに足す・統括役 12/23）{ ids: { id: どの試験か } } */
 const ADDED_FILE = "scripts/brain-exam/realmiss-added.json";
 /** 足した問題の名簿（git）＋外れの番を自動で結んだ控え（git の外・exam-cache/realmiss-added-auto.json・scripts/lib/miss-cover-run.ts が晩に書く）。2027-01-02 統括役: 外れた番が人の手を待たずに次の晩の組に入る */
-const addedFile = (): AddedFile => { const specs = specMap(); return mergeAdded(readJson<AddedFile>(ADDED_FILE), readJson<AddedFile>(autoAddedPath(examCacheRoot())), (id) => specs.has(id)) as AddedFile; };
+const addedFile = (): AddedFile => { const specs = specMap(); return mergeAdded(readJson<AddedFile>(ADDED_FILE), readJson<AddedFile>(autoAddedPath(examCacheRoot())), (id) => specs.has(id)); };
 const RESULTS_DIR = join("scripts", "brain-exam", "results");
 
 const jstDay = (d = new Date()) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
@@ -234,9 +234,6 @@ function decisionTagsOf(): Map<string, string[]> {
   const s = readJson<Array<{ id: string; tags?: string[] }>>(SPEC_FILE) ?? [];
   return new Map(s.map((x) => [x.id, (x.tags ?? []).filter((t) => DECISION_TAG_RE.test(t))] as const).filter(([, t]) => t.length));
 }
-/** 足す問題の名簿（ids＝id → 足した訳・meta＝表の外の見張りの番の符号: 段の決め（本番の AI の道）と比べの場面に使う） */
-type AddedMeta = { watch?: number; scene?: string; ai?: string[]; staff?: string[] };
-type AddedFile = { ids?: Record<string, string>; meta?: Record<string, AddedMeta> };
 function tableRows(): TableRowLite[] { return tableRaw().map(({ id, kind, watch, scene, tags }) => ({ id, kind, watch, scene, tags })); }
 function specMap(): Map<string, SpecLite & { stage?: string; type?: string }> {
   const s = readJson<Array<SpecLite & { stage?: string; type?: string }>>(SPEC_FILE) ?? [];
