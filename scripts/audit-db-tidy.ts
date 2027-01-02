@@ -21,6 +21,7 @@ import {
   type ExamProblemLite, type ExamTidyCounts, type LinkCounts, type RetiredWatch,
 } from "../app/lib/exam-tidy";
 import { RETIRED_FILE } from "./exam-problem-decisions";
+import { isThinDayMetric } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255）: 材料の足りない日の行（<族>:_thin）は物差しの名前に数えない
 import { fetchAllRowsResult } from "./lib/fetch-all-rows";
 import { ledgerAreaTally, type LedgerAreaTally } from "../app/lib/ledger-area-dict";
 import { LINE_ORIGINS, LINE_RULE_SINCE, closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts, type CloseLineRowIn } from "./lib/close-line"; // 2026-12-30 統括役（#2093）
@@ -86,7 +87,7 @@ async function main() {
     if (qd.error || !qd.data) { console.log(`物差しを読めない: ${qd.error?.message}（物差しの数は書かない）`); }
     else {
       const per = new Map<string, { last: string; n: number }>();
-      for (const r of qd.data) { const c = per.get(r.metric); if (!c) per.set(r.metric, { last: r.day, n: 1 }); else { c.n++; if (r.day > c.last) c.last = r.day; } }
+      for (const r of qd.data) { if (isThinDayMetric(r.metric)) continue; const c = per.get(r.metric); if (!c) per.set(r.metric, { last: r.day, n: 1 }); else { c.n++; if (r.day > c.last) c.last = r.day; } }
       const cut7 = new Date(nowMs + 9 * 3600_000 - 7 * 86_400_000).toISOString().slice(0, 10);
       metricNames = per.size;
       metricStale7 = [...per.values()].filter((v) => v.last < cut7).length;

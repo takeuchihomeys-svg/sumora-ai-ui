@@ -39,6 +39,7 @@ import { examRunSpans, reflogMoves, movesDuringRuns } from "./lib/stall-detector
 import { conductorWaits, type ConductorWait } from "./lib/stall-detectors"; // 2027-01-01 統括役（#2190 ②・KB 0145d1dc）: 統括役の OK 待ちの止まり・別の1行
 import { silentThreads as silentThreadsOf, taskLedgerIds } from "./lib/stall-detectors"; // 2027-01-02 統括役（work_log_unclosed）: 作業名の #番号の行の段・別の1行
 import { workersOf } from "./lib/stall-detectors"; // 2026-12-25 作業員W1（#1701 (ii)）: 作業員の名の比べ（normalizeActor）と最後の動き・別の1行
+import { isThinDayMetric } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255）: 材料の足りない日の行（<族>:_thin）を族の書かれた日と分ける・別の1行
 import { queueHeadOrderOf, queueLongWaitsOf, type QueueWaitJob } from "./lib/stall-detectors"; // 2027-01-01 作業員W2（#2196）: 列の頭の追い越し・対の後ろの版・長く待つ依頼・別の1行
 import { timeGatesOpenAt } from "./lib/exam-conductor-core"; // 2027-01-01 作業員W2（#2196）: 長く待つは係の時刻の関所が開いていた時間だけ数える
 import { balanceLowLineUsd, balanceReadingOfLine, COST_WATCH_BALANCE_FILE, COST_WATCH_DIR, COST_WATCH_STALE_HOURS, COST_WATCH_SUMMARY_FILE } from "./lib/cost-record-watch"; // 2027-01-01 作業員W2（#2199）: DeepSeek の残高の線・別の1行
@@ -915,20 +916,21 @@ export async function metricFamilyFacts(sb: SupabaseClient, nowMs: number, cache
   const jstDay = (ms: number) => new Date(ms + 9 * H).toISOString().slice(0, 10);
   const refDay = jstDay(nowMs - D);
   const days = Array.from({ length: 15 }, (_, i) => jstDay(nowMs - i * D));
-  const fresh: FamilyDays = {};
+  const fresh: FamilyDays = {}, thinFresh: FamilyDays = {};
   const readDay = async (day: string): Promise<boolean> => {
     for (let from = 0; from < 20_000; from += 1000) {
       const { data, error } = await sb.from("quality_daily").select("metric").eq("day", day).order("metric").range(from, from + 999);
       if (error) return false;
-      for (const r of (data ?? []) as Array<{ metric: string }>) { const xs = (fresh[metricFamily(String(r.metric))] ??= []); if (!xs.includes(day)) xs.push(day); }
+      for (const r of (data ?? []) as Array<{ metric: string }>) { const xs = ((isThinDayMetric(String(r.metric)) ? thinFresh : fresh)[metricFamily(String(r.metric))] ??= []); if (!xs.includes(day)) xs.push(day); }
       if ((data ?? []).length < 1000) return true;
     }
     return true;
   };
   for (let i = 0; i < days.length; i += 5) if ((await Promise.all(days.slice(i, i + 5).map(readDay))).some((ok) => !ok)) return null;
-  let memo: { days?: FamilyDays; lookedBack?: Record<string, string> } = {};
+  let memo: { days?: FamilyDays; thin?: FamilyDays; lookedBack?: Record<string, string> } = {};
   try { if (existsSync(cacheFile)) memo = JSON.parse(readFileSync(cacheFile, "utf8")) as typeof memo; } catch { memo = {}; }
   let merged = mergeFamilyDays(memo.days ?? null, fresh, refDay);
+  const thin = mergeFamilyDays(memo.thin ?? null, thinFresh, refDay);
   const lookedBack: Record<string, string> = Object.fromEntries(Object.entries(memo.lookedBack ?? {}).filter(([, d]) => d === refDay));
   const safe = (f: string) => /^[A-Za-z0-9_-]+$/.test(f);
   const famFilter = (f: string) => `metric.eq.${f},metric.like.${f}:*`;
@@ -938,20 +940,20 @@ export async function metricFamilyFacts(sb: SupabaseClient, nowMs: number, cache
     // 2026-12-26 統括役（上限の門・1000ちょうど）: .limit(1000) は1回の読みで黙って切れる＝頁で全部読む（族の行は日×名で1000を超えうる・id で並びを固める）
     const { data, error } = await fetchAllRowsResult<{ day: string; metric: string }>((a, b) => sb.from("quality_daily").select("day,metric").gte("day", backFrom).lt("day", windowStart).or(famFilter(x.family)).order("day", { ascending: false }).order("id").range(a, b), { label: "flow family back" });
     if (error) continue;
-    const add = [...new Set(((data ?? []) as Array<{ day: string; metric: string }>).filter((r) => metricFamily(String(r.metric)) === x.family).map((r) => r.day))];
+    const add = [...new Set(((data ?? []) as Array<{ day: string; metric: string }>).filter((r) => metricFamily(String(r.metric)) === x.family && !isThinDayMetric(String(r.metric))).map((r) => r.day))];
     if (add.length) merged = mergeFamilyDays(merged, { [x.family]: add }, refDay);
     lookedBack[x.family] = refDay;
   }
-  try { writeFileSync(cacheFile, JSON.stringify({ at: new Date(nowMs).toISOString(), refDay, days: merged, lookedBack })); } catch { /* 控えが書けなくても続ける */ }
+  try { writeFileSync(cacheFile, JSON.stringify({ at: new Date(nowMs).toISOString(), refDay, days: merged, thin, lookedBack })); } catch { /* 控えが書けなくても続ける */ }
   const runners = writerRunnersOf(root);
   const writers: Record<string, FamilyWriter> = {};
-  for (const x of familyStalls(merged, refDay).filter((s) => (s.state === "stalled" || s.state === "once") && safe(s.family)).slice(0, 40)) {
+  for (const x of familyStalls(merged, refDay, { thin }).filter((s) => (s.state === "stalled" || s.state === "once") && safe(s.family)).slice(0, 40)) {
     const { data, error } = await sb.from("quality_daily").select("metric,source").eq("day", x.lastDay).or(famFilter(x.family)).limit(20);
     if (error) continue;
     const row = ((data ?? []) as Array<{ metric: string; source: string | null }>).find((r) => metricFamily(String(r.metric)) === x.family);
     writers[x.family] = writerWhereOf(row?.source ?? null, runners);
   }
-  return { refDay, days: merged, writers };
+  return { refDay, days: merged, thin, writers };
 }
 
 /** cron_run_logs の名前の一覧（索引 cron_name を1歩ずつ飛ぶ＝名前の数＋1回の小さい読み・全件は読まない）。1日は控えを使う */
