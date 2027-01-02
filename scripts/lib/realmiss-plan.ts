@@ -43,6 +43,7 @@
 //      同じ外れが何晩で回ってきたかを数えて出す。」
 import { UNIT_USD } from "./exam-brain";
 import { judgePath, type PathCode } from "./brain-exam-score";
+import { carryLine, type CarryRec } from "./realmiss-carry";
 
 export type PlanUnit = { brain: number; draft: number };
 /** 1問1回の見込みの単価（exam-brain.UNIT_USD: ブレイン $0.030・下書きはそれに $0.015 を足す・夜の安い時間は×1） */
@@ -98,6 +99,8 @@ export type NightPlanIn = {
   lastMissIncluded?: ReadonlyMap<string, string>;
   /** 今夜の晩（YYYY-MM-DD）。一回りの晩数（前に入ってから何晩）を数えるのに使う・無ければ数えない */
   night?: string | null;
+  /** 2027-01-02 W2（#2297・親 #2296）: 前の晩に消えた問（realmiss-carry.carryOf）。各部の先頭に置き、上限で削らない（先に流す外れと同じ側）。--defer-added の晩も流す。無い・空は今まで通り */
+  carry?: CarryRec | null;
 };
 /** 2026-12-30 W2（#1918 (b)）: 比が無い晩の比・数える晩の数・数える晩の外れの回の結果の行のある問題の数の下限 */
 export const PLAN_ON_RATIO_DEFAULT = 1.3;
@@ -153,7 +156,7 @@ export type SceneCut = { scene: string; total: number; kept: number; deferred: n
  */
 export type MissCycle = { estNights: number | null; ranGapMax: number | null; waitMax: number | null };
 /** 2027-01-01 W2（#2225）: 回す外れの部（total・kept・deferred・byScene は回す外れだけ・first＝先に流す外れ＝減らさない） */
-export type MissRot = { total: number; kept: number; keepRatio: number; deferred: Array<{ id: string; scene: string }>; byScene: SceneCut[]; first: { fixed: string[]; fresh: string[] }; cycle: MissCycle };
+export type MissRot = { total: number; kept: number; keepRatio: number; deferred: Array<{ id: string; scene: string }>; byScene: SceneCut[]; first: { fixed: string[]; fresh: string[]; /** 2027-01-02 W2（#2297）: 前の晩に消えて持ち越した外れ（前の版のファイルには無い） */ carried?: string[] }; cycle: MissCycle };
 export type NightPlan = {
   capUsd: number; groups: number; perGroupCapUsd: number; unit: PlanUnit; reps: Record<PlanPart, number>;
   /** 流す順（守りは場面を交互に） */ parts: Record<PlanPart, string[]>;
@@ -173,6 +176,8 @@ export type NightPlan = {
   addedDeferred?: AddedDeferred[];
   /** そのうち前の組み方の晩にも回した問題（続けて流れていない） */
   addedDeferredAgain?: { night: string; ids: string[] } | null;
+  /** 2027-01-02 W2（#2297）: 前の晩に消えて今夜の先頭に入れた問（carryOf の控え＋部ごとの id・前の版のファイルには無い＝次の晩の「続けて消えた」は1晩目から） */
+  carry?: CarryRec & { byPart: Record<PlanPart, string[]> };
 };
 
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
@@ -240,17 +245,23 @@ export function planNight(o: NightPlanIn): NightPlan {
   const caps = o.onRatio ? groupCapsOf(o.capUsd, groups, o.onRatio.value) : null;
   const perGroupCap = caps ? caps.main : o.capUsd / groups;
   const by = (part: PlanPart) => o.problems.filter((p) => p.part === part);
-  const missAll = by("miss"), addedAll = by("added"), keepAll = by("guard").filter((g) => g.keep), guard = by("guard").filter((g) => !g.keep);
+  // 2027-01-02 W2（#2297）: 持ち越し（前の晩に消えた問）は各部の先頭・上限で削らない（回す外れ・守りの一回りの外に出す）
+  const carryIds = new Set(o.carry?.ids ?? []);
+  const isCarry = (p: PlanProblem) => carryIds.has(p.id);
+  const missAll = by("miss"), addedAll = by("added"), keepAll = by("guard").filter((g) => g.keep), guardAll = by("guard").filter((g) => !g.keep);
+  const carryMiss = missAll.filter(isCarry), carryGuard = guardAll.filter(isCarry), guard = guardAll.filter((g) => !isCarry(g));
   // 2027-01-01 W2（#2225）: 先に流す外れ（直した印・まだ外れの部に入っていない新しい外れ＝減らさない）と回す外れ（場面ごとに同じ割合・入った晩が古い物から）
   const lastMiss = o.lastMissIncluded ?? new Map<string, string>();
   const isFirst = (p: PlanProblem) => !!p.fixed || !lastMiss.has(p.id);
-  const first = missAll.filter(isFirst), rotAll = missAll.filter((p) => !isFirst(p));
+  const first = missAll.filter((p) => !isCarry(p) && isFirst(p)), rotAll = missAll.filter((p) => !isCarry(p) && !isFirst(p));
   // 2026-12-27 W2（#1707）: deferAdded の晩は足した問題の部（足した問題＋減らさない守り）を全部次の晩へ（既定は今まで通り全部流す・減らさない）
-  const added = o.deferAdded ? [] : addedAll, keepGuard = o.deferAdded ? [] : keepAll;
-  const addedDeferred: AddedDeferred[] = o.deferAdded ? [...addedAll, ...keepAll].map((p) => ({ id: p.id, scene: p.scene, ...(p.keep ? { keep: true as const } : {}) })) : [];
+  //   持ち越しの足した問題・減らさない守りは --defer-added の晩も流す（次の晩へ回さない）・部の中は持ち越しが先
+  const carryFirst = (xs: ReadonlyArray<PlanProblem>) => [...xs.filter(isCarry), ...xs.filter((p) => !isCarry(p))];
+  const added = carryFirst(o.deferAdded ? addedAll.filter(isCarry) : addedAll), keepGuard = carryFirst(o.deferAdded ? keepAll.filter(isCarry) : keepAll);
+  const addedDeferred: AddedDeferred[] = o.deferAdded ? [...addedAll, ...keepAll].filter((p) => !isCarry(p)).map((p) => ({ id: p.id, scene: p.scene, ...(p.keep ? { keep: true as const } : {}) })) : [];
   const prevDeferred = new Set(o.prevAddedDeferred?.ids ?? []);
   const again = addedDeferred.filter((d) => prevDeferred.has(d.id)).map((d) => d.id);
-  const fixed = costOf(first, o.reps.miss, u) + costOf(added, o.reps.added, u) + costOf(keepGuard, o.reps.guard, u);
+  const fixed = costOf([...carryMiss, ...first], o.reps.miss, u) + costOf(added, o.reps.added, u) + costOf(keepGuard, o.reps.guard, u) + costOf(carryGuard, o.reps.guard, u);
   // 2027-01-01 W2（#2225・統括役 01/01 19時台「回す外れと守りの分け方はイ（残りの額を回す外れと守りで同じ割合に分ける）」・訳「守りが毎晩 0 だと段上げの関所が
   //   悪化 0 を表の守りで確かめられない・直りも悪化も毎晩見える形を先に」）: 残りの額に入る一番多い数 k を、回す外れと守りの数で最大剰余に割り（同じ割合）、
   //   それぞれの中は場面ごとに同じ割合（まだ入っていない／入った晩が古い順・同じなら表の順）。回す外れが無い晩（前の組み方が無い）は守りだけ＝今まで通り
@@ -265,13 +276,13 @@ export function planNight(o: NightPlanIn): NightPlan {
     if (fixed + cost <= perGroupCap + 1e-9) { rotChosen = rc; chosen = gc; rotKept = km; kept = kg; break; }
   }
   const keptIds = new Set([...chosen.values()].flat().map((x) => x.id));
-  const guardOrder = interleaveChosen(chosen);
+  const guardOrder = [...carryGuard.map((g) => g.id), ...interleaveChosen(chosen)];
   const deferred = guard.filter((x) => !keptIds.has(x.id)).map((x) => ({ id: x.id, scene: x.scene }));
   const byScene = sceneCutsOf(gp.sizes, chosen);
   const rot = { chosen: rotChosen, kept: rotKept, sizes: rp.sizes };
   const rotKeptIds = new Set([...rot.chosen.values()].flat().map((x) => x.id));
   // 外れの部の順: 先に流す外れ（表の順）→ 回す外れ（場面を交互）。先に流す外れだけの晩（前の組み方が無い）は表の順＝今まで通り
-  const missOrder = [...first.map((p) => p.id), ...interleaveChosen(rot.chosen)];
+  const missOrder = [...carryMiss.map((p) => p.id), ...first.map((p) => p.id), ...interleaveChosen(rot.chosen)];
   const missById = new Map(missAll.map((p) => [p.id, p]));
   const rotDeferred = rotAll.filter((p) => !rotKeptIds.has(p.id));
   const gapsOf = (xs: ReadonlyArray<PlanProblem>) => (o.night ? xs.map((p) => nightsBetween(lastMiss.get(p.id)!, o.night!)).filter((x): x is number => x !== null) : []);
@@ -279,11 +290,11 @@ export function planNight(o: NightPlanIn): NightPlan {
   const missRot: MissRot = {
     total: rotAll.length, kept: rot.kept, keepRatio: rotAll.length ? r6(rot.kept / rotAll.length) : 1,
     deferred: rotDeferred.map((p) => ({ id: p.id, scene: p.scene })), byScene: sceneCutsOf(rot.sizes, rot.chosen),
-    first: { fixed: first.filter((p) => p.fixed).map((p) => p.id), fresh: first.filter((p) => !p.fixed).map((p) => p.id) },
+    first: { fixed: first.filter((p) => p.fixed).map((p) => p.id), fresh: first.filter((p) => !p.fixed).map((p) => p.id), ...(o.carry ? { carried: carryMiss.map((p) => p.id) } : {}) },
     cycle: { estNights: rotAll.length && rot.kept ? Math.ceil(rotAll.length / rot.kept) : null, ranGapMax: maxOf(gapsOf(rotAll.filter((p) => rotKeptIds.has(p.id)))), waitMax: maxOf(gapsOf(rotDeferred)) },
   };
   const parts: Record<PlanPart, string[]> = { miss: missOrder, added: [...added, ...keepGuard].map((p) => p.id), guard: guardOrder };
-  const inRun = [...missOrder.map((id) => missById.get(id)!), ...added, ...keepGuard, ...guard.filter((x) => keptIds.has(x.id))];
+  const inRun = [...missOrder.map((id) => missById.get(id)!), ...added, ...keepGuard, ...carryGuard, ...guard.filter((x) => keptIds.has(x.id))];
   // 減らさない守りは足した問題の部で流す（回数は守りの回数のまま）
   const partOf = (p: PlanProblem): PlanPart => (p.keep ? "added" : p.part);
   const repOf = (p: PlanProblem) => o.reps[p.part];
@@ -299,12 +310,13 @@ export function planNight(o: NightPlanIn): NightPlan {
     capUsd: o.capUsd, groups, perGroupCapUsd: r6(perGroupCap), unit: u, reps: { ...o.reps }, parts,
     draftIds: inRun.filter((p) => p.draft).map((p) => p.id), repsOf,
     est: { byPart, brainRuns: byPart.miss.brainRuns + byPart.added.brainRuns + byPart.guard.brainRuns, draftRuns: byPart.miss.draftRuns + byPart.added.draftRuns + byPart.guard.draftRuns, usdPerGroup, usdTotal: usdOn === null ? r6(usdPerGroup * groups) : r6(usdPerGroup + usdOn * (groups - 1)), ...(usdOn === null ? {} : { usdOn }) },
-    guards: { total: guard.length, kept, keepRatio: guard.length ? r6(kept / guard.length) : 1, deferred, byScene, neverBefore: guard.filter((x) => keptIds.has(x.id) && !last.has(x.id)).length, keepIds: keepGuard.map((x) => x.id) },
+    guards: { total: guardAll.length, kept: kept + carryGuard.length, keepRatio: guardAll.length ? r6((kept + carryGuard.length) / guardAll.length) : 1, deferred, byScene, neverBefore: guard.filter((x) => keptIds.has(x.id) && !last.has(x.id)).length, keepIds: keepGuard.map((x) => x.id) },
     missRot,
-    over: fixed > perGroupCap + 1e-9 ? `先に流す外れ（直した印 ${missRot.first.fixed.length}・新しい ${missRot.first.fresh.length}）と足した問題（減らさない守りを含む）だけで1組 $${fixed.toFixed(2)} ＞ ${capName} $${perGroupCap.toFixed(2)}（回す外れ ${rotAll.length}問と守りは0・先に流す外れは減らさない＝回数か上限を決め直す）${addedDeferred.length ? `・足した問題 ${addedDeferred.length}問は次の晩へ回した` : ""}` : null,
+    over: fixed > perGroupCap + 1e-9 ? `${carryIds.size ? `持ち越し ${carryMiss.length + carryGuard.length + [...added, ...keepGuard].filter(isCarry).length}問（削らない）・` : ""}先に流す外れ（直した印 ${missRot.first.fixed.length}・新しい ${missRot.first.fresh.length}）と足した問題（減らさない守りを含む）だけで1組 $${fixed.toFixed(2)} ＞ ${capName} $${perGroupCap.toFixed(2)}（回す外れ ${rotAll.length}問と守りは0・先に流す外れは減らさない＝回数か上限を決め直す）${addedDeferred.length ? `・足した問題 ${addedDeferred.length}問は次の晩へ回した` : ""}` : null,
     why: Object.fromEntries(o.problems.map((p) => [p.id, p.why])),
     addedDeferred,
     addedDeferredAgain: again.length && o.prevAddedDeferred ? { night: o.prevAddedDeferred.night, ids: again } : null,
+    ...(o.carry ? { carry: { ...o.carry, byPart: { miss: carryMiss.map((p) => p.id), added: [...added, ...keepGuard].filter(isCarry).map((p) => p.id), guard: carryGuard.map((p) => p.id) } } } : {}),
     ...(caps && o.onRatio ? { caps, onRatio: { value: o.onRatio.value, from: o.onRatio.from, used: o.onRatio.used.map((x) => ({ ...x })), skipped: o.onRatio.skipped.map((x) => ({ ...x })) } } : {}),
   };
 }
@@ -443,6 +455,7 @@ export function planLines(p: NightPlan): string[] {
       ? `■ 1晩の組み方（上限 $${p.capUsd.toFixed(2)}＝main $${p.caps!.main.toFixed(2)} : 全部 on $${p.caps!.on.toFixed(2)}（main 1 : 全部 on 比）・単価 ブレイン $${p.unit.brain.toFixed(3)}／下書き $${p.unit.draft.toFixed(3)}＝exam-brain.UNIT_USD・夜×1）`
       : `■ 1晩の組み方（上限 $${p.capUsd.toFixed(2)}＝1組 $${p.perGroupCapUsd.toFixed(2)}×${p.groups}組・単価 ブレイン $${p.unit.brain.toFixed(3)}／下書き $${p.unit.draft.toFixed(3)}＝exam-brain.UNIT_USD・夜×1）`,
     ...(split ? [`  ${onRatioText(p.onRatio!)}`] : []),
+    ...(p.carry ? [`  ${carryLine(p.carry)}`] : []),
     pl("miss", "外れ"), ...(missRotLine(p) ? [`  ${missRotLine(p)}`] : []), pl("added", "足した問題"), pl("guard", "守り"),
     split
       ? `  main: ブレイン ${e.brainRuns}回・下書き ${e.draftRuns}回＝$${e.usdPerGroup.toFixed(2)}／全部 on の見込み $${(e.usdOn ?? e.usdPerGroup).toFixed(2)}（main×比）／${p.groups}組の合計 $${e.usdTotal.toFixed(2)}`
