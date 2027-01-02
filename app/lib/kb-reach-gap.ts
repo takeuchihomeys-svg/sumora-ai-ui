@@ -143,18 +143,29 @@ export type KbReachDay = { day: string; value: number | null; n: number | null; 
 export const kbReachDetailOf = (s: ReachSummary): NonNullable<KbReachDay["detail"]> => ({ code: s.code, situation: s.situation, none: s.none, noneRecent: s.noneRecent, scriptsOnly: s.scriptsOnly, offOnly: s.offOnly, sitStage: s.sitStage, noneTop: s.noneTop });
 /** 流れの点検の判定: ①毎朝の記録が無い・古い（2日）②状況の表だけで届く決めがあるのに状況で引くスイッチが off（作った道が閉じている）③道なしが7日前より増えた。
  *  道なしの数そのものは赤にしない（減らす仕事は ②を開けるか、状況の表の取り直し・コードにする＝理由の文に数を出す） */
-export function kbReachVerdict(latest: KbReachDay | null | undefined, weekAgo: KbReachDay | null | undefined, nowMs: number): { state: "ok" | "bad" | "unknown"; why: string } {
+/** 2027-01-02 統括役（台帳 #2304）: 「道がある」だけでは届いたと言えない（コードの印 約980行でも、決めを生んだ番に引かれるのは 27% だった）。夜の札付け scripts/kb-sit-tag.ts が毎晩書く数（quality_daily kb_sit:*）も見る */
+export type KbSitWatch = { day: string; /** 決めを生んだ番に、その決めが引かれる % */ reach: number; /** 引いた決めの向きが正解の一手と合う % */ fit: number | null; /** この7日で一番高い届く % */ best7d: number | null; untagged: number; waiting: number; review: number; oldestDays: number | null; hold: boolean };
+export const KB_SIT_TARGET = 60, KB_SIT_WAIT_DAYS = 3, KB_SIT_DROP = 3;
+/** quality_daily の行（直近10日・kb_sit:*）→ 一番新しい日の数（純関数）。届く数の行が無ければ null */
+export function kbSitWatchOf(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; detail?: unknown }>): KbSitWatch | null {
+  const of = (m: string) => rows.filter((r) => r.metric === `kb_sit:${m}` && r.value != null).sort((a, b) => (a.day < b.day ? 1 : -1)), r = of("reach"), top = r[0]; if (!top) return null;
+  const d = (top.detail && typeof top.detail === "object" ? top.detail : {}) as Partial<{ untagged: number; waiting: number; review: number; oldestDays: number | null; hold: boolean }>, fit = of("fit").find((x) => x.day === top.day);
+  return { day: String(top.day).slice(0, 10), reach: Number(top.value), fit: fit ? Number(fit.value) : null, best7d: Math.max(...r.filter((x) => Date.parse(top.day) - Date.parse(x.day) <= 7 * 86_400_000).map((x) => Number(x.value))), untagged: d.untagged ?? 0, waiting: d.waiting ?? 0, review: d.review ?? 0, oldestDays: d.oldestDays ?? null, hold: d.hold === true };
+}
+export function kbReachVerdict(latest: KbReachDay | null | undefined, weekAgo: KbReachDay | null | undefined, nowMs: number, sit?: KbSitWatch | null): { state: "ok" | "bad" | "unknown"; why: string } {
   if (latest === undefined) return { state: "unknown", why: "決めがブレインに届く道の記録を読んでいない" };
   if (latest === null) return { state: "bad", why: `毎朝の記録 ${KB_REACH_METRIC} が直近10日に無い（self-improve --write が書いていない・KB_REACH_GAP_MORNING の段を確かめる）` };
   const ageDays = (nowMs - Date.parse(`${latest.day}T00:00:00+09:00`)) / 86_400_000;
   const d = latest.detail ?? {};
   const none = d.none ?? latest.value ?? 0;
-  const base = `P1 の返信の決め ${latest.n ?? "?"}行（${latest.day.slice(5)}）: コードの印 ${d.code ?? "?"}・状況の表だけ ${d.situation ?? "?"}（状況で引く段 ${d.sitStage ?? "読めない"}）・道なし ${none}${weekAgo ? `（7日前 ${weekAgo.detail?.none ?? weekAgo.value ?? "?"}）` : ""}`;
+  const base = `P1 の返信の決め ${latest.n ?? "?"}行（${latest.day.slice(5)}）: コードの印 ${d.code ?? "?"}・状況の表だけ ${d.situation ?? "?"}（状況で引く段 ${d.sitStage ?? "読めない"}）・道なし ${none}${weekAgo ? `（7日前 ${weekAgo.detail?.none ?? weekAgo.value ?? "?"}）` : ""}${sit ? `・決めを生んだ番に届く ${sit.reach}%（目標 ${KB_SIT_TARGET}%・${sit.day.slice(5)}）・引いた決めの向きが合う ${sit.fit ?? "?"}%・札の無い決め ${sit.untagged}・表に入れる待ち ${sit.waiting}${sit.hold ? "（止め）" : ""}・見直し ${sit.review}` : ""}`;
   const bad: string[] = [];
   if (ageDays >= 2) bad.push(`記録が ${Math.floor(ageDays)}日古い`);
   if (d.sitStage === "off" && (d.situation ?? 0) > 0) bad.push(`状況の表だけで届く決め ${d.situation}行が、BRAIN_PRIORITY_KB_SITUATION=off でブレインに届いていない（作った道が閉じている・#1221 は束の試験で効きが分からず止まっている）`);
   const prev = weekAgo ? (weekAgo.detail?.none ?? weekAgo.value) : null;
   if (prev != null && none > prev) bad.push(`道なしが7日で ${prev}→${none} に増えた（新しい決めがブレインに届く道を持たずに入っている）`);
+  if (sit?.oldestDays != null && sit.oldestDays > KB_SIT_WAIT_DAYS) bad.push(`札待ちの決めが ${sit.oldestDays}日進んでいない（夜の札付けか、昼の束で表に入れる所 kb-sit-tag --fold が止まっている${sit.hold ? "・関所で止め＝入れると前より悪くなる" : ""}）`);
+  if (sit?.best7d != null && sit.reach <= sit.best7d - KB_SIT_DROP) bad.push(`決めを生んだ番に届く割合が7日で ${sit.best7d}%→${sit.reach}% に下がった`);
   if (bad.length) return { state: "bad", why: `${bad.join("／")}｜${base}${d.noneTop?.length ? `｜道なしの新しい順: ${d.noneTop.map((x) => `${x.id8}(${x.day})`).join("・")}` : ""}` };
   return { state: "ok", why: base };
 }

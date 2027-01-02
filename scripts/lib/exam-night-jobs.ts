@@ -556,6 +556,11 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   輪のすぐ後（輪がその晩に書いた竹内さん本人の番の外れ＝takeuchi_predictions watch.brain を効き目に読む）。LLM 0・費用 0・--write は台本の中の門で夜だけ。
     //   止まったら quality-chain-health の NIGHT_JOBS（backlog_st2:shadow）が次の朝に赤
     { name: "第2の竹内の見立て係の影（止まった行の古い順 30本を4つに分ける・採点・蛇口・quality_daily backlog_st2:shadow・#2235・LLM 0）", args: ["scripts/backlog-st2.ts", "--queue=ledger", "--shadow", "--write", "--rows=30"], timeoutMin: 10 },
+    // 2027-01-02 統括役（台帳 #2304・竹内さん 01/02「できる限り自動で自立してできるように」）: 竹内さんの決めがブレインの番に届く道の1つ（状況の表）に、札の無い決めを毎晩足す
+    //   （scripts/kb-sit-tag.ts）。札付けは DeepSeek（1晩 $0.5 と 4分まで・初めの晩 約555行で約$0.2・後は新しい決めの数本）＝費用あり。関所（試験の番で向きが合わない札は外す）の後に
+    //   貯め（exam-cache/kb-sit/overlay.json）、昼の束で --fold して表に入れる。quality_daily kb_sit:reach・fit・untagged は LLM が止まった晩も書く。止める: KB_SIT_TAG=off（札付けだけ）。
+    //   止まったら quality-chain-health の NIGHT_JOBS（kb_sit:reach）と流れの点検 brain_decisions_reach（札待ち 3日）が次の朝に赤
+    { name: "決めの札（札の無い竹内さんの決めに状況の札・決めが番に届く数・quality_daily kb_sit:*・#2304・費用あり 1晩 $0.5 まで）", args: ["scripts/kb-sit-tag.ts", "--llm", "--write", "--max-usd=0.5", "--budget-min=4"], timeoutMin: 10 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },

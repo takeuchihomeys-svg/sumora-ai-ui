@@ -89,6 +89,8 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "exit_chain", writer: "scripts/exit-plan.ts", chain: "morning", note: "exit_chain（#2253・nightResultsMorningSteps の EXIT_PLAN_MORNING_STEP・--write）" },
   // 2027-01-02 作業員W1（#2235・一番下に足す・並べ替えない）: quality-chain-health の読み口が見立て係の影の1行（backlog_st2:shadow・NIGHT_JOBS の名簿に足した行）を読む
   { head: "backlog_st2", writer: "scripts/backlog-st2.ts", chain: "night", note: "backlog_st2:shadow（#2235・nightZeroCostSteps・第2の竹内の輪のすぐ後・--queue=ledger --shadow --write --rows=30・台帳には書かない）" },
+  // 2027-01-02 統括役（#2304・一番下に足す・並べ替えない）: quality-chain-health の読み口（kb_sit:reach・NIGHT_JOBS の名簿に足した行）と流れの点検の kbReachFacts（kb_sit:%）が読む
+  { head: "kb_sit", writer: "scripts/kb-sit-tag.ts", chain: "night", note: "kb_sit:reach・fit・untagged（#2304・nightZeroCostSteps・見立て係の影のすぐ後・--llm --write・札付けが止まった晩も数は書く）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */

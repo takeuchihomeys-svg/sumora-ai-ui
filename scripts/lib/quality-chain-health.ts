@@ -102,6 +102,9 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   //   晩の鎖 exam-night-jobs の nightZeroCostSteps・第2の竹内の輪のすぐ後・毎晩1行 backlog_st2:shadow・scope all・day は晩の鍵＝正午より前は前の日）。
   //   入るのは 01/02 の晩の束の後＝01/02 の晩から数える（今夜の束に入らない時は from を 01-03 に）
   { name: "第2の竹内の見立て係の影", owner: "W1", re: /^backlog_st2:shadow$/, from: "2027-01-02" },
+  // 2027-01-02 統括役（台帳 #2304）: 夜の札付け（scripts/kb-sit-tag.ts・晩の鎖の見立て係の影のすぐ後・毎晩3行 kb_sit:reach／fit／untagged・scope all・day は晩の鍵）。
+  //   札付けの LLM が止まった晩も数は書く＝この行が無いのは台本ごと落ちた晩（今夜の束に入らない時は from を 01-03 に）
+  { name: "決めの札（決めが番に届く数）", owner: "統括役", re: /^kb_sit:reach$/, from: "2027-01-02" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -324,6 +327,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("foundation_gap summary", (q) => q.eq("metric", "foundation_gap:summary").eq("scope", "all"), recent),
     // 2027-01-02 作業員W1（#2235）: 名簿に足した見立て係の影も読む（backlog_st2:shadow の scope all の1行だけ・⑨ の試験が見本で止める）
     lite("backlog_st2 shadow", (q) => q.eq("metric", "backlog_st2:shadow").eq("scope", "all"), recent),
+    // 2027-01-02 統括役（#2304）: 名簿に足した決めの札も読む（kb_sit:reach の scope all の1行だけ・⑨ の試験が見本で止める）
+    lite("kb_sit reach", (q) => q.eq("metric", "kb_sit:reach").eq("scope", "all"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),

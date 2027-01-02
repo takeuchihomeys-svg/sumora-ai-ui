@@ -56,7 +56,7 @@ const W1_SIDE_STEPS = [/* 2026-12-30 作業員W1（#1889・RAG の効きの数�
 // 2026-12-27 統括役（#1879）: 連携の切れを台帳へ（統括の受け持ち表のすぐ後・位置と LLM 0 は下の自分の試験で見る）は並びの確かめの外
 //   同じ日 統括役（#1880）: 改善の輪のつなぎ目の表（地図の表のすぐ後・位置と LLM 0 は下の自分の試験で見る）
 //   2026-12-28 統括役（#2005 (4)）: 細分化の点検3つ（照らしの json の後・穴の集め口と問いの口の前・位置と LLM 0 は下の自分の試験で見る）
-const BOSS_SIDE_STEPS = [/* 2026-12-31 統括役（#1922・影の取り込みは見るだけ・回の記録だけ書く・他の仕事の json を読まない＝どこに置いても同じ） */ "scripts/shadow-exam-intake.ts", "scripts/reach-gap-ledger.ts", "scripts/audit-loop-joints.ts", "scripts/audit-closing-when.ts", "scripts/audit-branch-wide.ts", "scripts/audit-aix-pair-boundary.ts", "scripts/compound-road-daily.ts", "scripts/reply-miss-chain.ts"]; // 2026-12-29 統括役: 道の地図と複利の線（位置と LLM 0 は下の自分の試験で見る）・2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの数え（同じく下の自分の試験で見る）
+const BOSS_SIDE_STEPS = [/* 2026-12-31 統括役（#1922・影の取り込みは見るだけ・回の記録だけ書く・他の仕事の json を読まない＝どこに置いても同じ） */ "scripts/shadow-exam-intake.ts", "scripts/reach-gap-ledger.ts", "scripts/audit-loop-joints.ts", "scripts/audit-closing-when.ts", "scripts/audit-branch-wide.ts", "scripts/audit-aix-pair-boundary.ts", "scripts/compound-road-daily.ts", "scripts/reply-miss-chain.ts", /* 2027-01-02 統括役（#2304・決めの札・見立て係の影のすぐ後・下の自分の試験で見る） */ "scripts/kb-sit-tag.ts"]; // 2026-12-29 統括役: 道の地図と複利の線（位置と LLM 0 は下の自分の試験で見る）・2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの数え（同じく下の自分の試験で見る）
 // 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの3段（差の層の読み直し・AIX の外れの軸・数え）は、既にある段（差の根本の層の直近と遡り・質の仕組みの6本）と
 //   同じ台本を別の旗で読むだけ＝それらの数え・並び・止め方の試験からは名の頭で外す（外さないと root-cause-diff が9本・aix-miss-layers が2本に見える）。位置と LLM 0 は下の自分の試験で見る
 const RMC = (s: { name: string }) => s.name.startsWith(REPLY_MISS_CHAIN_STEP_HEAD);
@@ -386,7 +386,8 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   // 2026-12-28 統括役（#2005 (4)）: 細分化の点検3つを足して5本（数を決めて持つ＝名簿に足しただけで何でも外れる形にしない）
   // 2026-12-31 統括役（#2045）: 返信の外れの最初に切れたつなぎの数えを足して7本
   // 2026-12-31 統括役（#1922）: 影で割れた番→試験の問題の取り込み（見るだけ）を足して8本
-  t("#1879・#1880・#2005・12/29 道の地図・12/31 返信の外れの数え・12/31 影の取り込み: 外の名簿は8本ちょうど・どれも晩の仕事に1本ずつある（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 8 && BOSS_SIDE_STEPS.every((n) => xs.filter((x) => x.args[0] === n).length === 1));
+  // 2027-01-02 統括役（#2304）: 決めの札を足して9本
+  t("#1879・#1880・#2005・12/29 道の地図・12/31 返信の外れの数え・12/31 影の取り込み・01/02 決めの札: 外の名簿は9本ちょうど・どれも晩の仕事に1本ずつある（名前を間違えて外すと何でも通る）", BOSS_SIDE_STEPS.length === 9 && BOSS_SIDE_STEPS.every((n) => xs.filter((x) => x.args[0] === n).length === 1));
 }
 { // 2026-12-27 統括役（台帳 #1880・柱8）: 改善の輪のつなぎ目の表＝毎晩1本・地図の表（同じ晩の台帳の数）のすぐ後・--write だけ・上限 5分以下・LLM 0
   const xs = nightZeroCostSteps("x.json", { env: {} }); const L = "scripts/audit-loop-joints.ts"; const at = xs.findIndex((x) => x.args[0] === L);
@@ -619,6 +620,13 @@ t("順: 60日の照らし → 駅ごとの物差し → 先読みの当たり �
   t("#1667: 第2の竹内の輪は import をたどって LLM の呼び出しの印 0（晩の費用0）", has(S) && r.files > 1 && r.hits.length === 0, r.hits);
 }
 
+{ // 2027-01-02 統括役（台帳 #2304）: 決めの札＝毎晩1本・見立て係の影のすぐ後・--llm --write と費用と時間の上限・名に「費用あり」（LLM を呼ぶ段だと分かる）・上限の時間は台本の中の上限より長い
+  const xs = nightZeroCostSteps("x.json", { env: {} }); const S = "scripts/kb-sit-tag.ts"; const at = xs.findIndex((x) => x.args[0] === S), a = xs[at]?.args ?? [];
+  t("#2304: 決めの札は毎晩1本・見立て係の影のすぐ後・--llm --write・$0.5 まで", at > 0 && xs.filter((x) => x.args[0] === S).length === 1 && xs[at - 1].args[0] === "scripts/backlog-st2.ts" && a.includes("--llm") && a.includes("--write") && a.includes("--max-usd=0.5"), { at, a });
+  const budget = Number(a.find((x) => x.startsWith("--budget-min="))?.split("=")[1]);
+  t("#2304: 札付けの時間の上限（台本の中）は段の上限の半分まで＝数を書く時間が残る", budget > 0 && budget * 2 <= xs[at]?.timeoutMin, { budget, limit: xs[at]?.timeoutMin });
+  t("#2304: 名に費用ありと上限が出る", /費用あり/.test(xs[at]?.name ?? "") && /\$0\.5/.test(xs[at]?.name ?? "") && /#2304/.test(xs[at]?.name ?? ""), xs[at]?.name);
+}
 { // 2027-01-02 作業員W1（台帳 #2235）: 第2の竹内の見立て係の影＝毎晩1本・第2の竹内の輪のすぐ後（輪がその晩に書いた本番の番の外れを効き目に読む）・
   //   --queue=ledger --shadow --write --rows=30・上限 10分以下・LLM 0（quality_daily backlog_st2:shadow の1行・台帳には書かない）
   const xs = nightZeroCostSteps("x.json", { env: {} }); const S = "scripts/backlog-st2.ts"; const at = xs.findIndex((x) => x.args[0] === S);

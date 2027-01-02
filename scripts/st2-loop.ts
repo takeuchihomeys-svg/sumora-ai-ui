@@ -222,7 +222,7 @@ async function main() {
     thoughts = await readThoughts(sb);
   } else {
     // dry（と書かない晩）は、書いた後の形を作って数える・確かめの問いを作る（表は変えない）
-    const byId = new Map(thoughts.map((t) => [t.id, { ...t }] as const));
+    const byId = new Map<string, ThoughtRow>(thoughts.map((t) => [t.id, { ...t }] as [string, ThoughtRow]));
     for (const c of life.changes) { const t = byId.get(c.id); if (t) { t.status = c.to; t.updated_at = nowIso; if (c.to === "retired") t.retired_by = c.by; } }
     for (const c of plan.write) if (!byId.has(c.row.id)) byId.set(c.row.id, { ...c.row, created_at: nowIso, updated_at: nowIso } as unknown as ThoughtRow);
     thoughts = [...byId.values()];

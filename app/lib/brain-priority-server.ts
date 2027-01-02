@@ -49,7 +49,7 @@ export function chunkIds(ids: readonly string[], size = SIT_ID_CHUNK): string[][
   return out;
 }
 /** 2026-12-01（#902）: 状況で引く時は、P0 に加えて状況の付いた P1 の行だけを id で読む（全行は読まない＝速さの決め BRAIN_PRIORITY_KB_P0_ONLY を崩さない） */
-async function loadSitRows(sb: SupabaseClient): Promise<{ rows: RagRow[]; sits: ReadonlyMap<string, KbSituation> }> {
+export async function loadSitRows(sb: SupabaseClient): Promise<{ rows: RagRow[]; sits: ReadonlyMap<string, KbSituation> }> {
   type Row = RagRow & KbLineage;
   const readIds = async (ids: readonly string[]): Promise<Row[]> => {
     const parts = await Promise.all(chunkIds(ids).map((part) => sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority, superseded_by").in("id", part)));

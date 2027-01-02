@@ -19,7 +19,7 @@ const IN = arg("in") ?? "scripts/.out/kb-p1.json";
 const SIT_FILE = "app/lib/kb-situations.json";
 export const PRIO_34 = "q047,q048,q053,q054,q055,q076,q077,q078,q079,q106,q107,q139,q150,q138,q140,q141,q142,q143,q144,q149,q151,q156,q157,q163,q133,q134,q135,q136,q137,q160,q168,q181,q186,q194".split(",");
 
-type KbRow = { id: string; title: string; insight: string | null; rationale: string | null; context: string | null; tags: string[] | null; priority: number | null; created_at: string };
+export type KbRow = { id: string; title: string; insight: string | null; rationale: string | null; context: string | null; tags: string[] | null; priority: number | null; created_at: string };
 
 async function snapshot() {
   const { createClient } = await import("@supabase/supabase-js");
@@ -35,7 +35,8 @@ async function snapshot() {
 }
 
 // ── 状況を付ける（Haiku） ──────────────────────────────────────────────────
-const SYSTEM = `あなたは不動産仲介（スモラ）の LINE 返信のルール集を整理する係です。各ルール（竹内さんの決定）が「どんな状況の番に当てる決まりか」を決まった語彙で書き出します。
+/** 札付けの前置き（語彙と注意）。夜の札付け scripts/kb-sit-tag.ts も同じ物を使う（正本は1つ） */
+export const KB_SIT_SYSTEM = `あなたは不動産仲介（スモラ）の LINE 返信のルール集を整理する係です。各ルール（竹内さんの決定）が「どんな状況の番に当てる決まりか」を決まった語彙で書き出します。
 語彙（これ以外の値は使わない）:
 triggers（お客様が今回何を言った・聞いた・頼んだか。ルールが当てはまるきっかけ。複数可）:
 ${Object.entries(TRIGGERS).map(([k, v]) => `  ${k}: ${v}`).join("\n")}
@@ -72,7 +73,7 @@ export function nameLeftForStructure(text: string): string | null {
   const m = text.match(/(?:^|[\s。「（(：:])([A-Za-zＡ-Ｚａ-ｚ]{3,20})\s*\d{1,2}\/\d{1,2}/);
   return m && !KNOWN_LATIN.has(m[1]) ? "書き出しの名前" : null;
 }
-function rowText(r: KbRow): string {
+export function rowText(r: KbRow): string {
   const m = (x: unknown, n: number) => maskNamesForStructure(clip(x, n));
   return `id: ${r.id}\n題: ${m(r.title, 300)}\n本文: ${m(r.insight, 700)}\n理由: ${m(r.rationale, 250)}\n札: ${(r.tags ?? []).join(" / ")}`;
 }
@@ -89,7 +90,7 @@ async function structure() {
   console.log(`伏せた行 ${masked.length}/${todo.length}${masked.length ? `（${masked.map((r) => r.id.slice(0, 8)).join(",")}）` : ""}`);
   const maxUsd = Number(arg("max-usd") ?? "1");
   const B = 8;
-  const estIn = todo.reduce((a, r) => a + rowText(r).length, 0) * 1.1 + Math.ceil(todo.length / B) * SYSTEM.length * 1.1;
+  const estIn = todo.reduce((a, r) => a + rowText(r).length, 0) * 1.1 + Math.ceil(todo.length / B) * KB_SIT_SYSTEM.length * 1.1;
   const estUsd = (estIn / 1e6) * 1 + ((todo.length * 220) / 1e6) * 5;
   console.log(`付いていない行 ${todo.length}/${rows.length}・見込み 約 $${estUsd.toFixed(3)}（上限 $${maxUsd}）`);
   if (flag("dry") || !todo.length) return;
@@ -99,7 +100,7 @@ async function structure() {
   for (let i = 0; i < todo.length; i += B) {
     if (usd >= maxUsd) { console.log(`上限 $${maxUsd} に届いた → 止める（残り ${todo.length - i}行）`); break; }
     const batch = todo.slice(i, i + B);
-    const res = await ai.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 4000, temperature: 0, system: SYSTEM, messages: [{ role: "user", content: batch.map(rowText).join("\n\n---\n\n") }] });
+    const res = await ai.messages.create({ model: "claude-haiku-4-5-20251001", max_tokens: 4000, temperature: 0, system: KB_SIT_SYSTEM, messages: [{ role: "user", content: batch.map(rowText).join("\n\n---\n\n") }] });
     usd += (res.usage.input_tokens / 1e6) * 1 + (res.usage.output_tokens / 1e6) * 5;
     const txt = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
     let arr: unknown[] = [];

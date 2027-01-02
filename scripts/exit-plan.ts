@@ -107,7 +107,7 @@ async function main(): Promise<void> {
   lap("晩の効き");
   const known = new Set(STAGED_SWITCHES.map((s) => s.name));
   const ones = usableOneResults(readOneResults(cache, t0), (sw, from) => ownCodeChangedSince({ cwd: root, sw, from, known }));
-  const oneGroups = new Map(oneGroupsOf(ones.use, { flaky: marks.isFlaky, ownerOf: (id) => owner?.of(id) ?? "count", kindsOf: (id) => guards.byId[id] ?? [] }).map((g) => [g.switch, g])), merged = mergeOneResults(ones.use);
+  const oneGroups = new Map(oneGroupsOf(ones.use, { flaky: marks.isFlaky, ownerOf: (id) => owner?.of(id) ?? "none", kindsOf: (id) => guards.byId[id] ?? [] }).map((g) => [g.switch, g])), merged = mergeOneResults(ones.use);
   lap("1本だけの組の控え");
   const first = String(process.env.AUTO_STAGE_ON_FIRST ?? "pct:10").trim();
   const hold = stageUpHold(names.map((n) => ({ switch_name: n, stage: first }))), shadow = shadowGateOf([], hits, t0).blocks;

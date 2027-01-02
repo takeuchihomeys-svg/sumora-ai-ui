@@ -22,7 +22,9 @@ export function situationCompat(s: Pick<KbSituation, "action" | "aix">, accept: 
 }
 
 export type SitScoreRow = { problem: string; pulled: Array<{ id: string; fits: boolean }>; made: string[]; triggers: readonly string[] };
-export type SitScore = { problems: number; reach: number; made: number; pulled: number; fits: number; helped: number; misled: number; none: number; worst: Array<{ id: string; n: number; ok: number }>; line: string };
+export type SitScore = { problems: number; reach: number; made: number; pulled: number; fits: number; helped: number; misled: number; none: number; worst: Array<{ id: string; n: number; ok: number }>; /** 決めごとの出た数と合った数（夜の札付けの関所が読む） */ use: Array<{ id: string; n: number; ok: number }>; line: string };
+/** 割合（%・小数1桁）。母数 0 は 0 */
+export const sitPct = (a: number, b: number): number => (b ? Math.round((1000 * a) / b) / 10 : 0);
 export function summarizeSitScore(rows: readonly SitScoreRow[]): SitScore {
   let reach = 0, made = 0, pulled = 0, fits = 0, helped = 0, misled = 0, none = 0; const use = new Map<string, { n: number; ok: number }>();
   for (const r of rows) {
@@ -34,6 +36,6 @@ export function summarizeSitScore(rows: readonly SitScoreRow[]): SitScore {
   const pct = (a: number, b: number) => (b ? `${Math.round((1000 * a) / b) / 10}%` : "-");
   // 的外れに出る決め: 5回以上出て、向きの合う割合が3割より低い物（出た数の多い順）＝札が広すぎる・決めどうしが食い違う・試験の正解が古い のどれか
   const worst = [...use].map(([id, u]) => ({ id, ...u })).filter((u) => u.n >= 5 && u.ok / u.n < 0.3).sort((a, b) => (b.n - b.ok) - (a.n - a.ok));
-  return { problems: rows.length, reach, made, pulled, fits, helped, misled, none, worst,
+  return { problems: rows.length, reach, made, pulled, fits, helped, misled, none, worst, use: [...use].map(([id, u]) => ({ id, ...u })),
     line: `決めを生んだ番に届く ${reach}/${made}（${pct(reach, made)}）・引いた ${pulled} のうち向きが合う ${fits}（${pct(fits, pulled)}）・合う決めがある番 ${helped}・全部合わない番 ${misled}・1本も引かれない番 ${none}（${rows.length}問）` };
 }

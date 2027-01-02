@@ -59,7 +59,7 @@ import { ledgerFlowBalance, untouchedTodos, type FlowBalance, type UntouchedTodo
 import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineFacts } from "./lib/close-line"; // 2026-12-30 統括役（#2093・KB e1b48e32）
 import { intakeFloating } from "./lib/pillar-intake-run";
 import { floorFacts, rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run";
-import { KB_REACH_METRIC, type KbReachDay } from "../app/lib/kb-reach-gap"; // 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数 // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
+import { KB_REACH_METRIC, kbSitWatchOf, type KbReachDay } from "../app/lib/kb-reach-gap"; // 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数 // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
 import { stageOn } from "../app/lib/rollout"; // 2027-01-02 作業員W1（#2293）: 影の印の出た番が本番でもう on の組か（候補から外れる訳を分ける）
 import { MISS_LEARN_LAYER_METRICS, MISS_LEARN_OWNED_METRIC, MISS_LEARN_TOP_METRICS, MISS_LEARN_SCORED_DAYS, missLearnShadowFactOf, type MissLearnQdRow, type MissLearnShadowRow } from "./lib/miss-learn-loop"; // 2027-01-02 作業員W1（#2293・KB 599027c6）
 import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
@@ -735,7 +735,9 @@ export async function kbReachFacts(sb: SupabaseClient, nowMs: number): Promise<N
   const rows: KbReachDay[] = ((data ?? []) as Array<{ day: string; value: number | string | null; n: number | null; detail: unknown }>).map((r) => ({ day: String(r.day).slice(0, 10), value: r.value == null ? null : Number(r.value), n: r.n ?? null, detail: r.detail && typeof r.detail === "object" ? (r.detail as KbReachDay["detail"]) : null }));
   const latest = rows[0] ?? null;
   const weekAgo = latest ? rows.find((r) => Date.parse(latest.day) - Date.parse(r.day) >= 6 * 86_400_000) ?? null : null;
-  return { latest, weekAgo };
+  // 2027-01-02 統括役（#2304）: 夜の札付けの数（10日・多くて30行）。読めない時は今までの判定だけ
+  const sit = await sb.from("quality_daily").select("day,metric,value,detail").like("metric", "kb_sit:%").eq("scope", "all").gte("day", since).order("day", { ascending: false }).range(0, 49);
+  return { latest, weekAgo, sit: sit.error ? null : kbSitWatchOf((sit.data ?? []) as Array<{ day: string; metric: string; value: number | string | null; detail: unknown }>) };
 }
 
 export async function backlogMapFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["backlogMap"]> | null> {

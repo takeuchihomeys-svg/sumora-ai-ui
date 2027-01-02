@@ -15,6 +15,21 @@ import { factsOfProblem } from "./kb-situation";
 import { loadExamProblems } from "./lib/exam-brain-io";
 import { situationCompat, summarizeSitScore, type SitScoreRow } from "./lib/kb-sit-score";
 
+/** 試験の問題 → 番の状況・正解の一手・その番が生んだ決め（1回だけ計算する） */
+export type SitProblem = { id: string; text: string; turn: ReturnType<typeof turnSituationOf>; accept: string[]; made: string[] };
+export function sitProblemsOf(full: ReadonlyMap<string, unknown>, rows: readonly RagRow[]): SitProblem[] {
+  const by8 = new Map(rows.map((r) => [r.id.slice(0, 8), r]));
+  return [...full].map(([id, p]) => {
+    const f = factsOfProblem(p as never), x = p as { accept?: unknown[]; decisions?: Array<{ kb: string }> };
+    return { id, text: f.text, turn: turnSituationOf(f), accept: (x.accept ?? []).map(String), made: (x.decisions ?? []).map((d) => by8.get(d.kb)).filter((r): r is RagRow => !!r && r.priority !== 0 && isReplyP1Decision(r)).map((r) => r.id) };
+  });
+}
+/** 今の引き方（pickPulledRows・本番と同じ道）で引いた決めと、その向きが合うか。rows は札の有る決めだけに絞ってから渡すと速い */
+export function sitRowsOf(ps: readonly SitProblem[], rows: readonly RagRow[], sits: ReadonlyMap<string, KbSituation>): SitScoreRow[] {
+  const use = rows.filter((r) => r.priority === 0 || sits.has(r.id)) as RagRow[];
+  return ps.map((p) => ({ problem: p.id, made: p.made, triggers: p.turn.triggers, pulled: pickPulledRows(use, null, p.text, "2027-01-02T00:00:00Z", { situation: p.turn, sits, match: SIT_MATCH }).filter((r) => r.priority !== 0).map((r) => ({ id: r.id, fits: situationCompat(sits.get(r.id)!, p.accept) })) }));
+}
+
 const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 async function main() {
   const kb = arg("kb"); if (!kb) { console.error("--kb=<写し> が要る（scripts/kb-situation.ts --snapshot で作る）"); process.exit(2); }
@@ -23,13 +38,7 @@ async function main() {
   const items = JSON.parse(readFileSync(arg("sit") ?? join(process.cwd(), "app/lib/kb-situations.json"), "utf8")).items as Array<{ id: string }>;
   const sits = new Map<string, KbSituation>(); for (const s of items) { const n = normalizeKbSituation(s.id, s); if (n) sits.set(s.id, n); }
   const { full } = loadExamProblems(".");
-  const out: SitScoreRow[] = [];
-  for (const [id, p] of full) {
-    const f = factsOfProblem(p as never), t = turnSituationOf(f), accept = ((p as { accept?: unknown[] }).accept ?? []).map(String);
-    const ids = pickPulledRows(rows, null, f.text, "2027-01-02T00:00:00Z", { situation: t, sits, match: SIT_MATCH }).filter((r) => r.priority !== 0).map((r) => r.id);
-    const made = (((p as { decisions?: Array<{ kb: string }> }).decisions ?? [])).map((d) => by8.get(d.kb)).filter((r): r is RagRow & { is_current: boolean } => !!r && r.priority !== 0 && isReplyP1Decision(r)).map((r) => r.id);
-    out.push({ problem: id, pulled: ids.map((i) => ({ id: i, fits: situationCompat(sits.get(i)!, accept) })), made, triggers: t.triggers });
-  }
+  const out = sitRowsOf(sitProblemsOf(full, rows), rows, sits);
   const s = summarizeSitScore(out);
   console.log(s.line);
   const title = (i: string) => String(by8.get(i.slice(0, 8))?.title ?? "").slice(0, 90);

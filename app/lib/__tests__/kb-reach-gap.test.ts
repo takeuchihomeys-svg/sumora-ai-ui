@@ -1,7 +1,7 @@
 // 2026-12-23 W2（KB_REACH_GAP_MORNING）: 竹内さんの P1 の決めにブレインへ届く道があるかの点検。行は 12/15・12/23 の実物の題と適用の欄の形
 // 実行: npx tsx app/lib/__tests__/kb-reach-gap.test.ts
 import assert from "node:assert/strict";
-import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, markPlaceOf, weakCodeOf, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, kbReachVerdict, kbReachDetailOf, KB_REACH_METRIC, type ReachRow, type CodeNames } from "../kb-reach-gap";
+import { codeMarksOf, codeMarksSplit, NAME_ONLY_MARK_RE, markPlaceOf, weakCodeOf, reachKindOf, kbReachSummary, kbReachMorningLine, kbReachGapMorningOn, kbReachVerdict, kbReachDetailOf, kbSitWatchOf, KB_REACH_METRIC, type ReachRow, type CodeNames } from "../kb-reach-gap";
 let n = 0; const t = (name: string, ok: boolean) => { assert.ok(ok, name); n++; };
 
 const names: CodeNames = { files: new Set(["hold-soft-next", "check-result-aims", "two-stage"]), switches: new Set(["HOLD_SOFT_1015", "TWO_STAGE_BROUGHT_BOTH"]) };
@@ -103,5 +103,15 @@ t("既定 on・=off で止まる", kbReachGapMorningOn({}) === true && kbReachGa
   t("道なしが増えた＝赤", /道なしが7日で 0→1 に増えた/.test(kbReachVerdict(day("2027-01-02", 1, "all"), day("2026-12-26", 0, "all"), NOW).why));
   t("減った・同じ＝緑", kbReachVerdict(day("2027-01-02", 1, "all"), day("2026-12-26", 1, "all"), NOW).state === "ok");
   t("2日古い＝赤", /記録が 2日古い/.test(kbReachVerdict(day("2026-12-31", 1, "all"), null, NOW).why) && kbReachVerdict(day("2027-01-01", 1, "all"), null, NOW).state === "ok");
+  // 2027-01-02 統括役（#2304）: 夜の札付けの数（決めを生んだ番に届く割合・札待ち）
+  const q = (d: string, m: string, value: number, detail?: unknown) => ({ day: d, metric: `kb_sit:${m}`, value, detail });
+  const D = { untagged: 12, waiting: 3, review: 2, oldestDays: 1, hold: false }, w = kbSitWatchOf([q("2027-01-01", "reach", 40), q("2027-01-02", "reach", 38.5, D), q("2027-01-02", "fit", 58.8), q("2027-01-01", "fit", 10)])!;
+  t("札の数: 一番新しい日・同じ日の合う割合・7日の一番・内訳", w.day === "2027-01-02" && w.reach === 38.5 && w.fit === 58.8 && w.best7d === 40 && w.untagged === 12 && w.waiting === 3 && w.oldestDays === 1);
+  t("札の数: 行が無ければ null・判定は今までと同じ", kbSitWatchOf([]) === null && kbSitWatchOf([q("2027-01-02", "fit", 1)]) === null && kbReachVerdict(day("2027-01-02", 1, "all"), null, NOW, null).state === "ok");
+  const v = (x: Partial<typeof w>) => kbReachVerdict(day("2027-01-02", 1, "all"), null, NOW, { ...w, ...x });
+  t("緑の時も届く割合と目標が出る", v({}).state === "ok" && /決めを生んだ番に届く 38\.5%（目標 60%・01-02）・引いた決めの向きが合う 58\.8%・札の無い決め 12/.test(v({}).why));
+  t("札待ちが3日を超えた＝赤（3日ちょうどは緑）", /札待ちの決めが 4日進んでいない/.test(v({ oldestDays: 4 }).why) && v({ oldestDays: 4 }).state === "bad" && v({ oldestDays: 3 }).state === "ok" && v({ oldestDays: null }).state === "ok");
+  t("止めのまま待つと赤に止めの訳が出る", /関所で止め/.test(v({ oldestDays: 5, hold: true }).why));
+  t("届く割合が7日の一番から3ポイント下がった＝赤", /7日で 41\.5%→38\.5% に下がった/.test(v({ best7d: 41.5 }).why) && v({ best7d: 41.4 }).state === "ok");
 }
 console.log(`ok ${n}`);
