@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   unscoredReasonOf, unscoredCountsOf, freeTextJobsOf, freeTextCostLine, watchPredictionOf, watchTypeKeyOf, sendMissLinkOf, actThoughtCandidates, sceneWordsOf,
-  draftsOf, askListOf, loopCountsOf, loopQdRows, loopLineOf, thoughtUsedHits, isChangedThought, questionMissInOf, dayWindowMs, actJa, putDropJa,
+  draftsOf, askListOf, loopCountsOf, loopQdRows, loopLineOf, loopMorningLineOf, thoughtUsedHits, isChangedThought, questionMissInOf, dayWindowMs, nightWindowMs, actJa, putDropJa,
+  tpoGistOf, customerGistOf, hasCustomerGist, sidesJaOf, usedIdsOf, AIX_BUTTON_JA, SCENE_GIST, NO_GIST,
   ST2_WATCH_PREDICTED_BY, ST2_WATCH_VERDICT_BY, ST2_LOOP_METRICS, ST2_ASK_MAX, ST2_ASK_FALLBACK, WATCH_MISS_LAYER,
   type PredRowLite, type QuestionLite, type ThoughtLite, type WatchTurnLite, type AskSourceIn, type QuestionMissIn,
 } from "../st2-loop";
@@ -139,7 +140,10 @@ console.log("5 毎日の4問（形）");
   t("候補が2つ以上の迷った番は 自信 中", mayou.confidence === "中" && mayou.options.length === 3);
   t("どの問いもオススメなし（一手の問い・KB 7349b51e）・予想と効く外れの番号つき", items.every((x) => x.recommended === null && !!x.predicted && x.effects.length >= 1));
   t("予想は ai_verdict の形で読めて、予想は選択肢の印で始まる（答えの後に印で採点できる）", items.every((x) => !!parseVerdictText(x.ai_verdict) && optionMarkOf(parseVerdictText(x.ai_verdict)!.predicted) === "ア"), JSON.stringify(items.map((x) => x.ai_verdict)));
-  t("問いの字に会話の id や本文が無い（番の id・場面・一手の字だけ）", items.every((x) => !/[0-9a-f]{8}-[0-9a-f]{4}/.test(x.question) && x.question.includes(`番 ${x.turn}`)));
+  // 統括役 01/02 15時台「番の番号や型の名でなく、場面が分かる文に: お客様が何と言った番か → 竹内さんが送った文の要点 → AI の下書きの要点 → 聞く事1つ」
+  t("問いの字は場面の要点から（番の番号・型の名・場面の符号・会話の id・本文なし）", items.every((x) => !/[0-9a-f]{8}-[0-9a-f]{4}/.test(x.question) && !x.question.includes(`番 ${x.turn}`) && !/返信:|AIX:|｜/.test(x.question)
+    && x.question.startsWith("お客様が探す条件を伝えた番です。竹内さんは") && x.question.includes("。AI の下書き")), JSON.stringify(items.map((x) => x.question)));
+  t("番の番号・型の鍵は控え（turn・type_key）に残る", items.every((x) => !!x.turn && !!x.type_key && x.topic.startsWith("第2の竹内の問い（")));
   // 答えが来た後の採点（問いに写した後・取り込みと同じ関数）
   const aq = items[0];
   const q: QuestionRowIn = { id: U(90), topic: "t", question: aq.question, recommended: null, status: "answered", answer: "ア 竹内さんの送り方で", answered_at: "2027-01-03T03:00:00Z", kb_id: null, created_at: "2027-01-03T01:00:00Z", ai_verdict: aq.ai_verdict, owner_verdict: null };
@@ -154,9 +158,45 @@ console.log("5 毎日の4問（形）");
     src("turn:14", { layer: "unknown", typeKey: "U4", candidates: [], missing: ["check_promise"], extra: [] }),
   ], { asked: new Set(), nameOf: (id) => names[id] ?? null, fallback: ST2_ASK_FALLBACK });
   const a11 = it2.find((x) => x.turn === "11"), a12 = it2.find((x) => x.turn === "12"), a13 = it2.find((x) => x.turn === "13"), a14 = it2.find((x) => x.turn === "14");
-  t("割れた番: 竹内さんの送り方と下書きの一手を 入れる・入れない で並べる", a11?.options[0] === "ア 竹内さんの送り方（探す約束を入れる）" && a11?.options[1] === "イ 下書きの一手（探す約束を入れない）", JSON.stringify(a11?.options));
-  t("一手が同じで文だけ割れた番: 文の形の問い（揺れとして外す選択肢つき・予想は印で始まる）", !!a12 && a12.question.includes("文の形") && a12.options.length === 3 && a12.options[2].includes("採点から外す") && optionMarkOf(a12.predicted) === "ア", JSON.stringify(a12));
-  t("迷った番・根が分からない番の問いは竹内さんの一手を過去の形で（余分・足りないの字を出さない）", !!a13 && a13.question.includes("見積の約束を入れなかった") && !!a14 && a14.question.includes("確認の約束を入れた") && ![a13, a14].some((x) => /余分|足りない/.test(x!.question)), JSON.stringify([a13?.question, a14?.question]));
+  t("割れた番: 選択肢は一手の中身が先（入れる・入れない）・誰の送り方かは後ろ", a11?.options[0] === "ア 探す約束を入れる（竹内さんの送り方）" && a11?.options[1] === "イ 探す約束を入れない（下書きの送り方）" && a11?.options[2].startsWith("ウ 場合で分ける"), JSON.stringify(a11?.options));
+  t("一手が同じで言い回しだけ割れた番: 数えるか数えないかの2択（予想は印で始まる）", !!a12 && a12.question.endsWith("言い回しの違いを外れに数えますか？") && a12.options.length === 2 && a12.options[1].startsWith("イ 数えない") && optionMarkOf(a12.predicted) === "ア", JSON.stringify(a12));
+  t("竹内さんの一手と下書きの一手を別の文で（余分・足りないの字を出さない）", !!a13 && a13.question.includes("竹内さんは返信で「見積の約束」は入れませんでした。AI の下書きは「見積の約束」を入れました。") && !!a14 && a14.question.includes("竹内さんは返信で「確認の約束」を入れました。AI の下書きは「確認の約束」は入れませんでした。")
+    && ![a13, a14].some((x) => /余分|足りない/.test(x!.question)), JSON.stringify([a13?.question, a14?.question]));
+  // 選択肢の考えは「名前（言い分の頭）」＝軸の名前だけだと違いが一目で分からない
+  const it3 = askListOf([src("turn:21", { link: "考えが無い", typeKey: "V1", candidates: [], missing: ["photo"], extra: [] })], { asked: new Set(), nameOf: (id) => names[id] ?? null, statementOf: (id) => (id === "ax:stage" ? "お客様がどこまで進んでいるか（問い合わせ・内覧・申込）で一手を変えるのが竹内さんのやり方" : null), fallback: ST2_ASK_FALLBACK, max: 3 });
+  t("考えの選択肢に言い分の頭（34字まで）・言い分の無い考えは名前だけ", it3[0]?.options[0].startsWith("ア お客様の段（お客様がどこまで") && it3[0].options[0].endsWith("…）") && it3[0].options[1] === "イ こちらが確かに言えるか", JSON.stringify(it3[0]?.options));
+  // 同じ自信・同じ効く外れの数なら、場面の要点がある番を先に（問いだけで竹内さんが答えられる）
+  const ctx = askListOf([
+    src("turn:41", { link: "正解の揺れ", layer: "set_aside", typeKey: "X1", candidates: [], scene: "AIX:viewing_invite", missing: [], extra: [], staffAix: ["property_check_result"], draftAix: "viewing_invite", at: "2026-12-30T00:00:00Z" }),
+    src("turn:42", { link: "正解の揺れ", layer: "set_aside", typeKey: "X2", candidates: [], scene: "返信:質問", missing: [], extra: [], at: "2026-12-20T00:00:00Z" }),
+  ], { asked: new Set(), nameOf: (id) => names[id] ?? null, max: 1 });
+  t("4問の並び: 同じ数なら場面の要点がある番が先（新しさより先）", ctx.length === 1 && ctx[0].turn === "42", JSON.stringify(ctx.map((x) => x.turn)));
+  t("上限は呼ぶ側が決める（確かめの問いがある日は 3）", askListOf([src("turn:31", { typeKey: "W1", candidates: ["ax:volume", "ax:timing"] }), src("turn:32", { typeKey: "W2", candidates: ["ax:volume", "ax:timing"] }), src("turn:33", { typeKey: "W3", candidates: ["ax:volume", "ax:timing"] }), src("turn:34", { typeKey: "W4", candidates: ["ax:volume", "ax:timing"] })], { asked: new Set(), nameOf: (id) => names[id] ?? null, max: 3 }).length === 3);
+}
+
+console.log("5 問いの文の部品（場面の要点・両側の一手・AIX の名前）");
+{
+  const tpo = "検討中フォロー（物件送付後）（往復: 物件送付 → 検討中｜台帳: 物件送付12件／見積未／ピックアップ約束なし／内覧=実施済み( 16:00)）";
+  t("tpo の往復と約束の状態だけで要点（数・時刻は捨てる）", tpoGistOf(tpo) === "こちらが物件を送った後に、お客様が「検討します」と保留した番（探す約束はしていない・内覧は済んだ）" && !/[0-9０-９]/.test(tpoGistOf(tpo)!), String(tpoGistOf(tpo)));
+  t("往復の無い tpo・往復に数字のある tpo は使わない", tpoGistOf("検討中フォロー（台帳: 見積未）") === null && tpoGistOf("往復: 物件送付3件 → 検討中") === null && tpoGistOf(null) === null);
+  t("知らない前の一手・番の種類は字のまま括弧で", tpoGistOf("往復: つくった手 → つくった番｜台帳: 確認約束未履行") === "こちらが「つくった手」の後に、お客様が「つくった番」の返事をした番（確認の約束をまだ果たしていない）");
+  t("要点の順: tpo → 返信の場面の字 → 知らない返信の場面の字そのまま → 記録が無い（AIX の場面の字は繰り返さない）", customerGistOf({ customer: "X の番", scene: "返信:質問" }) === "X の番" && customerGistOf({ customer: null, scene: "返信:質問" }) === "お客様が質問した番"
+    && customerGistOf({ scene: "AIX:viewing_invite" }) === NO_GIST && customerGistOf({ scene: "返信:つくった場面" }) === "お客様の番（場面: つくった場面）" && customerGistOf({ scene: null }) === NO_GIST
+    && hasCustomerGist({ scene: "返信:質問" }) && !hasCustomerGist({ scene: "AIX:viewing_invite" }) && hasCustomerGist({ customer: "X の番", scene: "AIX:viewing_invite" }));
+  const s1 = sidesJaOf({ missing: [], extra: [], staffAix: ["greeting_viewing"], draftAix: "viewing_invite" });
+  t("AIX が違う番: 竹内さんの AIX と下書きの AIX をボタンの名前で", s1.staff === "竹内さんは AIX【内覧挨拶】 を送りました" && s1.draft === "AI の下書きは AIX【内覧日調整】 を選びました", JSON.stringify(s1));
+  const s2 = sidesJaOf({ missing: ["meeting_detail"], extra: [], staffAix: ["meeting_place"], draftAix: "meeting_place" });
+  t("同じ AIX で文の一手が違う番: AIX と文の一手を両方", s2.staff === "竹内さんは AIX【待ち合わせ】 を送りました。文では「待ち合わせの詳細」を入れました" && s2.draft === "AI の下書きは「待ち合わせの詳細」は入れませんでした", JSON.stringify(s2));
+  const s3 = sidesJaOf({ missing: [], extra: [], staffAix: ["estimate_sheet"], draftAix: null });
+  t("下書きの AIX の記録が無い番は「返信にした」と言わない（記録が無いと書く）", s3.staff === "竹内さんは AIX【見積書送る】 を送りました" && s3.draft === "AI の下書きは文の一手が同じで、言い回しが違いました（下書きの AIX の記録は無い）" && !s3.draft.includes("返信"), JSON.stringify(s3));
+  t("両方とも返信で一手が同じ＝言い回しの違い", sidesJaOf({}).staff === "竹内さんは返信しました" && sidesJaOf({}).draft === "AI の下書きは一手が同じで、言い回しが違いました");
+  t("同じ AIX・一手も同じ＝言い回しの違い", sidesJaOf({ staffAix: ["estimate_sheet"], draftAix: "estimate_sheet" }).draft === "AI の下書きも同じ AIX【見積書送る】 で、言い回しが違いました");
+  // AIX のボタンの名前の写しが正本（app/lib/aix-button-view.ts の BRAIN_AIX_LABELS）と同じ字か（重い import を避けて字で読む）
+  const view = readFileSync(join(__dirname, "..", "..", "..", "app", "lib", "aix-button-view.ts"), "utf8");
+  const block = view.slice(view.indexOf("export const BRAIN_AIX_LABELS"), view.indexOf("};", view.indexOf("export const BRAIN_AIX_LABELS")));
+  const labels = Object.fromEntries([...block.matchAll(/^\s*(\w+):\s*"AIX (.+?)",?\s*$/gm)].map((m) => [m[1], m[2]]));
+  t("AIX のボタンの名前の写しは正本と同じ（種類も字も）", Object.keys(labels).length >= 10 && JSON.stringify(Object.entries(labels).sort()) === JSON.stringify(Object.entries(AIX_BUTTON_JA).sort()), JSON.stringify({ labels, AIX_BUTTON_JA }));
+  t("場面の字の要点は7つの返信の場面", Object.keys(SCENE_GIST).length === 7 && Object.keys(SCENE_GIST).every((k) => k.startsWith("返信:")));
 }
 
 console.log("4 物差し（ア・イ・ウ・エ）");
@@ -193,6 +233,30 @@ console.log("4 物差し（ア・イ・ウ・エ）");
   t("エ: 変えた後に使われて当たった物だけ（前の予想・外れ・変えていない考えは数えない）", used.hits === 2 && used.used === 3 && used.byThought["pr:new_one"] === 1 && used.byThought["ax:stage"] === 1, JSON.stringify(used));
   const c1 = loopCountsOf({ before, after: [...after, mk("oq:w", { predicted_at: "2027-01-02T06:00:00Z", verdict: "当たり", elements: { used: ["ax:stage"] } })], thoughts: th, dayStartMs: w.start, dayEndMs: w.end, sendLinks: [], usedHitBefore: 0 });
   t("ウ: 主の日に変えた考えの数（全部の変えた数は n）", c1.thoughtsChanged === 1 && c1.thoughtsChangedTotal === 2 && c1.usedHit === 1 && c1.usedHitNew === 1);
+  // エの「使われた」は呼ぶ側が決める（台本は はっきり使った物＝thought_ids と問いの予想の（id）の字だけ・名前で結んだ elements.used は数えない）
+  const explicitOnly = thoughtUsedHits([mk("oq:w", { predicted_at: "2027-01-02T06:00:00Z", verdict: "当たり", elements: { used: ["ax:stage"] } })], th, (r) => [...(r.thought_ids ?? [])]);
+  t("エ: 使われた物の読みを差し替えられる（既定は thought_ids＋elements.used）", explicitOnly.hits === 0 && explicitOnly.used === 0 && usedIdsOf({ thought_ids: ["a"], elements: { used: ["b", "a"] } }).join() === "a,b");
+  // 書いた後に確かにした考え（updated_at が動く）でも、エの線は作った時（版は1行ずつ＝変えた時は作った時）
+  const promoted: ThoughtLite[] = [{ id: "pr:q_00000001", created_by: "scripts/st2-loop.ts", version: 1, created_at: "2027-01-01T16:00:00Z", updated_at: "2027-01-03T16:00:00Z", status: "confirmed" }];
+  t("エ: 確かにした晩に線が後ろへずれない（その当たりが消えない）", thoughtUsedHits([mk("oq:p", { predicted_at: "2027-01-02T01:00:00Z", verdict: "当たり", thought_ids: ["pr:q_00000001"] })], promoted).hits === 1);
+  // 晩の窓（正午〜翌正午）＝0時を回ってから書いた考え・答えも主の日に入る
+  const nw = nightWindowMs("2027-01-02");
+  t("晩の窓は主の日の正午から翌日の正午", nw.start === Date.parse("2027-01-02T12:00:00+09:00") && nw.end === Date.parse("2027-01-03T12:00:00+09:00")
+    && Date.parse("2027-01-03T01:30:00+09:00") < nw.end && Date.parse("2027-01-03T01:30:00+09:00") >= nw.start && Date.parse("2027-01-02T09:00:00+09:00") < nw.start);
+  const wi = { written: 2, confirmedNew: 1, promoted: 1, retired: 0, warns: 0, skipped: { お客様の場面でない: 5, 上限: 1 }, ids: ["pr:q_00000001", "ax:certainty_v2"] };
+  const rowsW = loopQdRows("2027-01-02", c1, { unscored: {}, freeText: 0, asks: 4, drafts: { fix: 1, add: 1 }, write: wi });
+  t("ウの行の detail に今晩書いた数（ほかの行には入れない）", (rowsW[2].detail as { write?: unknown }).write === wi && rowsW.filter((r) => "write" in r.detail).length === 1);
+  t("台本の1行に今晩書いた数と書かなかった訳", loopLineOf(c1, { unscored: {}, freeText: 0, asks: 4, drafts: { fix: 1, add: 1 }, write: wi }).includes("今晩 書いた 2〔確かから 1〕・確かにした 1・退いた 0・書かなかった お客様の場面でない 5・上限 1"));
+  // 朝の1枚の1行（quality_daily の新しい晩の4行だけ）
+  const qd = (day: string, metric: string, value: number, n: number, detail: Record<string, unknown> = {}) => ({ day, metric, value, n, detail });
+  t("朝の1行: 行が無ければ書いていないと出す（止まったのに気づく）", loopMorningLineOf([]).includes("st2_loop:* が無い") && loopMorningLineOf([qd("2027-01-02", "other:metric", 1, 1)]).includes("が無い"));
+  const mornRows = [
+    qd("2027-01-01", ST2_LOOP_METRICS.usedHit, 0, 0), qd("2027-01-01", ST2_LOOP_METRICS.scored, 9, 100),
+    qd("2027-01-02", ST2_LOOP_METRICS.scored, 3, 103), qd("2027-01-02", ST2_LOOP_METRICS.linked, 4, 20), qd("2027-01-02", ST2_LOOP_METRICS.changed, 2, 2, { write: wi }), qd("2027-01-02", ST2_LOOP_METRICS.usedHit, 1, 2),
+  ];
+  const ml = loopMorningLineOf(mornRows);
+  t("朝の1行: 新しい晩の ア〜エ・今晩書いた数・エの前の晩からの増え", ["#1667・2027-01-02", "ア 新しく採点 3（採点済み 103）", "イ 外れを考えに結んだ 4/20", "ウ 考えが変わった 2（今晩 書いた 2", "エ 変えた考えが次の予想で使われて当たった 1（使われた 2・前の晩から +1）"].every((x) => ml.includes(x)) && !ml.includes("まだ育っていない"), ml);
+  t("朝の1行: エ 0 の晩は「まだ育っていない」と添える", loopMorningLineOf(mornRows.filter((r) => r.day === "2027-01-01")).includes("エ 0＝まだ育っていない"));
 }
 
 console.log("置き場（晩の鎖）");

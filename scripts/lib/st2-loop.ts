@@ -244,13 +244,20 @@ export function draftsOf(o: { questions: ReadonlyArray<QuestionMissIn>; sends: R
 export const ST2_ASK_MAX = 4;
 /** 候補の考えが無い番の選択肢（お客様の段・こちらが確かに言えるか・お客様の温度＝外れの訳に一番多く出る軸 3つ） */
 export const ST2_ASK_FALLBACK: readonly string[] = ["ax:stage", "ax:certainty", "ax:temperature"];
-export type St2AskKind = "迷った" | "根が分からない" | "正解が割れた";
+export type St2AskKind = "迷った" | "根が分からない" | "正解が割れた" | "考えの確かめ";
+/** 1問（question は竹内さんが読む文＝場面の要点 → 竹内さんの一手 → 下書きの一手 → 聞く事1つ。番の番号・型の名・予想は入れない＝turn・type_key・ai_verdict は控え） */
 export type St2AskItem = {
   kind: St2AskKind; turn: string; scene: string | null; type_key: string; question: string; options: string[]; recommended: null;
-  predicted: string; confidence: "低" | "中"; effects: string[]; ai_verdict: string; candidates: string[];
+  predicted: string; confidence: "低" | "中"; effects: string[]; ai_verdict: string; candidates: string[]; topic: string;
 };
-/** missing＝竹内さんが入れて下書きに無かった一手・extra＝下書きが入れて竹内さんが入れなかった一手（見張りの符号・無ければ予想の欄の字で問う） */
-export type AskSourceIn = { ref: string; scene: string | null; typeKey: string; layer: string | null; link: St2SendLink | null; candidates: string[]; actual: string; predicted: string; at: string; missing?: ReadonlyArray<string>; extra?: ReadonlyArray<string> };
+/**
+ * missing＝竹内さんが入れて下書きに無かった一手・extra＝下書きが入れて竹内さんが入れなかった一手（見張りの符号・無ければ予想の欄の字で問う）。
+ *   customer＝お客様の番の要点（tpoGistOf・場面の字から・本文は読まない）・staffAix＝竹内さんが送った AIX の種類・draftAix＝下書き（ブレイン）の AIX
+ */
+export type AskSourceIn = {
+  ref: string; scene: string | null; typeKey: string; layer: string | null; link: St2SendLink | null; candidates: string[]; actual: string; predicted: string; at: string;
+  missing?: ReadonlyArray<string>; extra?: ReadonlyArray<string>; customer?: string | null; staffAix?: ReadonlyArray<string>; draftAix?: string | null;
+};
 const MARKS = ["ア", "イ", "ウ", "エ"] as const;
 const bare = (id: string) => id.slice(id.indexOf(":") + 1);
 /** 一手の違いを「入れる・入れない」の字に（put＝入れる一手・drop＝入れない一手）。違いが無ければ空 */
@@ -258,62 +265,138 @@ export function putDropJa(put: ReadonlyArray<string>, drop: ReadonlyArray<string
   const p = past ? "を入れた" : "を入れる", d = past ? "を入れなかった" : "を入れない";
   return [put.length ? `${[...new Set(put)].map(actJa).join("・")}${p}` : "", drop.length ? `${[...new Set(drop)].map(actJa).join("・")}${d}` : ""].filter(Boolean).join("・");
 }
+/** AIX の種類 → 竹内さんが読むボタンの名前（正本は app/lib/aix-button-view.ts の BRAIN_AIX_LABELS・試験が同じ字か見る。静的な字なので写しを持つ＝重い import を避ける） */
+export const AIX_BUTTON_JA: Readonly<Record<string, string>> = {
+  estimate_sheet: "見積書送る", property_check_result: "物件確認した", acknowledge_check: "確認します", viewing_invite: "内覧日調整", meeting_place: "待ち合わせ",
+  application_push: "申込へ！", property_send: "物件ピックアップ", property_recommendation: "物件オススメ", condition_hearing: "条件ヒアリング", followup_revive: "追客する",
+  greeting_viewing: "内覧挨拶", property_search: "物件を探す", cost_explain: "初期費用を説明", cost_breakdown: "初期費用について", phone_call: "電話をかける",
+  guarantor_info: "保証会社について", zenryoku_support: "全力サポート",
+};
+const aixJa = (t: string) => `AIX【${AIX_BUTTON_JA[t] ?? t}】`;
+/** 見張りの場面の字 → お客様の番の要点（個人の情報なし・本番の文は読まない）。知らない場面は場面の字のまま */
+export const SCENE_GIST: Readonly<Record<string, string>> = {
+  "返信:条件提示": "お客様が探す条件を伝えた番", "返信:質問": "お客様が質問した番", "返信:検討中・一時保留": "お客様が「検討します」と保留した番",
+  "返信:短い了承・お礼": "お客様が短いお礼・了承だけを返した番", "返信:内覧調整": "内覧の日時や場所を調整している番", "返信:物件への反応": "お客様が送った物件に反応した番",
+  "返信:持ち込み物件": "お客様が自分で見つけた物件を送ってきた番",
+};
+const BEFORE_JA: Readonly<Record<string, string>> = {
+  物件送付: "物件を送った", 募集状況の確認結果報告: "募集状況の確認の結果を伝えた", 内覧打診: "内覧に誘った", 申込打診: "申込に誘った", 見積送付: "見積を送った",
+};
+const TURN_JA: Readonly<Record<string, string>> = {
+  検討中: "「検討します」と保留した", 質問: "質問した", "質問＋検討中": "質問しつつ「検討します」と返した", その他: "返事をした", お礼: "お礼を返した",
+};
+/**
+ * tpo の字（例「検討中フォロー（往復: 物件送付 → 検討中｜台帳: …／ピックアップ約束なし／…」）→ お客様の番の要点の1文（純関数）。
+ *   使うのは 往復（前のこちらの一手 → お客様の番の種類）と約束・見積・内覧の状態の語だけ。数・時刻・名前は捨てる（数字を含む語は使わない）
+ */
+export function tpoGistOf(tpo: string | null | undefined): string | null {
+  const t = s0(tpo);
+  if (!t) return null;
+  const m = /往復:\s*([^→｜]+?)\s*→\s*([^｜。）]+)/.exec(t);
+  const before = m ? m[1].trim() : "", turn = m ? m[2].trim() : "";
+  if (!before || !turn || /[0-9０-９]/.test(before + turn)) return null;
+  const flags: string[] = [];
+  if (/ピックアップ約束未履行/.test(t)) flags.push("探す約束をまだ果たしていない"); else if (/ピックアップ約束なし/.test(t)) flags.push("探す約束はしていない");
+  if (/確認約束未履行/.test(t)) flags.push("確認の約束をまだ果たしていない"); else if (/確認約束報告済/.test(t)) flags.push("確認の結果は伝えた");
+  if (/見積送付済/.test(t)) flags.push("見積は送った");
+  if (/内覧=実施済み/.test(t)) flags.push("内覧は済んだ");
+  return `こちらが${BEFORE_JA[before] ?? `「${before}」の`}後に、お客様が${TURN_JA[turn] ?? `「${turn}」の返事をした`}番${flags.length ? `（${flags.join("・")}）` : ""}`;
+}
+/** お客様の番の要点が無い時の字（AIX の場面の番で tpo が無い等。下書きの AIX は次の文が言う＝場面の字を繰り返さない） */
+export const NO_GIST = "お客様の番（お客様の言葉の要点の記録が無い）";
+/** お客様の番の要点（tpo の1文 → 返信の場面の字 → 知らない返信の場面の字そのまま → 記録が無い） */
+export function customerGistOf(s: Pick<AskSourceIn, "customer" | "scene">): string {
+  const c = s0(s.customer);
+  if (c) return c;
+  const sc = s0(s.scene);
+  if (SCENE_GIST[sc]) return SCENE_GIST[sc];
+  if (/^返信:./.test(sc)) return `お客様の番（場面: ${sc.replace(/^返信:/, "")}）`;
+  return NO_GIST;
+}
+/** 要点が場面の分かる字か（tpo か返信の場面の字）＝竹内さんが問いだけで答えられる（4問の並びで同じ数なら先に出す） */
+export const hasCustomerGist = (s: Pick<AskSourceIn, "customer" | "scene">): boolean => customerGistOf(s) !== NO_GIST;
+/**
+ * 竹内さんの一手・下書きの一手の1文ずつ（一手の符号と AIX の種類だけ・本文も場面の符号も出さない）。
+ *   下書きの AIX（見張りの brain_aix）が無い番は「返信にした」とは言わない（28日で AIX を送った番の 107 は brain_aix が空＝記録が無いだけの事がある）
+ */
+export function sidesJaOf(s: Pick<AskSourceIn, "missing" | "extra" | "staffAix" | "draftAix">): { staff: string; draft: string } {
+  const missing = [...new Set(s.missing ?? [])], extra = [...new Set(s.extra ?? [])];
+  const staffAix = [...new Set((s.staffAix ?? []).map(s0).filter(Boolean))], draftAix = s0(s.draftAix);
+  const j = (xs: string[]) => xs.map((a) => `「${actJa(a)}」`).join("・");
+  const side = (put: string[], drop: string[]) => (put.length || drop.length
+    ? `${put.length ? `${j(put)}を入れ` : ""}${put.length && drop.length ? "、" : ""}${drop.length ? `${j(drop)}は入れません` : ""}${drop.length ? "でした" : "ました"}` : "");
+  const aS = side(missing, extra), aD = side(extra, missing);
+  const staff = staffAix.length ? `竹内さんは ${staffAix.map(aixJa).join("・")} を送りました${aS ? `。文では${aS}` : ""}` : aS ? `竹内さんは返信で${aS}` : "竹内さんは返信しました";
+  const draft = draftAix && !staffAix.includes(draftAix) ? `AI の下書きは ${aixJa(draftAix)} を選びました${aD ? `。文では${aD}` : ""}`
+    : aD ? `AI の下書きは${aD}`
+    : draftAix ? `AI の下書きも同じ ${aixJa(draftAix)} で、言い回しが違いました`
+    : staffAix.length ? "AI の下書きは文の一手が同じで、言い回しが違いました（下書きの AIX の記録は無い）" : "AI の下書きは一手が同じで、言い回しが違いました";
+  return { staff, draft };
+}
 /**
  * 4問までの一覧（純関数）。種: 正解が割れた（外す）・根が分からない（層 分からない）・迷った（考えが無い／候補が2つ以上）。
  *   並び: 自信が低い → 同じ型の外れの数（効く外れの多い順） → まだ問いの無い番（ref_watch_turn_id の問いがある番は外す） → 新しい順。
- *   問いには個人の情報を入れない（番の id・場面・一手の種類・考えの名前だけ）。オススメは付けない（一手の問い＝KB 7349b51e）。
- *   予想は ai_verdict の形（予想: ア…｜軸: …｜原則: …｜自信: 低）＝統括役が問いに写せば、答えの後に取り込みが印で採点する
+ *   問いの文は竹内さんがそのまま読む（統括役 01/02 15時台「番の番号や型の名でなく場面が分かる文に: お客様が何と言った番か → 竹内さんが送った文の要点 →
+ *   AI の下書きの要点 → 聞く事1つ。選択肢は一目で違いが分かる言葉で」）。個人の情報・本文は入れない（場面の字・一手の種類・AIX の種類・考えの名前と言い分だけ）。
+ *   オススメは付けない（一手の問い＝KB 7349b51e）。予想は控え（ai_verdict の形: 予想: ア…｜軸: …｜原則: …｜自信: 低）＝統括役が問いに写せば、答えの後に取り込みが印で採点する
  */
-export function askListOf(src: ReadonlyArray<AskSourceIn>, o: { asked: ReadonlySet<string>; nameOf: (id: string) => string | null; max?: number; fallback?: ReadonlyArray<string> }): St2AskItem[] {
+export function askListOf(src: ReadonlyArray<AskSourceIn>, o: { asked: ReadonlySet<string>; nameOf: (id: string) => string | null; statementOf?: (id: string) => string | null; max?: number; fallback?: ReadonlyArray<string> }): St2AskItem[] {
   const typeN = new Map<string, string[]>();
   for (const s of src) if (s.link !== "考えの外") { const xs = typeN.get(s.typeKey) ?? []; xs.push(s.ref); typeN.set(s.typeKey, xs); }
-  const items: Array<St2AskItem & { _rank: number; _at: string }> = [];
+  const items: Array<St2AskItem & { _rank: number; _at: string; _ctx: number }> = [];
+  // 考えの選択肢は「名前（言い分の頭）」＝軸の名前だけだと違いが一目で分からない
+  const optOf = (x: { id: string; name: string }) => { const st = s0(o.statementOf?.(x.id)); return st && st !== x.name ? `${x.name}（${st.length > 34 ? `${st.slice(0, 33)}…` : st}）` : x.name; };
   for (const s of src) {
     if (o.asked.has(s.ref)) continue;
     const id = s.ref.replace(/^turn:/, "");
-    const scene = s.scene ?? "（場面なし）";
     const effects = (typeN.get(s.typeKey) ?? [s.ref]).map((x) => x.replace(/^turn:/, ""));
     const pool = s.candidates.length ? s.candidates : [...(o.fallback ?? [])];
     const names = pool.map((c) => ({ id: c, name: o.nameOf(c) })).filter((x): x is { id: string; name: string } => !!x.name).slice(0, 3);
-    let kind: St2AskKind, question: string, options: string[], confidence: "低" | "中", axis: string;
+    let kind: St2AskKind, ask: string, options: string[], confidence: "低" | "中", axis: string;
     // 一手の違いは「入れる・入れない」の字で問う（「足りない」は下書きから見た言い方で、竹内さんには読みにくい）。符号が無い入力は予想の欄の字のまま
     const actInfo = s.missing !== undefined || s.extra !== undefined;
     const missing = [...(s.missing ?? [])], extra = [...(s.extra ?? [])];
     const hasActs = missing.length + extra.length > 0;
-    const didJa = hasActs ? putDropJa(missing, extra, true) : s.predicted.replace(/^下書き: /, "");
+    const aixSplit = (s.staffAix ?? []).length > 0 && !!s0(s.draftAix) && !(s.staffAix ?? []).includes(s0(s.draftAix));
     if (s.link === "正解の揺れ") {
       kind = "正解が割れた"; confidence = "低"; axis = "—（正解の揺れ）";
-      if (actInfo && !hasActs) {
-        question = `番 ${id}（${scene}）は一手は同じで文の形が違い、正解が割れています。どちらに合わせますか？`;
-        options = ["ア 竹内さんの文の形", "イ 下書きの文の形", "ウ どちらでもよい（揺れとして採点から外す）"];
+      if (actInfo && !hasActs && !aixSplit) {
+        ask = "この番は、言い回しの違いを外れに数えますか？";
+        options = ["ア 数える（竹内さんの言い回しに合わせる）", "イ 数えない（同じ一手ならどちらの言い回しでもよい）"];
+      } else if (hasActs) {
+        ask = "この場面の正しい一手はどちらですか？";
+        options = [`ア ${putDropJa(missing, extra)}（竹内さんの送り方）`, `イ ${putDropJa(extra, missing)}（下書きの送り方）`, "ウ 場合で分ける（分け方を一言）"];
       } else {
-        question = `番 ${id}（${scene}）は正解が割れています。この場面の正しい一手はどれですか？`;
-        options = [`ア 竹内さんの送り方（${hasActs ? putDropJa(missing, extra) : s.actual.replace(/^竹内さん: /, "")}）`, `イ 下書きの一手（${hasActs ? putDropJa(extra, missing) : s.predicted.replace(/^下書き: /, "")}）`, "ウ 場合で分ける（訳を一言）"];
+        ask = "この場面の正しい一手はどちらですか？";
+        options = [`ア ${s.actual.replace(/^竹内さん: /, "")}（竹内さんの送り方）`, `イ ${s.predicted.replace(/^下書き: /, "")}（下書きの送り方）`, "ウ 場合で分ける（分け方を一言）"];
       }
     } else if (s.layer === "unknown") {
       kind = "根が分からない"; confidence = "低"; axis = names[0] ? `${names[0].name}（${bare(names[0].id)}）` : "—（外れの根が分からない）";
-      question = `番 ${id}（${scene}）の外れの根が分かりません${hasActs ? `（竹内さんは ${didJa}）` : ""}。竹内さんがこの一手にした一番の訳はどれですか？`;
-      options = [...names.map((x, i) => `${MARKS[i]} ${x.name}`), `${MARKS[names.length]} どれでもない（訳を一言）`];
+      ask = "竹内さんがこの一手にした一番の訳はどれですか？";
+      options = [...names.map((x, i) => `${MARKS[i]} ${optOf(x)}`), `${MARKS[names.length]} どれでもない（訳を一言）`];
     } else if (s.link === "考えが無い" || s.candidates.length >= 2) {
       kind = "迷った"; confidence = s.candidates.length >= 2 ? "中" : "低"; axis = names[0] ? `${names[0].name}（${bare(names[0].id)}）` : "—（考えが無い）";
-      question = `番 ${id}（${scene}）で竹内さんは下書きと違う一手（${didJa}）にしました。どの考えが一番近いですか？`;
-      options = [...names.map((x, i) => `${MARKS[i]} ${x.name}`), `${MARKS[names.length]} どれでもない（新しい考え・一言）`];
+      ask = "竹内さんの一手に一番近い考えはどれですか？";
+      options = [...names.map((x, i) => `${MARKS[i]} ${optOf(x)}`), `${MARKS[names.length]} どれでもない（新しい考えを一言）`];
     } else continue;
+    const sides = sidesJaOf(s);
+    const question = `${customerGistOf(s)}です。${sides.staff}。${sides.draft}。${ask}`;
     const predicted = options[0];
     items.push({
       kind, turn: id, scene: s.scene, type_key: s.typeKey, question, options, recommended: null, predicted, confidence, effects, candidates: s.candidates,
-      ai_verdict: `予想: ${predicted}｜軸: ${axis}｜原則: —｜自信: ${confidence}`,
-      _rank: confidence === "低" ? 0 : 1, _at: s.at,
+      ai_verdict: `予想: ${predicted}｜軸: ${axis}｜原則: —｜自信: ${confidence}`, topic: `第2の竹内の問い（${kind}）`,
+      _rank: confidence === "低" ? 0 : 1, _at: s.at, _ctx: hasCustomerGist(s) ? 0 : 1,
     });
   }
-  items.sort((a, b) => a._rank - b._rank || b.effects.length - a.effects.length || (a._at < b._at ? 1 : a._at > b._at ? -1 : 0));
+  // 並び: 自信が低い → 効く外れの多い型 → 場面の要点がある（問いだけで答えられる）→ 新しい
+  items.sort((a, b) => a._rank - b._rank || b.effects.length - a.effects.length || a._ctx - b._ctx || (a._at < b._at ? 1 : a._at > b._at ? -1 : 0));
   const seenType = new Set<string>();
   const out: St2AskItem[] = [];
   for (const x of items) {
     if (seenType.has(x.type_key)) continue; // 同じ型は1問だけ（答えは型の全部の番に効く）
     seenType.add(x.type_key);
-    const { _rank: _r, _at: _a, ...item } = x;
-    void _r; void _a;
+    const { _rank: _r, _at: _a, _ctx: _c, ...item } = x;
+    void _r; void _a; void _c;
     out.push(item);
     if (out.length >= (o.max ?? ST2_ASK_MAX)) break;
   }
@@ -326,15 +409,21 @@ export type St2LoopCounts = {
   missTotal: number; missLinked: number; missLinkedNew: number; linkedBy: Record<string, number>; sendLinks: Record<string, number>;
   thoughtsChanged: number; thoughtsChangedTotal: number; usedHit: number; usedHitNew: number; usedN: number;
 };
-const usedIdsOf = (r: PredRowLite): string[] => {
+/** 予想の行が使った考え（（id）の字の thought_ids と、取り込みが結んだ elements.used） */
+export const usedIdsOf = (r: Pick<PredRowLite, "thought_ids" | "elements">): string[] => {
   const el = (r.elements ?? {}) as { used?: unknown };
   return [...new Set([...(r.thought_ids ?? []), ...(Array.isArray(el.used) ? el.used.map(s0) : [])].filter(Boolean))];
 };
 /** 直した・足した考え＝最初の種の取り込み（second-takeuchi-import --thoughts）の外で入った考えか、版が 2 以上 */
 export const isChangedThought = (t: ThoughtLite): boolean => (s0(t.created_by) !== "" && s0(t.created_by) !== ST2_THOUGHT_CREATED_BY) || Number(t.version ?? 1) >= 2;
-const changedAt = (t: ThoughtLite): number => Date.parse(String(t.updated_at ?? t.created_at ?? "")) || 0;
-/** エ: 直した・足した考えが、変えた後の予想で使われて（thought_ids か elements.used）当たった数 */
-export function thoughtUsedHits(rows: ReadonlyArray<PredRowLite>, thoughts: ReadonlyArray<ThoughtLite>): { hits: number; used: number; byThought: Record<string, number> } {
+// 考えの版は1行ずつ（直す時は新しい行）＝変えた時は作った時。updated_at は確か・退くの印でも動くので、エ（変えた後の予想）の線には使わない
+//   （使わないと、当たって confirmed にした晩に線が後ろへずれ、その当たりがエから消える）
+const changedAt = (t: ThoughtLite): number => Date.parse(String(t.created_at ?? t.updated_at ?? "")) || 0;
+/**
+ * エ: 直した・足した考えが、変えた後の予想で使われて（既定は thought_ids か elements.used・台本は usedOf にはっきり使った物＝
+ *   scripts/lib/st2-thought-write の explicitUseIdsOf を渡す＝直した版が元の考えの名前・決めで結ばれた予想を数えない）当たった数
+ */
+export function thoughtUsedHits(rows: ReadonlyArray<PredRowLite>, thoughts: ReadonlyArray<ThoughtLite>, usedOf: (r: PredRowLite) => string[] = usedIdsOf): { hits: number; used: number; byThought: Record<string, number> } {
   const ch = thoughts.filter(isChangedThought);
   let hits = 0, used = 0;
   const byThought: Record<string, number> = {};
@@ -342,7 +431,7 @@ export function thoughtUsedHits(rows: ReadonlyArray<PredRowLite>, thoughts: Read
     const at = changedAt(t);
     for (const r of rows) {
       const p = Date.parse(String(r.predicted_at ?? "")) || 0;
-      if (!(p > at) || !usedIdsOf(r).includes(t.id)) continue;
+      if (!(p > at) || !usedOf(r).includes(t.id)) continue;
       used++;
       if (r.verdict === "当たり") { hits++; byThought[t.id] = (byThought[t.id] ?? 0) + 1; }
     }
@@ -353,7 +442,7 @@ const keyOf = (r: Pick<PredRowLite, "target_kind" | "target_ref" | "predicted_by
 const byKindOf = (rs: ReadonlyArray<PredRowLite>): Record<string, number> => { const o: Record<string, number> = {}; for (const r of rs) { const k = r.predicted_by.startsWith("exam:") ? "exam" : r.predicted_by; o[k] = (o[k] ?? 0) + 1; } return o; };
 export function loopCountsOf(o: {
   before: ReadonlyArray<PredRowLite>; after: ReadonlyArray<PredRowLite>; thoughts: ReadonlyArray<ThoughtLite>; dayStartMs: number; dayEndMs: number;
-  sendLinks: ReadonlyArray<{ link: St2SendLink }>; usedHitBefore?: number | null;
+  sendLinks: ReadonlyArray<{ link: St2SendLink }>; usedHitBefore?: number | null; usedOf?: (r: PredRowLite) => string[];
 }): St2LoopCounts {
   const scoredB = new Set(o.before.filter((r) => !!r.verdict).map(keyOf));
   const linkedB = new Set(o.before.filter((r) => r.verdict === "外れ" && !!r.miss_thought_id).map(keyOf));
@@ -369,7 +458,7 @@ export function loopCountsOf(o: {
   for (const x of o.sendLinks) sendLinks[x.link] = (sendLinks[x.link] ?? 0) + 1;
   const inDay = (s: unknown) => { const t = Date.parse(String(s ?? "")); return t >= o.dayStartMs && t < o.dayEndMs; };
   const ch = o.thoughts.filter(isChangedThought);
-  const uh = thoughtUsedHits(o.after, o.thoughts);
+  const uh = thoughtUsedHits(o.after, o.thoughts, o.usedOf);
   return {
     scoredBefore: scoredB.size, scoredAfter: sa.length, scoredNew: sa.filter((r) => !scoredB.has(keyOf(r))).length, scoredNewBy: byKindOf(sa.filter((r) => !scoredB.has(keyOf(r)))), dayFlow: sa.filter((r) => inDay(r.verdict_at)).length,
     missTotal: misses.length, missLinked: linked.length, missLinkedNew: linked.filter((r) => !linkedB.has(keyOf(r))).length, linkedBy, sendLinks,
@@ -379,22 +468,49 @@ export function loopCountsOf(o: {
 }
 export type St2LoopQdRow = { day: string; metric: string; scope: "takeuchi"; value: number; n: number | null; detail: Record<string, unknown> };
 export const ST2_LOOP_METRICS = { scored: "st2_loop:scored_new", linked: "st2_loop:miss_linked", changed: "st2_loop:thoughts_changed", usedHit: "st2_loop:thought_used_hit" } as const;
+/** 考えの表へ書いた晩の数（scripts/lib/st2-thought-write・ウの行の detail） */
+export type St2WriteInfo = { written: number; confirmedNew: number; promoted: number; retired: number; warns: number; skipped: Record<string, number>; ids: string[] };
+type LoopExtra = { unscored: Record<string, number>; freeText: number; asks: number; drafts: { fix: number; add: number }; write?: St2WriteInfo | null };
 /** 4行（エが 0 の日も 0 と書く） */
-export function loopQdRows(day: string, c: St2LoopCounts, extra: { unscored: Record<string, number>; freeText: number; asks: number; drafts: { fix: number; add: number } }): St2LoopQdRow[] {
+export function loopQdRows(day: string, c: St2LoopCounts, extra: LoopExtra): St2LoopQdRow[] {
   return [
     { day, metric: ST2_LOOP_METRICS.scored, scope: "takeuchi", value: c.scoredNew, n: c.scoredAfter, detail: { before: c.scoredBefore, new_by: c.scoredNewBy, day_flow: c.dayFlow, unscored: extra.unscored, free_text: extra.freeText, pdca: "C" } },
     { day, metric: ST2_LOOP_METRICS.linked, scope: "takeuchi", value: c.missLinked, n: c.missTotal, detail: { new: c.missLinkedNew, by: c.linkedBy, send: c.sendLinks, drafts: extra.drafts, asks: extra.asks, pdca: "A" } },
-    { day, metric: ST2_LOOP_METRICS.changed, scope: "takeuchi", value: c.thoughtsChanged, n: c.thoughtsChangedTotal, detail: { pdca: "A" } },
+    { day, metric: ST2_LOOP_METRICS.changed, scope: "takeuchi", value: c.thoughtsChanged, n: c.thoughtsChangedTotal, detail: { pdca: "A", ...(extra.write ? { write: extra.write } : {}) } },
     { day, metric: ST2_LOOP_METRICS.usedHit, scope: "takeuchi", value: c.usedHit, n: c.usedN, detail: { new: c.usedHitNew, pdca: "C" } },
   ];
 }
-/** 朝の1枚の1行（数だけ） */
-export function loopLineOf(c: St2LoopCounts, extra: { unscored: Record<string, number>; freeText: number; asks: number; drafts: { fix: number; add: number } }): string {
+const writeJa = (w: St2WriteInfo | null | undefined) => w
+  ? `（今晩 書いた ${w.written}〔確かから ${w.confirmedNew}〕・確かにした ${w.promoted}・退いた ${w.retired}${w.warns ? `・確かの外れ2 ${w.warns}` : ""}${Object.keys(w.skipped).length ? `・書かなかった ${Object.entries(w.skipped).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・")}` : ""}）`
+  : "";
+/** 台本の標準出力の1行（数だけ） */
+export function loopLineOf(c: St2LoopCounts, extra: LoopExtra): string {
   const un = Object.entries(extra.unscored).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join("・") || "なし";
   const sl = Object.entries(c.sendLinks).map(([k, n]) => `${k} ${n}`).join("・") || "—";
   return `- 第2の竹内の輪（#1667）: ア 新しく採点 ${c.scoredNew}（採点済み ${c.scoredAfter}・その日の答え ${c.dayFlow}）・イ 外れを考えに結んだ ${c.missLinked}/${c.missTotal}（今回 +${c.missLinkedNew}）・` +
-    `ウ 足した・直した考え ${c.thoughtsChanged}（全 ${c.thoughtsChangedTotal}）・エ その考えが次の予想で使われて当たった ${c.usedHit}｜未採点の訳: ${un}｜本番の番の外れ: ${sl}｜` +
+    `ウ 足した・直した考え ${c.thoughtsChanged}（全 ${c.thoughtsChangedTotal}）${writeJa(extra.write)}・エ その考えが次の予想で使われて当たった ${c.usedHit}｜未採点の訳: ${un}｜本番の番の外れ: ${sl}｜` +
     `直す案 ${extra.drafts.fix}・足す案 ${extra.drafts.add}｜毎日の4問 ${extra.asks}｜${freeTextCostLine(extra.freeText)}`;
+}
+/**
+ * 朝の1枚の1行（quality_daily st2_loop:* の新しい晩の4行を読むだけ・純関数）。行が無ければ「書いていない」と出す（止まったのに気づく）。
+ *   エが 0 の晩は「まだ育っていない」と添える（統括役 01/02「エが増えて初めて育っていると言える」）
+ */
+export function loopMorningLineOf(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n: number | string | null; detail?: unknown }>): string {
+  const ms = new Set<string>(Object.values(ST2_LOOP_METRICS));
+  const mine = rows.filter((r) => ms.has(r.metric));
+  const days = [...new Set(mine.map((r) => r.day))].sort();
+  const day = days[days.length - 1], prevDay = days[days.length - 2];
+  if (!day) return "- 第2の竹内の輪（#1667）: quality_daily の st2_loop:* が無い（晩の st2-loop が書いていない＝晩の鎖の記録 conductor.log を見る）";
+  const g = (d: string | undefined, m: string) => (d ? mine.find((r) => r.day === d && r.metric === m) : undefined);
+  const num = (x: unknown) => (x == null || x === "" ? null : Number(x));
+  const v = (d: string | undefined, m: string) => num(g(d, m)?.value);
+  const dl = (m: string) => { const a = v(day, m), b = v(prevDay, m); return a != null && b != null ? `・前の晩から ${a - b >= 0 ? "+" : ""}${a - b}` : ""; };
+  const w = ((g(day, ST2_LOOP_METRICS.changed)?.detail ?? {}) as { write?: St2WriteInfo }).write ?? null;
+  const uh = v(day, ST2_LOOP_METRICS.usedHit) ?? 0;
+  return `- 第2の竹内の輪（#1667・${day}）: ア 新しく採点 ${v(day, ST2_LOOP_METRICS.scored) ?? "—"}（採点済み ${num(g(day, ST2_LOOP_METRICS.scored)?.n) ?? "—"}）・` +
+    `イ 外れを考えに結んだ ${v(day, ST2_LOOP_METRICS.linked) ?? "—"}/${num(g(day, ST2_LOOP_METRICS.linked)?.n) ?? "—"}・ウ 考えが変わった ${v(day, ST2_LOOP_METRICS.changed) ?? "—"}${writeJa(w)}・` +
+    `エ 変えた考えが次の予想で使われて当たった ${uh}（使われた ${num(g(day, ST2_LOOP_METRICS.usedHit)?.n) ?? 0}${dl(ST2_LOOP_METRICS.usedHit)}）` +
+    `${uh === 0 ? "｜エ 0＝まだ育っていない（書いた仮は毎日の4問の確かめの答えで動く・4問は exam-cache/st2-loop/<晩>.json）" : ""}`;
 }
 /** 問いの外れの行 → 直す・足す案の入力（答えの字は呼ぶ側が「いつも・全部」の有無にだけ使う） */
 export function questionMissInOf(r: PredRowLite, q: QuestionLite | null): QuestionMissIn | null {
@@ -409,5 +525,13 @@ export function questionMissInOf(r: PredRowLite, q: QuestionLite | null): Questi
 /** 主の日の窓（JST の 0時〜翌 0時） */
 export function dayWindowMs(day: string): { start: number; end: number } {
   const start = Date.parse(`${day}T00:00:00+09:00`);
+  return { start, end: start + D };
+}
+/**
+ * 晩の窓（JST のその日の正午〜翌日の正午＝流れの点検の晩の鍵 nightKeyOf と同じ区切り）。晩の鎖は 0時を回ってから書くことが多い＝
+ *   0時〜翌0時の窓だと、その晩に書いた考え（ウ）と晩の答え（その日の答え）が窓の外に落ちる
+ */
+export function nightWindowMs(day: string): { start: number; end: number } {
+  const start = Date.parse(`${day}T12:00:00+09:00`);
   return { start, end: start + D };
 }

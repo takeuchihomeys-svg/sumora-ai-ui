@@ -89,6 +89,15 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   // 2027-01-02 統括役（台帳 #2253・KB 180ef0ef）: 出口の数（scripts/exit-plan.ts --write・朝の鎖の EXIT_PLAN_MORNING_STEP・毎回 scope off ほか十数行）。朝に書く＝day は朝の日付（晩の鍵の翌日）。
   //   入るのは 01/02 の束の後＝最初の朝は 01/03（晩の鍵 01/02）＝01/02 の晩から数える（束がずれたら from もずらす）
   { name: "出口の数（作ったまま off の次の手）", owner: "統括役", re: /^exit_chain$/, from: "2027-01-02" },
+  // 2027-01-02 作業員W1（#2217・#2221・統括役 01/02 15時台の選択 ア「落ちた晩に朝赤にならないのは『止まったのに気づかない』と同じ型なので、次の sha に」）:
+  //   外れの層→事実の根→土台の穴の3段（晩の鎖 exam-night-jobs の nightZeroCostSteps・隣り合わせ）。01/01 の晩は外れの層が1回の upsert で断られて0行でも、朝は赤にならなかった。
+  //   書いたかの印は3本とも foundation_gap:*（scope all・day＝晩の鍵 foundationGapNightOf）: miss_layer:* と fact_root:* の day は「今-1日」＝0時の前に回った晩は
+  //   晩の鍵の前の日になり、okDays（晩の鍵とその次の日）から外れて偽の赤になる（01/01 の晩は 00:12・12/31 の晩の同じ所の root_chain は 23:55）。
+  //   foundation_gap:miss_layer と foundation_gap:fact_root は各台本の本番の行と同じ1回の upsert で書く＝本番の行が落ちた晩はこの印も無い。
+  //   外れの層の印は 01/02 の晩から（01/01 の晩は書けなかった・直しは #2282）・事実の根と土台の穴は 01/01 の晩に書いた＝01/01 の晩から数える
+  { name: "外れの層の表（本番の番の切れ目）", owner: "W1", re: /^foundation_gap:miss_layer$/, from: "2027-01-02" },
+  { name: "事実の違いの根の表", owner: "W1", re: /^foundation_gap:fact_root$/, from: "2027-01-01" },
+  { name: "土台の穴を台帳へ", owner: "W1", re: /^foundation_gap:summary$/, from: "2027-01-01" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -305,6 +314,10 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("st2_loop", (q) => q.eq("metric", "st2_loop:scored_new").eq("scope", "takeuchi"), recent),
     // 2027-01-02 統括役（#2253）: 名簿に足した出口の数も読む（書いたかの印 exit_chain・scope off の1行だけ・⑨ の試験が見本で止める）
     lite("exit_chain", (q) => q.eq("metric", "exit_chain").eq("scope", "off"), recent),
+    // 2027-01-02 作業員W1（#2217・#2221）: 名簿に足した3段の印（foundation_gap:* の scope all の1行ずつ・day は晩の鍵・⑨ の試験が見本で止める）
+    lite("foundation_gap miss_layer", (q) => q.eq("metric", "foundation_gap:miss_layer").eq("scope", "all"), recent),
+    lite("foundation_gap fact_root", (q) => q.eq("metric", "foundation_gap:fact_root").eq("scope", "all"), recent),
+    lite("foundation_gap summary", (q) => q.eq("metric", "foundation_gap:summary").eq("scope", "all"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),
