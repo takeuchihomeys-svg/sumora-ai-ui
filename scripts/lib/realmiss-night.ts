@@ -81,7 +81,25 @@ export type RealmissNightRecord = {
   missRot?: NightMissRot;
   /** 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数（比べの口の realmiss-compare.uncomparableOf から・この版の前の晩には無い） */
   lost?: NightLost;
+  /** 2027-01-02 W2（#2297）: 持ち越しの結果（比べの口の realmiss-carry.carryOutcomeOf から・持ち越しの無い晩・この版の前の晩には無い） */
+  carry?: NightCarry;
 };
+/**
+ * 2027-01-02 W2（#2297・統括役 01/02 12時台「流れの点検（realmiss_nightly の行）の why にも、その1行の要を」）: 持ち越しの結果の数。
+ *   n＝持ち越した問・ran＝今夜流した・compared＝比べた・again＝今夜も消えた問（2晩以上続けて消えた・id だけ・訳は比べのファイルの carryOutcome.again）
+ */
+export type NightCarry = { from: string; n: number; ran: number; compared: number; again: string[] };
+/** 2027-01-02 W2（#2297）: realmiss-carry.CarryOutcome から控えの数（純関数・形の違う物は null。重い import を控えに持ち込まない＝形で受ける） */
+export function nightCarryOf(o: { from?: unknown; n?: unknown; ran?: unknown; compared?: unknown; again?: ReadonlyArray<{ id?: unknown }> | null } | null | undefined): NightCarry | null {
+  if (!o || typeof o.from !== "string" || !fin(o.n) || !fin(o.ran) || !fin(o.compared) || !Array.isArray(o.again)) return null;
+  return { from: o.from, n: o.n, ran: o.ran, compared: o.compared, again: o.again.map((a) => (typeof a?.id === "string" ? a.id : "")).filter(Boolean) };
+}
+/** 2027-01-02 W2（#2297）: 流れの点検の why に足す持ち越しの要（控えに carry の無い晩は空・続けて消えた問は頭の5つの id） */
+export function nightCarryText(c: NightCarry | null | undefined, k = 5): string {
+  if (!c) return "";
+  const ag = c.again.length ? `・2晩以上続けて消えた ${c.again.length}（${c.again.slice(0, k).join(",")}${c.again.length > k ? " ほか" : ""}）` : "";
+  return `持ち越し ${c.n}問のうち比べた ${c.compared}${c.ran < c.n ? `（流した ${c.ran}）` : ""}${ag}（#2297）`;
+}
 /**
  * 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数。mat＝材料の欠け（鍵が要る読みの控えが無い・#1698）・net＝審査の事情の網（#2122）・
  *   stage＝段の違い（片方は下書きなし・わざと比べない）・noResult＝片方の組に結果の行が無い（残高 #2199・上限 #1918・列から外す #1707）・noCount＝数えられる回が無い
@@ -179,6 +197,8 @@ export function realmissNightRecordOf(o: {
   missRot?: NightMissRot | null;
   /** 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数（nightLostOf・無ければ書かない） */
   lost?: NightLost | null;
+  /** 2027-01-02 W2（#2297）: 持ち越しの結果（nightCarryOf・無ければ書かない） */
+  carry?: NightCarry | null;
 }): RealmissNightRecord {
   const seen = new Set<string>();
   const rows = o.rows.filter((r) => !!r?.id && !seen.has(r.id) && !!seen.add(r.id));
@@ -197,6 +217,7 @@ export function realmissNightRecordOf(o: {
     ...(o.std && !o.unreadable ? { std: o.std } : {}),
     ...(o.missRot ? { missRot: { ...o.missRot } } : {}),
     ...(o.lost && !o.unreadable ? { lost: { ...o.lost } } : {}),
+    ...(o.carry && !o.unreadable ? { carry: { ...o.carry, again: [...o.carry.again] } } : {}),
   };
 }
 /** 2027-01-01 W2（#2225）: 組み方の missRot から晩の控えの数（純関数・missRot の無い前の版の組み方・形の違う物は null） */
@@ -245,6 +266,12 @@ export type NightRecState = "zero" | "lost" | "partial" | "short" | "thin" | "fl
 /** 晩の控えの状態（純関数）。控えが無い・読めない＝unreadable／比べた 0＝zero（赤）／両脚がそろわない問題がある＝partial（黄）／
  *  竹内さんの基準で比べた問題が REALMISS_STD_MIN より少ない＝thin（黄・#1649）／ほか＝flowed（緑・歯止めだけの終わりの番号 1 を含む）。一部落ちと数える問題の少なさが重なれば一部落ち（7晩の3回の数えに入る） */
 export function realmissNightStateOf(rec: RealmissNightRecord | null | undefined): { state: NightRecState; why: string; dropped: number } {
+  const s = nightStateCore(rec);
+  // 2027-01-02 W2（#2297・統括役 01/02 12時台）: 持ち越しの結果の要を why の後ろに（流れの点検 realmiss_nightly の行・控えの1行に出る・状態は変えない）
+  const ct = rec && !rec.unreadable ? nightCarryText(rec.carry) : "";
+  return ct ? { ...s, why: `${s.why}・${ct}` } : s;
+}
+function nightStateCore(rec: RealmissNightRecord | null | undefined): { state: NightRecState; why: string; dropped: number } {
   if (!rec) return { state: "unreadable", why: "晩の控えが無い", dropped: 0 };
   if (rec.unreadable) return { state: "unreadable", why: rec.unreadable, dropped: 0 };
   const dropped = new Set([...rec.notRun.main, ...rec.notRun.on]).size;
