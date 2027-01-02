@@ -8,13 +8,14 @@
 //   cron_fail   直近30分の cron の失敗（cron_run_logs.ok=false）。3件以上で知らせる
 //   brain_gap   JST 10〜22 に、直近90分にお客様の発言が4件以上あるのにブレインの判断の記録が0件
 //               （9時台は夜間見送り（22〜9 は 9 時から）の発言が溜まっている＝30日の当て直しで 9:00 の4回が全部これ・10時から見る）
+//   line_silence お客様の LINE が、昼の時間（JST 9〜22時）だけで数えて 8時間来ていない（2027-01-02 統括役・下の lineSilenceMode の上に訳）
 // 30日の当て直し（11/03・SQL）: llm_fail は 10/22 23:15〜10/23 06:45 の障害の6回だけ・cron_fail 0回（30分の最大1件）・brain_gap 3回（10/20 18:30・10/27 13:30・10/28 13:30）
 // 知らせ先（案B）: 記録の表 ops_anomalies（作業員が読む）＋画面の上の印（NEXT_PUBLIC_OPS_ANOMALY_BANNER=on の時だけ）。
 //   宛先は OPS_ANOMALY_DESTINATIONS で足せる形（今は table だけ。後で line 等を足す時は notifyDestinations に足す）
 //   売上番長グループには送らない（feedback_group_aix_only）
 // 同じ種類が続く間は1行を更新する（開いた行＝resolved_at が null）。正常に戻った回に resolved_at を入れる。
 
-export type AnomalyKind = "llm_fail" | "draft_stuck" | "cron_fail" | "brain_gap" | "llm_balance";
+export type AnomalyKind = "llm_fail" | "draft_stuck" | "cron_fail" | "brain_gap" | "llm_balance" | "line_silence";
 export type AnomalyStats = {
   /** 直近15分の LLM の失敗 */ llmFail15: number;
   /** 過去4週の同じ曜日・同じ15分の LLM の失敗（週ごと） */ llmFailBaseline: number[];
@@ -25,6 +26,8 @@ export type AnomalyStats = {
   /** 直近90分のブレインの判断の記録 */ brainLogs90: number;
   /** JST の時（0〜23） */ jstHour: number;
   /** 2026-11-05 直近15分の本番の 402（残高切れ・DeepSeek 等）。llmFail15 は 500 以上と 0 だけ数えるので別に数える */ llmBalance15?: number;
+  /** 最後のお客様の通から今までの、昼の時間（JST 9〜22時）だけの長さ（時間）。読めなければ null */ lineSilentDayH?: number | null;
+  /** 最後のお客様の通の時刻（JST の MM/DD HH:MM） */ lastCustomerJst?: string | null;
 };
 export type Anomaly = { kind: AnomalyKind; severity: "warn" | "high"; value: number; baseline: number | null; why: string; detail?: Record<string, unknown> };
 
@@ -34,7 +37,30 @@ export const ANOMALY_LABEL: Record<AnomalyKind, string> = {
   cron_fail: "定時の処理の失敗が続く",
   brain_gap: "ブレインの判断が止まっている",
   llm_balance: "AI の残高切れ（DeepSeek 等・402）",
+  line_silence: "お客様の LINE が長く来ていない",
 };
+
+// ─── お客様の LINE の途切れ（2027-01-02 統括役）──────────────────────────────
+//   実物: 元日 17:42 を最後に、お客様の通が 26時間0件のまま誰にも知らせが出ていなかった（作業員W2 が数えの途中で気づいた）。受け口（転送口・保存の口）は
+//   「来ない」事を記録しない＝止まったのか静かなだけなのかを、こちらから見に行く物が無かった。
+//   夜の空きは普通（7/11 からの一番長い空き 15.4時間は夜をまたぐ）なので、昼（JST 9〜22時）の時間だけで数える。昼だけの一番長い空きは 6.8時間（元日）・次が 6.5時間＝
+//   線 8時間なら 7/11〜12/31 の記録で誤りの知らせは 0。13時間（昼の丸1日）で重い。
+//   YUMA（竹内さん）の通も数える＝受け口が生きている印になる（確かめに1通送ると、その回で閉じる）。
+//   知らせは 12/24 の決め（22c3d6c9「最初は記録だけで見分けが正しいかを確かめてから送る」「スタッフの報告は増やさない」）にそろえる: 既定は表に残すだけ・スタッフの画面に出さない。
+export const LINE_SILENCE_WARN_H = 8, LINE_SILENCE_HIGH_H = 13, LINE_SILENCE_LONGEST_H = 6.8;
+/** 2つの時刻の間の、昼の時間（JST 9〜22時）だけの長さ（時間） */
+export function dayHoursBetween(fromMs: number, toMs: number): number {
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return 0;
+  const H = 3600_000, DAY = 24 * H, JST = 9 * H;
+  let sum = 0;
+  for (let d = Math.floor((fromMs + JST) / DAY) * DAY - JST; d < toMs; d += DAY) {
+    const a = Math.max(fromMs, d + 9 * H), b = Math.min(toMs, d + 22 * H);
+    if (b > a) sum += b - a;
+  }
+  return sum / H;
+}
+/** OPS_ANOMALY_LINE_SILENCE: off（見ない）／record（既定・表 ops_anomalies に残すだけ）／on（竹内さんの LINE にも、途切れ1回につき1通） */
+export function lineSilenceMode(env: Record<string, string | undefined> = process.env): "off" | "record" | "on" { const v = String(env.OPS_ANOMALY_LINE_SILENCE ?? "").trim().toLowerCase(); return v === "on" ? "on" : v === "off" ? "off" : "record"; }
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
@@ -53,6 +79,9 @@ export function evaluateAnomalies(s: AnomalyStats): Anomaly[] {
   // 2026-11-05 作業員1（11/05 11:40〜 JST の DeepSeek の残高切れ・資料の読み取りが失敗して送った物件の記録が抜けた）: 本番で 402 が1回でもあれば重い
   if ((s.llmBalance15 ?? 0) >= 1)
     out.push({ kind: "llm_balance", severity: "high", value: s.llmBalance15 ?? 0, baseline: 0, why: `直近15分に本番で 402（残高切れ）${s.llmBalance15}件。入金を確かめる（読めなかった送付の資料は入金の後に夜の読み直しで埋まる）` });
+  const silent = s.lineSilentDayH ?? 0;
+  if (silent >= LINE_SILENCE_WARN_H)
+    out.push({ kind: "line_silence", severity: silent >= LINE_SILENCE_HIGH_H ? "high" : "warn", value: Math.round(silent * 10) / 10, baseline: LINE_SILENCE_LONGEST_H, why: `お客様の LINE が、昼の時間（9〜22時）だけで ${silent.toFixed(1)}時間来ていない（最後は ${s.lastCustomerJst ?? "不明"}・これまでの一番長い空きは ${LINE_SILENCE_LONGEST_H}時間）。連休で静かなだけか受け口の止まりかを、LINE から1通送って確かめる` });
   return out;
 }
 /** 2026-11-05: 残高切れの知らせは OPS_ANOMALY_WATCH が dry（既定）でも表と LINE に出す（止める OPS_ANOMALY_BALANCE=off） */

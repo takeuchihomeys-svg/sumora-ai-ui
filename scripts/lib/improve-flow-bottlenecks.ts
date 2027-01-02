@@ -16,6 +16,7 @@
 //     station_learn_closing … 押せなかった駅・直せなかった言葉の原因の行（search_audit_causes）162種が全部 open のまま・閉じた行0（学びの輪が回っていない）。
 //       しかも配る口（GET /api/station-map）が否定の控え・町・誤字の 113行を「学んだ駅」として配り、拡張が「入居時期」「急ぎ」を駅として押しに行っていた
 // 2026-12-24 作業員W1（#1600）: 朝の報告の竹内さんの番の物差しが読める数か（owner_turn_metric_readable）。下の import の行は W2 も足すので別の1行にした
+import { dayHoursBetween, LINE_SILENCE_LONGEST_H, LINE_SILENCE_WARN_H } from "../../app/lib/ops-anomaly";
 import { lowNStreak, OWNER_TURN_MEASURES, type NightBaseOnceNight } from "./stall-detectors";
 import { threadHoldOf } from "./stall-detectors"; // 2027-01-02 統括役（work_log_unclosed・作業名の #番号で台帳に結ぶ）
 import { thinStreakOf } from "./forecast-watch-turns"; // 2026-12-24 作業員W1（#1591・統括役の決め 2）: 見込みの突き合わせが判定できているか（forecast_judgeable）
@@ -107,6 +108,8 @@ export type FlowFacts = {
   morningRuns: string[] | null;
   /** ブレインが見送る状態（line_status が unfollowed／blocked）なのに、7日以内にお客様が話している会話（id 頭8字・状態・最後の発言 ISO）。読めなければ null */
   talkingWhileSkipped: Array<{ id8: string; status: string; lastAt: string }> | null;
+  /** 最後のお客様の通の時刻（YUMA も数える＝LINE の受け口が生きている印）。読めなければ null（2027-01-02 統括役） */
+  lineSilence?: { lastAt: string | null } | null;
   /** 竹内さんへの確認事項の台帳（owner_questions）: 未回答の問いの最後に見せた・触った時刻（updated_at）・最後に足した時刻・
    *  答え待ちの作業の記録（work_log の waiting_owner・3日）・晩の口の控え（owner-questions-pending.json のうち台帳に無い行）。読めなければ null */
   ownerQuestions: { open: Array<{ id8: string; touchedAt: string; aiVerdict?: string | null }>; lastCreatedAt: string | null; waitingOwner3d: number; pending: { rows: number; at: string | null } | null } | null;
@@ -851,6 +854,15 @@ function selfImproveMarkText(m: SelfImproveMarkFact | null): string {
   if (m.ok === false) return `・係の印 ${d} ${m.tries ?? "?"}回目 落ちた（exit ${m.status ?? "?"}）${(m.tries ?? 0) >= 2 ? "＝今日は係はもう流さない" : ""}`;
   return `・係の印 ${d} ${m.tries ?? "?"}回目 流している途中か途中で止まった`;
 }
+/** お客様の LINE の途切れ（純・2027-01-02 統括役）: 昼の時間（JST 9〜22時）だけの長さで見る。読めなければ ？ */
+export function lineSilenceVerdict(s: { lastAt: string | null } | null | undefined, nowMs: number): { state: FlowState; why: string } {
+  const last = s?.lastAt ? Date.parse(s.lastAt) : NaN;
+  if (!Number.isFinite(last)) return { state: "unknown", why: "最後のお客様の通の時刻を読めなかった" };
+  const h = dayHoursBetween(last, nowMs), all = (nowMs - last) / 3600_000;
+  const when = new Date(last + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ");
+  if (h >= LINE_SILENCE_WARN_H) return { state: "bad", why: `最後のお客様の通は ${when}・昼の時間だけで ${h.toFixed(1)}時間（全部では ${all.toFixed(1)}時間）来ていない（これまでの一番長い空きは昼だけで ${LINE_SILENCE_LONGEST_H}時間）` };
+  return { state: "ok", why: `最後のお客様の通は ${when}・昼の時間だけで ${h.toFixed(1)}時間` };
+}
 /** 判定（純）: 読めなければ ？・成功の記録が無いか最後の成功が SELF_IMPROVE_OK_MAX_HOURS より前なら赤 */
 export function selfImproveSuccessVerdict(s: SelfImproveFacts | null | undefined, nowMs: number): { state: FlowState; why: string } {
   if (!s) return { state: "unknown", why: "自己改善の記録（cron_run_logs の self-improve）を読めなかった" };
@@ -1348,6 +1360,17 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
       if (!f.talkingWhileSkipped.length) return { state: "ok", why: "見送る状態の会話で、ブレインが読んでいない7日以内の発言は無い" };
       return { state: "bad", why: `見送る状態で、ブレインが読んでいない7日以内のお客様の発言がある会話 ${f.talkingWhileSkipped.length}（${head(f.talkingWhileSkipped.map((c) => `${c.id8} ${c.status}・最後 ${new Date(Date.parse(c.lastAt) + 9 * H).toISOString().slice(5, 16).replace("T", " ")}`), 5)}）＝ブレインの下書きが出ていない` };
     },
+  },
+  {
+    // 2027-01-02 統括役（作業員W2 が数えの途中で気づいた実物）: 元日 17:42 を最後にお客様の通が 26時間0件のまま、誰にも知らせが出ていなかった。受け口は「来ない」事を
+    //   記録しない＝止まったのか静かなだけなのかを見に行く物が無かった。夜の空きは普通（一番長い 15.4時間は夜をまたぐ）なので昼（JST 9〜22時）の時間だけで数える
+    //   （昼だけの一番長い空き 6.8時間・線 8時間は 7/11〜12/31 の記録で誤りの知らせ 0）。本番の5分ごとの見張り（ops-anomaly の line_silence）と同じ部品・同じ線
+    id: "line_silence",
+    label: "お客様の LINE が、昼の時間（9〜22時）だけで数えて 8時間途切れていない（受け口が止まっていない）",
+    must: `最後のお客様の通から今までの、昼の時間（JST 9〜22時）だけの長さが ${LINE_SILENCE_WARN_H}時間より短い（7/11 からの一番長い空きは ${LINE_SILENCE_LONGEST_H}時間）`,
+    owner: "統括役",
+    next: "受け口を順に確かめる: ①スクリーニング側の本番の記録に「LINE webhook 受信」が今日あるか（友だち追加・ブロックの知らせも生きている印・お客様の文は本文 493字以上） ②転送口 /api/line-webhook-relay に JSON でない本文を1回送り、200 と「受信」の記録が出るか（保存は0） ③LINE の障害の知らせ（api.line-status.info） ④どれも正常なら竹内さんの LINE から1通送ってもらい、ツールに出るかを見る。連休で静かなだけの時もある",
+    judge: (f) => lineSilenceVerdict(f.lineSilence, f.nowMs),
   },
   {
     // 12/23 昼 竹内さん「確認事項…何個もあったら、それ全部、貯めて聞いてくれて、で、その間も、他の作業をちゃんとするようになってるのかな」で本番DBを読むと、

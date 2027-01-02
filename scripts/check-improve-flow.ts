@@ -548,6 +548,13 @@ export async function talkingWhileSkipped(sb: SupabaseClient, nowMs: number): Pr
   return unreadSkippedTalking(rows, last); // ブレインがその発言を読んでいない物だけ
 }
 
+/** 最後のお客様の通の時刻（時刻の索引 idx_messages_created_at で新しい順に1行）。竹内さんの YUMA の通も数える＝LINE の受け口が生きている印（2027-01-02 統括役） */
+export async function lineSilenceFacts(sb: SupabaseClient): Promise<FlowFacts["lineSilence"]> {
+  const { data, error } = await sb.from("messages").select("created_at").eq("sender", "customer").order("created_at", { ascending: false }).limit(1);
+  if (error) return null;
+  return { lastAt: ((data ?? []) as Array<{ created_at: string }>)[0]?.created_at ?? null };
+}
+
 /** 竹内さんへの確認事項の台帳（小さい表・数百行）・答え待ちの作業の数（頭の数だけ）・晩の口の控えのうち台帳に無い行（KB e7d32d21） */
 export async function ownerQuestionFacts(sb: SupabaseClient, nowMs: number, pendingFile = join(examCacheRoot(), "owner-questions-pending.json")): Promise<FlowFacts["ownerQuestions"]> {
   const [openQ, lastQ, waitQ, keysQ] = await Promise.all([
@@ -1456,6 +1463,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
   const src = switchStageSource();
   // 表を読めなかった時（overQ.error）は、表に行がある物まで「off のまま」に見えるので？にする
   const recordOnlyOff = src && !overQ.error ? recordOnlyOffFromSource(src, new Set(over.map((r) => r.switch_name))) : null;
+  const lineSilence = await lineSilenceFacts(sb).catch(() => null);
   const [talking, ownerQuestions, ownerPointers, ledgerOpen, threads, metrics, cronJobs, dropped, selfImprove, examNightCost, metricFamilies] = await Promise.all([
     talkingWhileSkipped(sb, nowMs).catch(() => null),
     ownerQuestionFacts(sb, nowMs).catch(() => null),
@@ -1526,6 +1534,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     recordOnlyOff,
     morningRuns: morningRunDays(),
     talkingWhileSkipped: talking,
+    lineSilence,
     ownerQuestions,
     ownerPointers,
     nightJobs: nightJobFacts(),

@@ -121,6 +121,7 @@ const green: FlowFacts = {
   recordOnlyOff: [],
   morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18", "2026-12-17"],
   talkingWhileSkipped: [],
+  lineSilence: { lastAt: new Date(NOW - 3600_000).toISOString() },
   ownerQuestions: { open: [{ id8: "q1", touchedAt: "2026-12-22T03:00:00Z", aiVerdict: "予想: A｜軸: B｜原則: 〔KB: なし〕｜自信: 低" }], lastCreatedAt: "2026-12-22T03:00:00Z", waitingOwner3d: 5, pending: { rows: 0, at: "2026-12-22T13:00:00Z" } },
   ownerAnswers: [], // 2026-12-26 統括役（#1888）: 答えた問いの台帳の行（無ければ緑）
   questionBlockers: { rows: [] }, // 2027-01-02 統括役（#2026 の続き）: 答えの出た問いを待ったままの blocker（無ければ緑）
@@ -391,6 +392,16 @@ t("実物⑦: 読んでいない発言がある会話＝赤（id 頭8字と最�
   const r = st({ ...green, talkingWhileSkipped: [{ id8: "ed7695c5", status: "unfollowed", lastAt: "2026-12-21T06:50:00Z" }] }, "talking_while_skipped");
   assert.equal(r.state, "bad"); assert.ok(r.why.includes("会話 1") && r.why.includes("ed7695c5 unfollowed・最後 12-21 15:50"));
   assert.equal(st({ ...green, talkingWhileSkipped: null }, "talking_while_skipped").state, "unknown");
+});
+t("お客様の LINE の途切れ（2027-01-02 の実物）: 元日 17:42 から昼の時間だけで 15.7時間＝赤・読めないと？・夜をまたいだだけなら緑", () => {
+  const jst = (s: string) => Date.parse(`${s}+09:00`);
+  const at = (last: string, now: string) => st({ ...green, nowMs: jst(now), lineSilence: { lastAt: new Date(jst(last)).toISOString() } }, "line_silence");
+  const r = at("2027-01-01T17:42:38", "2027-01-02T20:25:00");
+  assert.equal(r.state, "bad"); assert.ok(r.why.includes("01-01 17:42") && r.why.includes("昼の時間だけで 15.7時間") && r.why.includes("全部では 26.7時間"), r.why);
+  assert.equal(at("2026-11-06T22:57:00", "2026-11-07T14:20:00").state, "ok"); // 170日で一番長い空き（15.4時間・夜をまたぐ・昼だけ 5.3時間）
+  assert.equal(at("2027-01-01T00:32:00", "2027-01-01T15:42:00").state, "ok"); // 昼だけの一番長い空き（6.7時間）
+  assert.equal(at("2027-01-01T17:42:38", "2027-01-02T12:30:00").state, "ok"); assert.equal(at("2027-01-01T17:42:38", "2027-01-02T12:45:00").state, "bad"); // 線を越える時刻（翌日の昼 12:42）
+  assert.equal(st({ ...green, lineSilence: null }, "line_silence").state, "unknown"); assert.equal(st({ ...green, lineSilence: { lastAt: null } }, "line_silence").state, "unknown");
 });
 t("直った後は3日で緑に戻る（古い9日の抜けで1週間赤が残らない）", () => {
   assert.equal(st({ ...green, morningRuns: ["2026-12-23", "2026-12-22", "2026-12-21", "2026-12-13"] }, "morning_report_daily").state, "ok");

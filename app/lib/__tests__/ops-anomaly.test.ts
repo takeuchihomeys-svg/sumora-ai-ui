@@ -1,6 +1,7 @@
 // app/lib/__tests__/ops-anomaly.test.ts — 本番の異常の知らせの判断（純関数）
 //   実行: npx tsx app/lib/__tests__/ops-anomaly.test.ts
-import { opsAnomalyWatchMode, opsAnomalyBalanceLive, evaluateAnomalies, planAnomalyWrites, anomalyDestinations, opsAnomalyWatchOn, anomalyLineTargetFrom, anomalyLineConversation, shouldLineNotify, type AnomalyStats } from "../ops-anomaly";
+import { opsAnomalyWatchMode, opsAnomalyBalanceLive, evaluateAnomalies, planAnomalyWrites, anomalyDestinations, opsAnomalyWatchOn, anomalyLineTargetFrom, anomalyLineConversation, shouldLineNotify, dayHoursBetween, lineSilenceMode, LINE_SILENCE_WARN_H, type AnomalyStats } from "../ops-anomaly";
+import { runOpsAnomalyWatch, openAnomalies } from "../ops-anomaly-server";
 let pass = 0, fail = 0;
 const t = (name: string, ok: boolean) => { if (ok) { pass++; console.log(`  OK  ${name}`); } else { fail++; console.log(`  NG  ${name}`); } };
 const base: AnomalyStats = { llmFail15: 0, llmFailBaseline: [0, 0, 0, 0], draftStuck: 0, cronFail30: 0, customerMsgs90: 0, brainLogs90: 0, jstHour: 14 };
@@ -41,5 +42,52 @@ t("402 が1回で llm_balance（重い）", (() => { const a = evaluateAnomalies
 t("402 が無ければ出さない", !evaluateAnomalies({ ...base, llmBalance15: 0 }).some((x) => x.kind === "llm_balance") && !evaluateAnomalies(base).some((x) => x.kind === "llm_balance"));
 t("残高切れの知らせは既定で dry の間も出す・off で止める", opsAnomalyBalanceLive({}) && !opsAnomalyBalanceLive({ OPS_ANOMALY_BALANCE: "off" }));
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail) process.exit(1);
+// 2027-01-02 統括役: お客様の LINE の途切れ（昼の時間だけで数える・記録だけ・スタッフの画面に出さない）
+const J = (s: string) => Date.parse(`${s}+09:00`);
+const near = (a: number, b: number) => Math.abs(a - b) < 0.02;
+t("昼の時間（JST 9〜22時）だけの長さ: 夜は数えない・日をまたぐ・同じ日の中・逆向きは 0", near(dayHoursBetween(J("2027-01-01T17:42:00"), J("2027-01-02T20:24:00")), 4.3 + 11.4) && dayHoursBetween(J("2027-01-01T22:00:00"), J("2027-01-02T09:00:00")) === 0
+  && dayHoursBetween(J("2027-01-01T10:00:00"), J("2027-01-01T12:30:00")) === 2.5 && dayHoursBetween(J("2027-01-01T08:00:00"), J("2027-01-03T23:00:00")) === 39 && dayHoursBetween(5, 1) === 0 && dayHoursBetween(NaN, 1) === 0);
+t("実物（元日 17:42〜翌日 20:24）: 昼だけで 15.7時間＝重い・訳に最後の時刻と確かめ方", (() => { const a = evaluateAnomalies({ ...base, lineSilentDayH: 15.7, lastCustomerJst: "01/01 17:42" }).find((x) => x.kind === "line_silence"); return a?.severity === "high" && a.value === 15.7 && a.why.includes("01/01 17:42") && a.why.includes("1通送って"); })());
+t("線（8時間）より短い・読めない時は出さない（7/11 からの昼だけの一番長い空きは 6.8時間）", kinds({ lineSilentDayH: 6.8 }) === "" && kinds({ lineSilentDayH: null }) === "" && kinds({ lineSilentDayH: LINE_SILENCE_WARN_H }) === "line_silence" && evaluateAnomalies({ ...base, lineSilentDayH: 9 })[0].severity === "warn");
+t("既定は記録だけ・on で LINE にも・off で見ない", lineSilenceMode({}) === "record" && lineSilenceMode({ OPS_ANOMALY_LINE_SILENCE: " ON " }) === "on" && lineSilenceMode({ OPS_ANOMALY_LINE_SILENCE: "off" }) === "off");
+
+/** 偽の DB（ops_anomalies の行を持つ・読みの絞りは kind と resolved_at だけ見る・外へは送らない） */
+function fakeOps(lastCustomerAt: string | null, rows: Array<Record<string, unknown>>) {
+  const from = (table: string) => {
+    const fs: Array<(r: Record<string, unknown>) => boolean> = []; let patch: Record<string, unknown> | null = null, head = false;
+    const q: Record<string, unknown> = {};
+    const self = () => q;
+    Object.assign(q, {
+      select: (_: string, o?: { head?: boolean }) => { head = !!o?.head; return q; }, eq: (c: string, v: unknown) => { fs.push((r) => r[c] === v); return q; }, neq: (c: string, v: unknown) => { fs.push((r) => r[c] !== v); return q; },
+      is: (c: string, v: unknown) => { fs.push((r) => (r[c] ?? null) === v); return q; }, in: (c: string, vs: unknown[]) => { fs.push((r) => vs.includes(r[c])); return q; },
+      gte: self, lt: self, or: self, order: self, limit: self, contains: self, maybeSingle: async () => ({ data: null, error: null }),
+      insert: async (xs: Array<Record<string, unknown>>) => { for (const x of xs) rows.push({ id: `r${rows.length + 1}`, resolved_at: null, ...x }); return { error: null }; },
+      update: (p: Record<string, unknown>) => { patch = p; return q; },
+      then: (res: (v: unknown) => unknown) => {
+        if (table === "messages") return res(head ? { count: 0, error: null } : { data: lastCustomerAt ? [{ created_at: lastCustomerAt }] : [], error: null });
+        if (table !== "ops_anomalies") return res(head ? { count: 0, error: null } : { data: [], error: null });
+        const hit = rows.filter((r) => fs.every((f) => f(r)));
+        if (patch) { for (const r of hit) Object.assign(r, patch); return res({ error: null }); }
+        return res({ data: hit.map((r) => ({ ...r })), error: null });
+      },
+    });
+    return q;
+  };
+  return { from } as never;
+}
+(async () => {
+  const at = new Date(J("2027-01-01T17:42:38")).toISOString(), rows: Array<Record<string, unknown>> = [];
+  const now = new Date(J("2027-01-02T20:25:00"));
+  const r1 = await runOpsAnomalyWatch(fakeOps(at, rows), { dry: true, now, silenceLive: true });
+  t("dry の間も途切れだけは表に1行残す（LINE には送らない＝notified は table だけ）", r1.inserted === 1 && rows.length === 1 && rows[0].kind === "line_silence" && JSON.stringify(rows[0].notified) === '["table"]' && String(rows[0].why).includes("01/01 17:42"));
+  const r2 = await runOpsAnomalyWatch(fakeOps(at, rows), { dry: true, now: new Date(now.getTime() + 300_000), silenceLive: true });
+  t("続く間は同じ1行を更新（行を増やさない）", r2.inserted === 0 && r2.updated === 1 && rows.length === 1);
+  t("スタッフの画面には出さない", (await openAnomalies(fakeOps(at, rows))).length === 0);
+  const r3 = await runOpsAnomalyWatch(fakeOps(new Date(now.getTime() + 600_000).toISOString(), rows), { dry: true, now: new Date(now.getTime() + 900_000), silenceLive: true });
+  t("1通来たら閉じる", r3.resolved === 1 && rows[0].resolved_at != null);
+  const r4 = await runOpsAnomalyWatch(fakeOps(at, []), { dry: true, now });
+  t("?dry=1 の手の確かめ（silenceLive を渡さない）では残さない", r4.inserted === 0 && r4.anomalies.some((a) => a.kind === "line_silence"));
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  if (fail) process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });
