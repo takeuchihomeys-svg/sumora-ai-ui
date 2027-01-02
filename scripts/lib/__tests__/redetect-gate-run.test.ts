@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DIRECT_CHILD_WRITERS, directChildInsertSites, gateAllowsInsert, gateCtxOf, gateTail } from "../redetect-gate-run";
-import { REDETECT_MERGE_MARK, REDETECT_REOPEN_MARK, REDETECT_STOP_MARK, isReopenedDone, withHeadLine, redoneTonight } from "../redetect-guard";
+import { DIRECT_CHILD_WRITERS, directChildInsertSites, gateAllowsInsert, gateCtxOf, gateTail, loadRecurCandidates, recurLine } from "../redetect-gate-run";
+import { REDETECT_MERGE_MARK, REDETECT_REOPEN_MARK, REDETECT_STOP_MARK, RECUR_HOLE_MARK, isReopenedDone, withHeadLine, redoneTonight } from "../redetect-guard";
 import { syncFlowLedger } from "../../check-improve-flow";
 import { FLOW_LEDGER_PREFIX } from "../flow-ledger-sync";
 import { syncDecisionBundles, bridgeInputsOf, type BridgeSource } from "../decision-bridge-run";
@@ -149,7 +149,8 @@ t("check-improve-flow: 段 on の同じ題の行（書き手の読みの外）�
   assert.match(String(r!.gate), /重ねた 1/);
 });
 const rowOf = (db: ReturnType<typeof memDb>, id: number) => db.tables.work_items.find((r) => r.id === id)!;
-const REDO_HEAD_RE = /^\[\d{2}\/\d{2} \d{2}:\d{2} 再発\] 済んだ行を、同じ題の赤でまた開いた（/;
+// 2027-01-02（#2235 ア）: 印の後ろに「また出た N回目（MM/DD）・前に閉じた訳…」・その後ろ（｜の後）は前と同じ「済んだ行を、同じ題の赤でまた開いた（…）」
+const REDO_HEAD_RE = /^\[\d{2}\/\d{2} \d{2}:\d{2} 再発\] また出た \d+回目（\d{2}\/\d{2}）[^｜]*｜済んだ行を、同じ題の赤でまた開いた（/;
 t("check-improve-flow（イ）: 点検が緑で済んだ同じ題がまた赤 → 作らずに開き直す（todo・done_at 空・頭に再発の1行・commits と kb_ids は残す）→ 緑で今まで通り閉じる → 同じ晩にまた赤なら開き直さずに止める", async () => {
   const title = `${FLOW_LEDGER_PREFIX}試しの戻り`;
   const db = memDb({ work_items: [{ id: 1, title: "【絶対・柱8】試しの柱", stage: "building" }, { id: 60, title, stage: "done", done_at: "2026-12-31T00:00:00Z", next_step: "点検で緑に戻った", commits: ["abc1234"], kb_ids: ["9e0ef8e5"] }] });
@@ -157,6 +158,7 @@ t("check-improve-flow（イ）: 点検が緑で済んだ同じ題がまた赤 �
   const r60 = rowOf(db, 60);
   assert.deepEqual([r60.stage, r60.done_at, wiInserts(db.log).length], ["todo", null, 0]);
   assert.match(nextOf(db, 60).split("\n")[0], REDO_HEAD_RE);
+  assert.match(nextOf(db, 60).split("\n")[0], /再発\] また出た 1回目（\d{2}\/\d{2}）・前に閉じた訳: 記録なし｜/, "同じ題の行は1本・前の開き直しなし＝1回目・閉じた1行に時刻が無い＝記録なし");
   assert.match(nextOf(db, 60).split("\n")[0], /（check-improve-flow・前の済み 12\/31・試しの赤の訳）$/);
   assert.equal(nextOf(db, 60).split("\n")[1], "点検で緑に戻った", "前の字は消さない");
   assert.deepEqual([r60.commits, r60.kb_ids], [["abc1234"], ["9e0ef8e5"]]);
@@ -184,13 +186,63 @@ t("開き直し（イ）: 1晩に1回まで（JST 12時〜次の日 12時）・�
   assert.equal(rowOf(b, 65).stage, "todo");
   const lines = nextOf(b, 65).split("\n");
   assert.equal(lines[0], "【線】 own:x ≧ 1", "線は頭に残す");
-  assert.match(lines[1], /^\[01\/02 13:30 再発\] 済んだ行を、同じ題の赤でまた開いた（reach-gap-run・前の済み 01\/01・試しの部品 2個）$/);
+  assert.match(lines[1], /^\[01\/02 13:30 再発\] また出た 2回目（01\/02）・前に閉じた訳: 記録なし｜済んだ行を、同じ題の赤でまた開いた（reach-gap-run・前の済み 01\/01・試しの部品 2個）$/, "前の開き直しの1行が1つ＝今回で2回目");
   assert.equal(withHeadLine("前", "新"), "新\n前");
   assert.equal(withHeadLine("", "新"), "新");
   assert.equal(withHeadLine("【線】 a", "新"), "【線】 a\n新");
   // 流れの点検の数え: 開き直した行は閉じた数から外れて開いた数に入る（ledger-flow-balance の redone）
   const fb = ledgerFlowBalance([{ ...rowOf(b, 65), created_at: "2026-12-20T00:00:00Z", updated_at: null, progress_at: null } as never], nextDay);
   assert.deepEqual([fb.closed, fb.open, fb.redone], [0, 1, 1]);
+});
+t("check-improve-flow（#2235 ア）: 同じ題の済んだ行が前に3本・前の開き直し1回 → 一番新しく済んだ行だけ開き直し、頭に「また出た 5回目」・土台の穴・柱・前に閉じた訳の並び（新しい順）・段の記録の注にも回数・尾に 3回目からの数", async () => {
+  const title = `${FLOW_LEDGER_PREFIX}試しの何度も戻る詰まり`;
+  const closed = (id: number, iso: string, why: string) => ({ id, title, stage: "done", parent_id: 1, done_at: iso, next_step: `点検で緑に戻った（${iso.slice(0, 16)}Z）: ${why}` });
+  const db = memDb({ work_items: [
+    { id: 1, title: "【絶対・柱8】試しの柱", stage: "building" },
+    closed(61, "2026-12-26T01:00:00Z", "試しの訳 A"),
+    closed(62, "2026-12-28T01:00:00Z", "試しの訳 B"),
+    closed(63, "2026-12-30T01:00:00Z", "試しの訳 C"),
+    { ...closed(64, "2027-01-01T03:00:00Z", "試しの訳 D"), next_step: "点検で緑に戻った（2027-01-01T03:00Z）: 試しの訳 D\n[12/31 19:00 再発] 済んだ行を、同じ題の赤でまた開いた（check-improve-flow・前の済み 12/31）\n点検で緑に戻った（2026-12-31T05:00Z）: 試しの訳 C2" },
+  ] });
+  const r = await syncFlowLedger(db.sb, [flowRed("試しの何度も戻る詰まり")]);
+  assert.deepEqual([r!.created, wiInserts(db.log).length], [[], 0], "作らない");
+  assert.deepEqual([61, 62, 63, 64].map((id) => rowOf(db, id).stage), ["done", "done", "done", "todo"], "開き直すのは一番新しく済んだ行だけ");
+  const head = nextOf(db, 64).split("\n")[0];
+  assert.match(head, REDO_HEAD_RE);
+  assert.match(head, new RegExp(`再発\\] また出た 5回目（\\d{2}/\\d{2}）＝${RECUR_HOLE_MARK}（柱 #1 の子の根の行にまとめる候補・段は自動で変えない）・前に閉じた訳: 01/01 試しの訳 D／12/31 試しの訳 C2／12/30 試しの訳 C／12/28 試しの訳 B｜済んだ行を、同じ題の赤でまた開いた（check-improve-flow・前の済み 01/01・試しの赤の訳）$`), "4本 − 1 ＋ 前の開き直し 1 ＋ 今回 1 ＝ 5・訳は新しい順に4つ");
+  assert.equal(nextOf(db, 64).split("\n").slice(1).join("\n"), "点検で緑に戻った（2027-01-01T03:00Z）: 試しの訳 D\n[12/31 19:00 再発] 済んだ行を、同じ題の赤でまた開いた（check-improve-flow・前の済み 12/31）\n点検で緑に戻った（2026-12-31T05:00Z）: 試しの訳 C2", "前の字は1字も消さない");
+  const ev = db.log.inserts.filter((x) => x.table === "work_item_events");
+  assert.equal(ev.length, 1);
+  assert.match(String(ev[0].row.note), new RegExp(`^#2235 再発で開き直した（同じ題の赤がまた出た・また出た 5回目・${RECUR_HOLE_MARK}）$`), "注の頭は前と同じ（数えの SQL が読む）");
+  assert.match(String(r!.gate), /再発で開き直した 1（うち3回目から＝土台の穴 1）/);
+  assert.match(String(r!.gate), /#64 5回目/);
+  // 同じ回数の数え（読むだけの候補の一覧）: 開いた #64 が 5回目の候補に出る
+  const rc = await loadRecurCandidates(db.sb, FLOW_LEDGER_PREFIX);
+  assert.deepEqual(rc.list!.map((c) => [c.id, c.n, c.pillar]), [[64, 5, 1]], "開き直した後の数え＝同じ回数");
+});
+t("根の行にまとめる候補（#2235 ア・読むだけ）: 題の行（済んだ行も）と再発の1行を持つ行を読み、開いた行のうち回数 3 以上だけ・柱と束の下・前に閉じた訳・書かない・読めない時は null", async () => {
+  const t1 = `${FLOW_LEDGER_PREFIX}試しの三度目の詰まり`, t2 = `${FLOW_LEDGER_PREFIX}試しの二度目の詰まり`;
+  const db = memDb({ work_items: [
+    { id: 1, title: "【絶対・柱8】試しの柱", stage: "building", parent_id: null },
+    { id: 5, title: "束: 試しの束", stage: "todo", parent_id: 1, next_step: "" },
+    { id: 71, title: t1, stage: "done", parent_id: 1, next_step: "点検で緑に戻った（2026-12-27T01:00Z）: 試しの訳 X" },
+    { id: 72, title: t1, stage: "done", parent_id: 1, next_step: "点検で緑に戻った（2026-12-29T01:00Z）: 試しの訳 Y" },
+    { id: 73, title: t1, stage: "done", parent_id: 1, next_step: "点検で緑に戻った（2026-12-31T01:00Z）: 試しの訳 Z" },
+    { id: 74, title: t1, stage: "todo", parent_id: 1, next_step: "試しの次の一手" },
+    { id: 75, title: t2, stage: "done", parent_id: 1, next_step: "" },
+    { id: 76, title: t2, stage: "todo", parent_id: 1, next_step: "" },
+    { id: 77, title: "連携の切れ: 試しの三度開いた行", stage: "todo", parent_id: 5, next_step: "[01/02 10:00 再発] a\n[12/31 10:00 再発] b\n[12/29 10:00 再発] c" },
+    { id: 78, title: t1, stage: "dropped", parent_id: 1, next_step: "" },
+  ] });
+  const r = await loadRecurCandidates(db.sb, FLOW_LEDGER_PREFIX);
+  assert.deepEqual(r.list!.map((c) => [c.id, c.n, c.pillar, c.via]), [[74, 3, 1, null], [77, 3, 1, 5]], "やめた行は数えない・2回目の題は出ない");
+  assert.deepEqual(r.list![0].reasons.map((c) => `${c.at} ${c.why}`), ["12/31 試しの訳 Z", "12/29 試しの訳 Y", "12/27 試しの訳 X"]);
+  assert.deepEqual([db.log.updates.length, db.log.inserts.length], [0, 0], "書かない");
+  const line = recurLine(r.list, r.error);
+  assert.match(line, /: 2本（#74 3回目（柱 #1・前に閉じた訳 12\/31 試しの訳 Z）・#77 3回目（柱 #1・#5 の下））$/);
+  const bad = await loadRecurCandidates(memDb({ work_items: [] }, { failRead: "work_items" }).sb, FLOW_LEDGER_PREFIX);
+  assert.equal(bad.list, null);
+  assert.match(recurLine(bad.list, bad.error), /読めなかった（台帳を読めない/);
 });
 t("check-improve-flow: 同じ題の鍵でも、同じ回で閉じる行（正本に無い題）には重ねずに作る", async () => {
   const db = memDb({ work_items: [{ id: 1, title: "【絶対・柱8】試しの柱", stage: "building" }, { id: 70, title: `${FLOW_LEDGER_PREFIX}試しの 揺れ`, stage: "todo", next_step: "" }] });
@@ -308,7 +360,7 @@ t("weakness-bridge-run（束のア＋開き直す側）: 数だけが違う題�
   const db = memDb({ brain_weaknesses: now1.map((w) => ({ ...w })), work_items: [{ id: b.pillar, title: "【絶対・柱】試しの柱", stage: "building", owner: "統括役" }, { id: 98, title: weakBundleTitle(before2), stage: "done", done_at: "2026-12-30T00:00:00Z", next_step: "済んだ" }] });
   const run = await syncWeaknessBundles(db.sb, { env: { WEAK_BRIDGE_RECENT_COUNTS: "off" } });
   assert.deepEqual([run.created, wiInserts(db.log).length, rowOf(db, 98).stage, rowOf(db, 98).done_at], [[], 0, "todo", null]);
-  assert.match(nextOf(db, 98).split("\n")[0], /^\[\d{2}\/\d{2} \d{2}:\d{2} 再発\] 済んだ行を、同じ題の赤でまた開いた（weakness-bridge-run・前の済み 12\/30・/);
+  assert.match(nextOf(db, 98).split("\n")[0], /^\[\d{2}\/\d{2} \d{2}:\d{2} 再発\] また出た 1回目（\d{2}\/\d{2}）・前に閉じた訳: 記録なし｜済んだ行を、同じ題の赤でまた開いた（weakness-bridge-run・前の済み 12\/30・/);
   assert.match(String(run.gate), /再発で開き直した 1/);
   // 誰かが同じ晩にまた済みにした後、また出た → 1晩に1回まで（止めた1行・作らない）
   Object.assign(rowOf(db, 98), { stage: "done", done_at: NOW_ISO });
