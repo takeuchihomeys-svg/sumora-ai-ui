@@ -25,6 +25,7 @@ import { blockedTagOf } from "./exam-blocked-record";
 import { FULL_RECORD_SOLVE_VERSION, SOLVE_COMPOSE_READ, SOLVE_DIR, SOLVE_PART_RE, rowProviderOf, solveBrainOf, solveKeyOf, solveNightEnvOf, solvePartOf, type SolveGold, type SolveGroup, type SolvePick, type SolveProvider, type SolveRow } from "./full-record-solve";
 import type { BrainExamOutput } from "./brain-exam-score";
 import { solveTmOfTrace, solveTmTrackedOf, type SolveGoldShape } from "./full-record-solve-both";
+import { NO_BURST_KINDS, recutPlanOf, timeShiftOf, type ShiftMsg } from "./exam-time-shift";
 
 export const SOLVE_PROBLEM_TYPE = "全部の記録の解き直し";
 export const SOLVE_PROBLEM_SOURCE = "竹内さんの全部の記録（full-record/turns.jsonl・scripts/full-record-solve-build.ts・#1682 ②・#1835 ①）";
@@ -66,10 +67,28 @@ const ID_RE = /^fr-\d{6}-\d{3}$/;
 export const solveDraftWanted = (g: SolveGold) => g.route === "reply";
 
 /** 問題の形（brain-exam-add の ExamSpec の id なし・spec.json には足さない）。正解は竹内さんの一手の符号（solveGoldOf の accept）・場面と組は札に・why は札だけ（本文なし） */
-export function solveSpecOf(p: SolvePick, o: { fullConv: string; custAt: string }): Omit<ExamSpec, "id"> {
+/**
+ * 2027-01-02 作業員W2（台帳 #2254・竹内さんの決め 67e3adcf・問い 41210539＝ア「切り直して残す」）:
+ *   お客様の通の後にこちらが追いかけて送った番（追客）・ほかの人が先に返した番（no_burst＝exam-time-shift の after_other・followup）は外さず、
+ *   正解の直前のこちらの通の後で切り直す（afterOurs＝間のこちらの通を場面に残す・brain-exam-add の sceneSliceOf）。切れはそのこちらの通の時刻
+ *   （recutPlanOf と同じ・9dccfaf1f の下見の形）。正解の送信の直前で切らない訳: 押した AIX の記録（aix_usage_logs）は送信より前に付くので、正解の一手が材料に漏れる。
+ *   そのため、こちらの通から正解までの時の空きは場面に出ない（今＝こちらの通の時刻）。止める EXAM_SOLVE_RECUT=off（今までの切れ＝お客様の通のまま）
+ *   理解の書面（決まり8）: ①形＝分かれ道（作る手の中で、切れの後に正解より前のこちらの通があるか）②前提＝切れの前後・正解の時刻・間の通（お客様の通は入らない＝切れはお客様の最後の通）
+ *   ③入れ物＝spec.afterOurs（今ある印）と番の表の cutAt・recut（足した欄・読む所は無くても崩れない）④言い直し「外さずに、こちらの通の後の番として解かせる」
+ */
+export type SolveRecut = { at: string; afterOurs: true; kind: "after_other" | "followup" };
+export const solveRecutOn = (env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {}): boolean => (env.EXAM_SOLVE_RECUT ?? "").trim().toLowerCase() !== "off";
+/** 切り直しの案（純関数）。custAt＝お客様の最後の通・goldAt＝竹内さんの送信・between＝その間の通（送信者と時刻だけ） */
+export function solveRecutOf(custAt: string, goldAt: string, between: ReadonlyArray<ShiftMsg>): SolveRecut | null {
+  const ts = timeShiftOf({ cutAt: custAt, goldAt, msgs: between });
+  if (!NO_BURST_KINDS.has(ts.kind)) return null;
+  const rc = recutPlanOf({ cutAt: custAt, goldAt, msgs: between, kind: ts.kind });
+  return rc && rc.afterOurs ? { at: rc.at, afterOurs: true, kind: ts.kind === "followup" ? "followup" : "after_other" } : null;
+}
+export function solveSpecOf(p: SolvePick, o: { fullConv: string; custAt: string; afterOurs?: boolean }): Omit<ExamSpec, "id"> {
   const why = `全部の記録の解き直し（場面 ${p.scene ?? "なし"}・${p.group === "hold" ? "取っておいた組" : "当てる組"}・${p.why === "new" ? "まだ解いていない番" : p.why === "other_ref" ? "ほかの版で解いた番" : "今の版で解いた番"}）: 正解は竹内さんの一手 ${p.gold.accept.join("|")}（#1682・#1835 ①・KB 2c377b1d）`;
   const tags = ["全部の記録", "竹内さんの番", "書き手:竹内さん", ...(p.scene ? [`場面:${p.scene}`] : []), `組:${p.group}`];
-  return { conv: o.fullConv, at: o.custAt, type: SOLVE_PROBLEM_TYPE, accept: [...p.gold.accept], mustNot: [], why, tags, stage: "brain", source: SOLVE_PROBLEM_SOURCE, addedBy: SOLVE_PROBLEM_ADDED_BY } as Omit<ExamSpec, "id">;
+  return { conv: o.fullConv, at: o.custAt, type: SOLVE_PROBLEM_TYPE, accept: [...p.gold.accept], mustNot: [], why, tags: o.afterOurs ? [...tags, "こちらの通の後"] : tags, stage: "brain", source: SOLVE_PROBLEM_SOURCE, addedBy: SOLVE_PROBLEM_ADDED_BY, ...(o.afterOurs ? { afterOurs: true } : {}) } as Omit<ExamSpec, "id">;
 }
 /** 作る前の自己点検（会話・正解・お客様の時刻が送信より前） */
 export function solveSpecProblemOf(s: Pick<ExamSpec, "conv" | "at" | "accept">, sendAt: string): string | null {
@@ -80,14 +99,14 @@ export function solveSpecProblemOf(s: Pick<ExamSpec, "conv" | "at" | "accept">, 
   return null;
 }
 
-export type SolveRunItem = { id: string; key: string; conv: string; at: string; custAt: string; scene: string | null; group: SolveGroup; why: SolvePick["why"]; gold: SolveGold; draft: boolean };
+export type SolveRunItem = { id: string; key: string; conv: string; at: string; custAt: string; scene: string | null; group: SolveGroup; why: SolvePick["why"]; gold: SolveGold; draft: boolean; /** 2027-01-02 #2254: 切り直した番だけ（切れの時刻と種類） */ cutAt?: string; recut?: SolveRecut["kind"] };
 export type SolveRun = {
   v: string; night: string; ref: string; label: string; problemsFile: string; at: string; picks: number; sample: number | null; items: SolveRunItem[]; skipped: Record<string, number>;
   /** 解く送り先（無い＝今までの番の表＝DeepSeek）と回の分け（比べの回 pair・無い＝本の回）・比べの元（copy-from の送り先と番の表の印） */
   provider?: SolveProvider; part?: string | null; copiedFrom?: { provider: SolveProvider; label: string } | null;
 };
-export const solveRunItemOf = (id: string, p: SolvePick, custAt: string): SolveRunItem => ({
-  id, key: p.key, conv: p.conv, at: p.at, custAt, scene: p.scene, group: p.group, why: p.why, gold: p.gold, draft: solveDraftWanted(p.gold),
+export const solveRunItemOf = (id: string, p: SolvePick, custAt: string, rc: SolveRecut | null = null): SolveRunItem => ({
+  id, key: p.key, conv: p.conv, at: p.at, custAt, scene: p.scene, group: p.group, why: p.why, gold: p.gold, draft: solveDraftWanted(p.gold), ...(rc ? { cutAt: rc.at, recut: rc.kind } : {}),
 });
 /** 番の表（run-<晩>.json）の読み。形の崩れ（晩・id・鍵・正解）は訳を返す＝黙って0問にしない */
 export function parseSolveRun(raw: unknown): { run: SolveRun | null; why: string | null } {

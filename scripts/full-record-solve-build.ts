@@ -27,7 +27,7 @@ import {
   upcomingNightKeyOf, type SolvePlan, SOLVE_ID_MAX, readSolveTonightRuns, solveIdOffsetOf, solvePartClashOf,
 } from "./lib/full-record-solve";
 import {
-  SOLVE_BUILD_SAMPLE_MAX, parseSolveRun, solveLabelOf, solvePartOf, solveProblemIdOf, solveProblemsFileOf, solveQueueCmdOf, solveRunCostOf, solveRunFileOf, solveAddFileOf, solveCarryEnvOf, solveRunItemOf, solveSpecOf, solveSpecProblemOf,
+  SOLVE_BUILD_SAMPLE_MAX, solveRecutOf, solveRecutOn, type SolveRecut, parseSolveRun, solveLabelOf, solvePartOf, solveProblemIdOf, solveProblemsFileOf, solveQueueCmdOf, solveRunCostOf, solveRunFileOf, solveAddFileOf, solveCarryEnvOf, solveRunItemOf, solveSpecOf, solveSpecProblemOf,
   type SolveRun, type SolveRunItem,
 } from "./lib/full-record-solve-night";
 import { solveScreenFilterOf, solveScreenLineOf, solveScreeningSkipOf, type SolveScreenIn } from "./lib/full-record-solve-screen";
@@ -43,6 +43,15 @@ async function custAtRead(sb: SupabaseClient, fullConv: string, sendAt: string):
     .lt("created_at", new Date(Date.parse(sendAt)).toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle(); // 一番新しい1通だけ（切り捨ての読みではない）
   if (error) throw new Error(`messages: ${error.message}`);
   return (data as { created_at: string } | null)?.created_at ?? null;
+}
+
+/** 2027-01-02 作業員W2（#2254・竹内さんの決め 67e3adcf）: お客様の最後の通と竹内さんの送信の間の通（送信者と時刻だけ・本文は読まない）→ 切り直しの案 */
+async function recutRead(sb: SupabaseClient, fullConv: string, custAt: string, sendAt: string): Promise<SolveRecut | null> {
+  // 間の通は全部読む（切り捨てると「こちらの最後の通」が前にずれる）・並びは時刻と id で決める（頁の境でずれない）
+  const before = new Date(Date.parse(sendAt)).toISOString();
+  const rows = await fetchAllRows<{ sender: string | null; created_at: string; staff_writer?: string | null }>((a, b) => sb.from("messages").select("sender, created_at, staff_writer")
+    .eq("conversation_id", fullConv).gt("created_at", custAt).lt("created_at", before).order("created_at", { ascending: true }).order("id", { ascending: true }).range(a, b), { label: "messages（切り直し）" });
+  return solveRecutOf(custAt, sendAt, rows);
 }
 
 /**
@@ -149,7 +158,8 @@ async function main() {
       const custAt = await custAtRead(sb, full, p.at);
       if (!custAt) { skipped.push("お客様の通が読めない"); continue; }
       const custIso = new Date(Date.parse(custAt)).toISOString();
-      const s = solveSpecOf(p, { fullConv: full, custAt: custIso });
+      const rc = solveRecutOn() ? await recutRead(sb, full, custIso, p.at) : null; // #2254: 追客・ほかの人が先に返した番は、正解の直前のこちらの通の後で切り直す
+      const s = solveSpecOf(p, { fullConv: full, custAt: rc?.at ?? custIso, afterOurs: rc?.afterOurs });
       const bad = solveSpecProblemOf(s, p.at);
       if (bad) { skipped.push(bad); continue; }
       const id = solveProblemIdOf(night, idOffset + plan.picks.indexOf(p));
@@ -161,7 +171,7 @@ async function main() {
       const raw = String((conv as { customer_name?: string | null } | null)?.customer_name ?? "");
       if (problemPiiLeft(b as never, [raw, ...raw.split(/[\s　]+/)])) { skipped.push("伏せた後に個人の値が残る"); continue; }
       problems.push(b);
-      items.push(solveRunItemOf(id, p, custIso));
+      items.push(solveRunItemOf(id, p, custIso, rc));
     }
   }
 
@@ -179,6 +189,7 @@ async function main() {
   console.log(`全部の記録の物差し 夜の回 ① 作る（#1835 ①・#1682 ②・LLM 0）: 晩 ${night}・版 ${ref}・送り先 ${SOLVE_PROVIDER_NOTE[provider]}${part ? `・回の分け ${part}` : ""}${copiedFrom ? `（${SOLVE_PROVIDER_NOTE[copiedFrom.provider]} の ${copiedFrom.label} の番と問題をそのまま写す）` : ""}・今夜の番 ${picksN}${sample != null ? `（試し ${items.length}）` : ""}`);
   console.log(`  作れた問題 ${items.length}（竹内さんが返信した番＝文を比べる ${drafts}・AIX の番 ${items.length - drafts}・取っておいた組 ${items.filter((x) => x.group === "hold").length}）・作れなかった ${skipped.length}（${count(skipped)}）`);
   console.log(`  ${solveScreenLineOf(skipped, provider)}`);
+  console.log(`  切り直した番（#2254・竹内さんの決め 67e3adcf・追客とほかの人の後は外さずこちらの通の後で）: 追客 ${items.filter((x) => x.recut === "followup").length}・ほかの人の後 ${items.filter((x) => x.recut === "after_other").length}${solveRecutOn() ? "" : "（EXAM_SOLVE_RECUT=off＝切り直さない）"}`);
   const capUsd = capOverride ?? est.capUsd ?? 0.5;
   console.log(`  費用の見込み（解く回）: ${est.usd == null ? `—（${SOLVE_PROVIDER_NOTE[provider]} のブレインの段の過去の実額が無い）` : `約 $${est.usd.toFixed(2)}（高め $${(est.hi ?? 0).toFixed(2)}）→ 係の上限の目安 ${est.capUsd}`}・ブレインの段 1番 ${brainCost.perTurn == null ? "—" : `$${brainCost.perTurn}`}（${brainCost.src}${brainCost.few ? ` の少ない行 ${brainCost.rows}本` : ""}）＋下書きの段は返信の番だけ｜出す1行の上限 --cap-usd=${capUsd}${capOverride != null ? "（--cap-usd で書き換え）" : ""}`);
   console.log(`  夜の回の守り（${SOLVE_PROVIDER_NOTE[provider]}）: ${guard.ok ? "OK" : `断る（${guard.why.join("／")}）`}`);
