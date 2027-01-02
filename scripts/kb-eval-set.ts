@@ -1309,4 +1309,11 @@ export const KB_EVAL_LEGACY: Array<KbEvalQ & { from: string }> = [
   { q: "同じ問題を DeepSeek でも解いて OpenAI と並べる比べの回", gold: ["acf22e89", "2f246422"], ho: true, from: "decision-0101" },
   { q: "報告に印を使う前に定義を引く道具は何か", gold: ["35fb51e2"], from: "decision-0101" },
   { q: "同じ言葉で違う数がある作ったまま off の出どころ", gold: ["35fb51e2"], ho: true, from: "decision-0101" },
+  // 2027-01-02 統括役（竹内さんの決め 01/02 9〜10時台・CLAUDE.md「決定を記録したら kb-eval-set に問いを2〜3個」）
+  { q: "試験で外れた問題を見た時に最初にやる事と最後までやる事", gold: ["599027c6"], from: "decision-0102" },
+  { q: "外れは勉強の材料・根本の原因を見つけて本番で効くまで直す輪", gold: ["599027c6"], ho: true, from: "decision-0102" },
+  { q: "一致が下がった時に原因の層を数えて台帳の行と持ち主に結ぶ", gold: ["599027c6"], ho: true, from: "decision-0102" },
+  { q: "清掃中で入居日が分からない部屋を聞かれた時は約束の返信を挟むか", gold: ["a2e7c0fa"], from: "decision-0102" },
+  { q: "on にする前の関所で仮説の考えを通すか", gold: ["dc58925e"], from: "decision-0102" },
+  { q: "即入居可の部屋と退去予定の部屋を一緒に聞かれた時の入居日の答え方", gold: ["e180c8b9"], from: "decision-0102" },
 ];
