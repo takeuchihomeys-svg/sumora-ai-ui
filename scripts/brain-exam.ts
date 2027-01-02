@@ -2823,7 +2823,7 @@ main().catch((e) => { console.error(e instanceof Error ? e.message : e); process
     // 2026-10-15 ④ 1回の試験の数え（新しく呼んだ・再生・使い回した）。問題ごとの数えは <label>.cost.json（前の取り置きの「呼んでいたら」に使う）
     const cas = await import("./lib/llm-cassette");
     const cst = cas.cassetteStats();
-    if (dbSnap) console.log(`本番 DB の育つ材料の写し: 控えから ${dbSnap.hit}回・新しく読んで控えた ${dbSnap.miss}回・控えなかった（失敗）${dbSnap.skip}回`);
+    if (dbSnap) console.log(`本番 DB の育つ材料の写し: 控えから ${dbSnap.hit}回${dbSnap.hitPrevDay ? `（うち鍵が要る読みを前の日の控えで ${dbSnap.hitPrevDay}回・#1698）` : ""}・新しく読んで控えた ${dbSnap.miss}回・控えなかった（失敗）${dbSnap.skip}回`);
     if (dbSnap?.skip) { const { snapshotSkipLine } = await import("./lib/exam-frozen-input"); console.log(`  ${snapshotSkipLine(dbSnap)}`); } // 2026-12-02 作業員L 2代目: 内訳（鍵が要る読み／読みの失敗）
     // 2026-12-24 作業員W2（#1669）: 材料が欠けた問題をファイルに残す（今までは画面の1行だけ）。realmiss-table-run の比べが main と全部 on のどちらかで欠けた問題を「材料が欠けた」に分けて、良くなった・悪くなったに数えない（main を先に回すと main だけ欠ける＝12/23 の比べ）
     writeMatMissNow();

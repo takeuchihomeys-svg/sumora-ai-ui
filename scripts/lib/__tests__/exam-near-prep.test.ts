@@ -461,10 +461,11 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       // 版が変わると鍵に入る所（問題の鍵は埋め込みと p_before を外す＝ここでは引数）が変わりうる（12/27: env の指紋は同じで版だけ e05e51799→2bd770123）・q782 は変わらない（実際も欠けなかった）
       //   埋め込みだけ変わる形は鍵に入らない＝欠けない（自己点検: 下の noKey）
       const bodyOf = (ver: string, id: string, emb = "[0.2]") => JSON.stringify({ query_embedding: emb, p_before: "2026-12-27T10:00:00Z", p_exclude_conv: "orig", p_exclude_pc: "pcA", match_count: ver === "e05e51799" || id === "q782" ? 30 : 40, max_distance: 0.3, p_writer: "takeuchi" });
-      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY;
+      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY; const prevPrevDays = process.env.EXAM_KEYED_PREV_DAYS;
       globalThis.fetch = (async () => new Response("[]", { status: 401 })) as typeof fetch;
       try {
         process.env.EXAM_DB_SNAPSHOT_DAY = "2026-12-27";
+        process.env.EXAM_KEYED_PREV_DAYS = "0"; // 2027-01-02 統括役（#1698 (B)）: 2つの日（12/27・12/28）を別々の日として数える試験＝前の日の控えは読まない（読むと 12/28 の昼が 12/27 の控えに当たる）
         let pid = "q742";
         const st = installDbSnapshot({ dir, excludeIds: () => ["convA", "pcA"], keyHint: () => pid });
         const keyed = () => Object.values(st.skipKeyed ?? {}).reduce((a, b) => a + b, 0);
@@ -501,6 +502,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       } finally {
         globalThis.fetch = orig;
         if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;
+        if (prevPrevDays === undefined) delete process.env.EXAM_KEYED_PREV_DAYS; else process.env.EXAM_KEYED_PREV_DAYS = prevPrevDays;
       }
     });
     // 2026-12-29 作業員W2（台帳 #2072 の B）: 12/28 の night-oa-2026-12-28 の形（同じ版 c2d220905 を全部 on の env の rt-on-1228-m が先に流した 15問を「流れた」と数えて飛ばし、16問で欠けた）
@@ -509,9 +511,10 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       const u = "https://x.supabase.co/rest/v1/rpc/match_conductor_focus";
       // env で鍵に入る引数が変わる（全部 on の env とスイッチを付けない env で match_conductor_focus の引数が違う）
       const bodyOf = (envOn: boolean) => JSON.stringify({ query_embedding: "[0.2]", p_before: "2026-12-28T10:00:00Z", p_exclude_conv: "orig", p_exclude_pc: "pcA", match_count: envOn ? 50 : 40, max_distance: 0.3, p_writer: "takeuchi" });
-      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY;
+      const orig = globalThis.fetch; const prevDay = process.env.EXAM_DB_SNAPSHOT_DAY; const prevPrevDays = process.env.EXAM_KEYED_PREV_DAYS;
       globalThis.fetch = (async () => new Response("[]", { status: 401 })) as typeof fetch;
       try {
+        process.env.EXAM_KEYED_PREV_DAYS = "0"; // 2027-01-02 統括役（#1698 (B)）: 2つの日（12/28・12/29）を別々の日として数える試験＝前の日の控えは読まない
         let pid = "q564";
         const st = installDbSnapshot({ dir, excludeIds: () => ["convA", "pcA"], keyHint: () => pid });
         const keyed = () => Object.values(st.skipKeyed ?? {}).reduce((a, b) => a + b, 0);
@@ -547,6 +550,7 @@ const t = async (name: string, f: () => void | Promise<void>) => { await f(); n+
       } finally {
         globalThis.fetch = orig;
         if (prevDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevDay;
+        if (prevPrevDays === undefined) delete process.env.EXAM_KEYED_PREV_DAYS; else process.env.EXAM_KEYED_PREV_DAYS = prevPrevDays;
       }
     });
     await t("つなぎ: 係・表の台本の2か所が今の版で数え、brain-exam が印に版と env を書く（名前だけの数えに戻さない）", () => {

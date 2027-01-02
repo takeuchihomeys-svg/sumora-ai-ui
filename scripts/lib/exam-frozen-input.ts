@@ -113,6 +113,33 @@ export function keyedKey(url: string, method: string, body: string, excludeIds: 
 export function keyedLaneFreeOn(env: Record<string, string | undefined> = process.env): boolean {
   return (env.EXAM_KEYED_LANE_FREE ?? "").trim().toLowerCase() !== "off";
 }
+/**
+ * 2027-01-02 統括役（台帳 #1698 (B)・#2296・KB a8d62af4・竹内さん 01/02「こんなに消えてしまう原因とかもさ、ちゃんと考えて、ちゃんともう土台強化してさ、切れることないようにするのが理想やね」）:
+ *   なぜ: 鍵が要る読みの控えは写しの日のフォルダだけを読んでいた。下ごしらえ（LLM なし）の通らない読み（ブレインの後の書き手の道の近い番・書き方の手本）は、
+ *     本番の回で初めて頼みができて回の後に解ける＝その晩は材料が欠けて比べられない（12/30 の晩: 下ごしらえは 65問で近い番 260・番の形 124/254 の頼みを作って全部解けたが
+ *     手本は 0・本番の回で main 14問・全部 on 15問が欠けて材料の 27問が消えた）。次の晩は新しい日のフォルダ＝同じ場所でまた欠ける（持ち越し #2297 で測り直しても直らない形）。
+ *   直し: 今日の控えが無い時だけ、前の日（新しい日から・既定 7日まで）の同じ鍵の控えを読む。鍵は問題×引数（埋め込みと p_before を外す・keyedKey）＝日をまたいでも同じ読み。
+ *     p_before は元の番（leakSafeKeyedBody）＝前の日の控えにも元の番より後の番は入らない。今日の控えが無い時だけ読む＝同じ晩の両方の脚は同じファイルを読む（公平）。
+ *     どの日にも無い時は今まで通り今日のフォルダに頼みを残す（最初の晩は欠けて持ち越し・次の晩はこの控えに当たる）。
+ *   止める: EXAM_KEYED_PREV_DAYS=0／off（今日だけ＝今まで通り）。数は SnapshotStats.hitPrevDay（brain-exam の写しの1行）
+ */
+export const KEYED_PREV_DAYS_DEFAULT = 7;
+export function keyedPrevDaysOf(env: Record<string, string | undefined> = process.env): number {
+  const v = String(env.EXAM_KEYED_PREV_DAYS ?? "").trim().toLowerCase();
+  if (v === "") return KEYED_PREV_DAYS_DEFAULT;
+  if (v === "off") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.min(30, Math.floor(n)) : KEYED_PREV_DAYS_DEFAULT;
+}
+/** 鍵が要る読みで読む日の順（純関数）: [今日, 前の日, …, prev 日前]。日が読めない・prev が 0 以下なら [今日] だけ */
+export function keyedLookupDays(day: string, prev: number): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !(prev > 0)) return [day];
+  const t = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== day) return [day];
+  const out = [day];
+  for (let i = 1; i <= prev; i++) out.push(new Date(t - i * 86_400_000).toISOString().slice(0, 10));
+  return out;
+}
 /** 読む鍵の候補（純関数）: [レーンに依らない鍵, 今のレーンの鍵, 他のレーンの鍵…]。頼みのファイル名は先頭（問題が無い時は今まで通りの1つ） */
 export function keyedKeyCandidates(url: string, method: string, body: string, excludeIds: readonly string[], hint?: string | null): string[] {
   const legacy = keyedKey(url, method, body, excludeIds, hint);
@@ -237,7 +264,7 @@ export function snapshotKey(url: string, method: string, body: string): string {
 
 type Snap = { status: number; contentType: string | null; contentRange: string | null; body: string; at: string; table: string };
 /** 2026-12-02 作業員L 2代目（C の調べ「控えなかった（失敗）42回」）: skip の中身を分ける＝keyed（鍵が要る読みで控えがまだ無い・公開キーの答えのまま＝材料が欠ける）と http（表の読みが 2xx でない・状態と表ごと） */
-export type SnapshotStats = { hit: number; miss: number; skip: number; skipKeyed?: Record<string, number>; skipHttp?: Record<string, number>; /** 鍵が要る読みが欠けた問題（id→回） */ skipKeyedByProblem?: Record<string, number>; /** 2026-12-27 W2（#1698 頼み5）: 問題ごとの欠けた読みの名（id→名→回・下ごしらえで作れない書き方の例を分ける） */ skipKeyedByProblemName?: Record<string, Record<string, number>> };
+export type SnapshotStats = { hit: number; miss: number; skip: number; skipKeyed?: Record<string, number>; skipHttp?: Record<string, number>; /** 鍵が要る読みが欠けた問題（id→回） */ skipKeyedByProblem?: Record<string, number>; /** 2026-12-27 W2（#1698 頼み5）: 問題ごとの欠けた読みの名（id→名→回・下ごしらえで作れない書き方の例を分ける） */ skipKeyedByProblemName?: Record<string, Record<string, number>>; /** 2027-01-02 統括役（#1698 (B)）: 鍵が要る読みで、今日の控えが無く前の日の同じ鍵の控えに当たった回（hit の内数） */ hitPrevDay?: number };
 /** 2026-12-27 統括役（W1 の見つけ・q474 の録音を分けた時）: その問題の鍵が要る読みの欠けの数（純関数）。
  *  brain-exam は EXAM_CONCURRENCY（既定4）で問題を並べて流すので、全体の数（skipKeyed の合計）の前後の差には、同じ時に流れた別の問題の欠けが混ざる
  *  （12/27 の off 6本で、行に印がある39問のうち18問は本当は欠けていなかった＝悪化を「材料の差」へ逃がしていた）。
@@ -276,10 +303,11 @@ export function installDbSnapshot(opts: { dir: string; excludeIds: () => string[
       const kday = (process.env.EXAM_DB_SNAPSHOT_DAY ?? "").trim() || snapshotDay(now());
       const kcands = keyedLaneFreeOn() ? keyedKeyCandidates(url, method, kbody, opts.excludeIds(), opts.keyHint?.() ?? null) : [keyedKey(url, method, kbody, opts.excludeIds(), opts.keyHint?.() ?? null)];
       const kkey = kcands[0];
-      for (const kk of kcands) {
-        const kfile = join(opts.dir, kday, `k-${kk}.json`);
+      // 2027-01-02 統括役（#1698 (B)）: 今日の控えが無い時だけ前の日（既定 7日・新しい日から）の同じ鍵の控えも読む（keyedLookupDays の注）。頼みは今まで通り今日のフォルダに残す
+      for (const kd of keyedLookupDays(kday, keyedPrevDaysOf())) for (const kk of kcands) {
+        const kfile = join(opts.dir, kd, `k-${kk}.json`);
         if (!existsSync(kfile)) continue;
-        try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(keyed === "conductor_turn_vectors" ? keyedLaterCutBody(s.body, pturn?.at ?? null) : s.body, { status: 200, headers: h }); } catch { /* 読み直す */ } // #2003 L2: 近い番の列の控えは元の番より後に分かった札を切って返す（later の無い控えはそのまま）
+        try { const s = JSON.parse(readFileSync(kfile, "utf8")) as Snap; stats.hit++; if (kd !== kday) stats.hitPrevDay = (stats.hitPrevDay ?? 0) + 1; const h = new Headers(); h.set("content-type", s.contentType ?? "application/json"); return new Response(keyed === "conductor_turn_vectors" ? keyedLaterCutBody(s.body, pturn?.at ?? null) : s.body, { status: 200, headers: h }); } catch { /* 読み直す */ } // #2003 L2: 近い番の列の控えは元の番より後に分かった札を切って返す（later の無い控えはそのまま）
       }
       try {
         const pdir = join(opts.dir, kday, "pending"); mkdirSync(pdir, { recursive: true });

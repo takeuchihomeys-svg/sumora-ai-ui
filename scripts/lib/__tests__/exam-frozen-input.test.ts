@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync, readdirSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { frozenSceneNow, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, snapshotDay, snapshotTarget, snapshotKey, installDbSnapshot, keyedTarget, keyedKey, reduceKeyedBody, nearestSummaryOf, afterCutoff, leakSafeKeyedBody, keyedKeyCandidates, keyedLaneFreeOn } from "../exam-frozen-input";
+import { frozenSceneNow, examClockAnchorOn, CLOCK_ANCHOR_LAG_MS, snapshotDay, snapshotTarget, snapshotKey, installDbSnapshot, keyedTarget, keyedKey, reduceKeyedBody, nearestSummaryOf, afterCutoff, leakSafeKeyedBody, keyedKeyCandidates, keyedLaneFreeOn, keyedLookupDays, keyedPrevDaysOf, KEYED_PREV_DAYS_DEFAULT } from "../exam-frozen-input";
 import { existsSync, writeFileSync, readFileSync } from "node:fs";
 import { maskVolatile } from "../llm-cassette";
 
@@ -184,6 +184,55 @@ ok("鍵の要る読みの対象", keyedTarget(base + "rpc/match_conductor_focus"
       await fetch(u, { method: "POST", body: bodyOf("pc2") });
       ok("配線（off）: 今まで通り別のレーンの控えには当たらない", net === 1);
     } finally { globalThis.fetch = orig4; if (prevEnv === undefined) delete process.env.EXAM_KEYED_LANE_FREE; else process.env.EXAM_KEYED_LANE_FREE = prevEnv; rmSync(dir4, { recursive: true, force: true }); }
+  }
+  // 2027-01-02 統括役（#1698 (B)）: 今日の控えが無い時だけ前の日の同じ鍵の控えを読む（材料で消えた問を次の晩に比べられるように）
+  {
+    ok("前の日: 日の順は今日から古い方へ", JSON.stringify(keyedLookupDays("2027-01-02", 3)) === JSON.stringify(["2027-01-02", "2027-01-01", "2026-12-31", "2026-12-30"]));
+    ok("前の日: 0 以下・読めない日・無い日付は今日だけ", JSON.stringify(keyedLookupDays("2027-01-02", 0)) === "[\"2027-01-02\"]" && JSON.stringify(keyedLookupDays("x", 3)) === "[\"x\"]" && JSON.stringify(keyedLookupDays("2026-02-30", 3)) === "[\"2026-02-30\"]");
+    ok("前の日: スイッチは既定 7・off と 0 で今日だけ・上は 30 まで・読めない値は既定", keyedPrevDaysOf({}) === KEYED_PREV_DAYS_DEFAULT && KEYED_PREV_DAYS_DEFAULT === 7 && keyedPrevDaysOf({ EXAM_KEYED_PREV_DAYS: "off" }) === 0 && keyedPrevDaysOf({ EXAM_KEYED_PREV_DAYS: "0" }) === 0 && keyedPrevDaysOf({ EXAM_KEYED_PREV_DAYS: "99" }) === 30 && keyedPrevDaysOf({ EXAM_KEYED_PREV_DAYS: "abc" }) === 7);
+    const u = "https://x.supabase.co/rest/v1/rpc/match_conductor_focus";
+    const ids = ["conv2", "pc2"];
+    const body = JSON.stringify({ query_embedding: "[0.1]", p_before: "2026-11-06T18:37:54Z", p_exclude_conv: "orig", p_exclude_pc: "pc2", match_count: 30, max_distance: 0.3, p_writer: "takeuchi" });
+    const dir5 = mkdtempSync(join(tmpdir(), "exam-snap5-"));
+    const orig5 = globalThis.fetch; const prevDays = process.env.EXAM_KEYED_PREV_DAYS, prevSnapDay = process.env.EXAM_DB_SNAPSHOT_DAY;
+    let net = 0;
+    globalThis.fetch = (async () => { net++; return new Response("[]", { status: 401 }); }) as typeof fetch;
+    const snapOf = (src: string) => JSON.stringify({ status: 200, contentType: "application/json", contentRange: null, body: `[{"source_key":"${src}"}]`, at: "x", table: "match_conductor_focus" });
+    try {
+      delete process.env.EXAM_KEYED_PREV_DAYS; process.env.EXAM_DB_SNAPSHOT_DAY = "2027-01-02";
+      const k = keyedKeyCandidates(u, "POST", body, ids, "q637")[0];
+      mkdirSync(join(dir5, "2026-12-30"), { recursive: true });
+      writeFileSync(join(dir5, "2026-12-30", `k-${k}.json`), snapOf("msg:old"));
+      const st = installDbSnapshot({ dir: dir5, excludeIds: () => ids, keyHint: () => "q637" });
+      const t1 = await (await fetch(u, { method: "POST", body })).text();
+      ok("前の日（配線）: 今日の控えが無い時は前の日の同じ鍵に当たる・網に出ない・頼みを残さない・数える", t1.includes("msg:old") && net === 0 && !existsSync(join(dir5, "2027-01-02", "pending")) && st.hitPrevDay === 1 && st.hit === 1 && !st.skip);
+      mkdirSync(join(dir5, "2027-01-01"), { recursive: true });
+      writeFileSync(join(dir5, "2027-01-01", `k-${k}.json`), snapOf("msg:newer"));
+      const t2 = await (await fetch(u, { method: "POST", body })).text();
+      ok("前の日（配線）: 前の日が複数あれば新しい日から", t2.includes("msg:newer") && st.hitPrevDay === 2);
+      mkdirSync(join(dir5, "2027-01-02"), { recursive: true });
+      writeFileSync(join(dir5, "2027-01-02", `k-${k}.json`), snapOf("msg:today"));
+      const t3 = await (await fetch(u, { method: "POST", body })).text();
+      ok("前の日（配線）: 今日の控えがあれば今日（前の日の数は増えない）", t3.includes("msg:today") && st.hitPrevDay === 2 && st.hit === 3);
+      // 壊す試し: 問題が違えば前の日の控えにも当たらない（別の問題の材料を使わない）・窓の外の日は読まない・off で今日だけ
+      net = 0;
+      const stB = st.skip;
+      await fetch(u, { method: "POST", body: body.replace("\"match_count\":30", "\"match_count\":40") });
+      ok("前の日（壊す試し）: 引数が違う読みは前の日の控えに当たらず、今まで通り頼みを今日に残す", net === 1 && st.skip === stB + 1 && readdirSync(join(dir5, "2027-01-02", "pending")).length === 1);
+      rmSync(join(dir5, "2027-01-02", `k-${k}.json`)); rmSync(join(dir5, "2027-01-01", `k-${k}.json`));
+      process.env.EXAM_KEYED_PREV_DAYS = "2"; net = 0;
+      await fetch(u, { method: "POST", body });
+      ok("前の日（壊す試し）: 窓（2日）の外の控え（3日前）は読まない", net === 1);
+      writeFileSync(join(dir5, "2027-01-01", `k-${k}.json`), snapOf("msg:newer"));
+      process.env.EXAM_KEYED_PREV_DAYS = "off"; net = 0;
+      await fetch(u, { method: "POST", body });
+      ok("前の日（off）: 今まで通り今日だけ（前の日の控えがあっても網に出る）", net === 1);
+    } finally {
+      globalThis.fetch = orig5;
+      if (prevDays === undefined) delete process.env.EXAM_KEYED_PREV_DAYS; else process.env.EXAM_KEYED_PREV_DAYS = prevDays;
+      if (prevSnapDay === undefined) delete process.env.EXAM_DB_SNAPSHOT_DAY; else process.env.EXAM_DB_SNAPSHOT_DAY = prevSnapDay;
+      rmSync(dir5, { recursive: true, force: true });
+    }
   }
   console.log(`${pass} pass / ${fail} fail`);
   process.exit(fail ? 1 : 0);
