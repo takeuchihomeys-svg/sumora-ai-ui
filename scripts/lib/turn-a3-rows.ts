@@ -240,6 +240,8 @@ export const A3_READER_EXEMPT: Readonly<Record<string, string>> = {
   "scripts/exam-near-resolve.ts": "本番の引きの当たりの鍵か、会話×時刻で embedding_v2 のある行だけ（A3 の行は v2 を持たない）",
   "scripts/exam-pick-turns.ts": "embedding_v2 のある行だけ・近さは match_conductor_focus（A3 の行は入らない）",
   "scripts/remask-turn-vectors.ts": "伏せ直しは全部の行に要る（A3 の行も）",
+  // 2027-01-02 統括役（夜の束で落ちた所・作業員W1 の #2235 A 11fcac4ef）
+  "scripts/lib/pick-st2.ts": "match_conductor_focus（embedding_v2）の当たりの鍵と、その問題の番の鍵（会話を外す為）だけで読む（A3 の行は v2 を持たない）",
 };
 /** 本番（app/）の読み手と訳（app/ は正本を読まない＝試験の版の鍵を動かさない） */
 export const A3_READER_APP_KNOWN: Readonly<Record<string, string>> = {

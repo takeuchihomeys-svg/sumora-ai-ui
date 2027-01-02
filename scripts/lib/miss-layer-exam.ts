@@ -6,13 +6,14 @@
 //   判断が届かない（時間）… 試験は判断を待って解く（時間で届かない道が無い）＝見た・当たりなし
 //   駅 … 問題の段（spec.station＝その番の customer-state の段）とブレインの段（trace.checkpoint_stage）を H3（phaseNet）で比べる phase_ahead／behind＝駅×使う。
 //        表の行を読んだ時（夜だけ・spec.conv と spec.at で本番と同じ結び）は 駅が無い no_station・段と地図の駅が違う sg_differs＝駅×持つ も同じに見る
+//        見ていない訳は注だけ（2027-01-02 #2290・型にしない・何番ずつかを数える）: 段の比べ h3_unseen:<訳>（h3UnseenNotesOf）・表に結べない table_unlinked:<訳>（tableUnlinkedWhyOf）
 //   木 … 表の行と今の木を読んだ時だけ（本番と同じ treeFlagsOf・木の印は答案の material_marks）
 //   部品の届き … part-reach（答案の material_marks から examTurnOf）: 印があるのに届いていない部品＝<部品>×届く
 //   出口・書き手 … ブレインの素の答え（essence）は正解なのに最後の道（path）が外れ exit_rewrite＝出口×反映・道は正解なのに依頼の答え・言ってはいけない事・下書きで外れ
 //        writer＝書き手×反映（scripts/lib/exam-miss-layer の writer と同じ線）
 //   考え方 … part-reach の (a): 届いた部品の勧めをブレインが使わず（used false）、勧めの一手が正解の道（accept）に入る unused:<部品>＝<部品>×使う
 //   自己申告（brain.material_missing）は注だけ（試験も 合格 33%・不合格 48%＝原因の印にならない）
-import { conditionNetsOf } from "../../app/lib/aix-miss-layer";
+import { CHECKPOINT_PHASES, conditionNetsOf } from "../../app/lib/aix-miss-layer";
 import { missLayerOf, type LayerFlag, type MissLayerId, type MissLayerInput, type MissLayerMark } from "../../app/lib/miss-layer";
 import { partReachOf } from "../../app/lib/part-reach";
 import { sameStation } from "../../app/lib/route-record";
@@ -59,6 +60,36 @@ export function recInAccept(rec: string | null, accept: readonly string[] | null
   return aix.some((k) => heads.some((h) => k.startsWith(h)));
 }
 
+/**
+ * 2027-01-02 作業員W2（台帳 #2290・統括役 01/02「木と駅が付かない訳が何番ずつかを数えられる形か」）: 段の比べ（H3）を見ていない訳の注（型にしない・数えるだけ）。
+ *   試験は前の窓の一手（before）が無いので、問題の駅（spec.station → stageOfStation）とブレインの段（trace.checkpoint_stage＝5段の名）の両方が揃った番だけ H3 を見る。
+ *   傘の h3_unseen と訳（1つの番に2つ付く事もある）: no_station＝問題に駅が無い／station_off_map＝駅が段の表（STAGE_NODES_OF）に無い／
+ *   no_brain_phase＝答案に段が無い／brain_phase_unknown＝5段の名でない／other＝ほかの訳（網の形が変わっても数えが抜けない）
+ */
+export function h3UnseenNotesOf(station: string | null | undefined, brainPhase: string | null | undefined): string[] {
+  const st = s0(station), bp = s0(brainPhase), out: string[] = [];
+  if (!st) out.push("h3_unseen:no_station");
+  else if (!stageOfStation(st)) out.push("h3_unseen:station_off_map");
+  if (!bp) out.push("h3_unseen:no_brain_phase");
+  else if (!(CHECKPOINT_PHASES as readonly string[]).includes(bp)) out.push("h3_unseen:brain_phase_unknown");
+  return ["h3_unseen", ...(out.length ? out : ["h3_unseen:other"])];
+}
+
+/**
+ * 2027-01-02 作業員W2（台帳 #2290）: 表の行に結べなかった訳（傘の table_unlinked は今まで通り付ける＝前の晩と数を比べられる・その下に訳を1つ）。
+ *   no_problem＝問題が無い／no_key＝問題に会話か時刻が無い・読めない／no_conv_rows＝読んだ表にその会話の行が1つも無い（表が作られていない会話）／
+ *   far_lt1h・far_lt1d・far_ge1d＝行はあるが結びの幅（PROD_LINK_MS 2分）の外で、一番近い行まで1時間未満・1日未満・1日以上（時刻のずれか、別の番か）
+ */
+export function tableUnlinkedWhyOf(spec: ExamSpecLite | null, table: ReadonlyMap<string, readonly ProdTableRow[]>): string {
+  if (!spec) return "table_unlinked:no_problem";
+  const conv = s0(spec.conv), t = Date.parse(s0(spec.at));
+  if (!conv || !Number.isFinite(t)) return "table_unlinked:no_key";
+  const rs = table.get(conv.slice(0, 8)) ?? [];
+  if (!rs.length) return "table_unlinked:no_conv_rows";
+  const d = rs.reduce((m, r) => Math.min(m, Math.abs(r.atMs - t)), Infinity);
+  return d < 3_600_000 ? "table_unlinked:far_lt1h" : d < 86_400_000 ? "table_unlinked:far_lt1d" : "table_unlinked:far_ge1d";
+}
+
 export type ExamBuildOpts = { table?: ReadonlyMap<string, readonly ProdTableRow[]> | null; tree?: ProdTree | null };
 /** 1行の入力（純関数）。合否の無い行・誤りの行は null（数えない） */
 export function examMissLayerInputOf(r: ExamMissRow, spec: ExamSpecLite | null, o: ExamBuildOpts = {}): MissLayerInput | null {
@@ -72,10 +103,11 @@ export function examMissLayerInputOf(r: ExamMissRow, spec: ExamSpecLite | null, 
   const nets = conditionNetsOf({ customerStage: stageOfStation(cs), brainPhase: bp, before: null, blocks: null, timing: {} });
   flags.push(...netFlagsOf(nets.hits.filter((h) => h.layer === "H3")).flags);
   if (!nets.unseen.includes("H3")) seen.push("station");
+  else notes.push(...h3UnseenNotesOf(cs, bp)); // 2027-01-02 作業員W2（#2290 ①）: 段の比べを見ていない訳（注だけ）
   const row = o.table && spec?.conv && spec.at ? linkTableRow({ conversation_id: spec.conv, customer_turn_at: spec.at }, o.table) : null;
   const mtk = r.brain.material_marks && typeof r.brain.material_marks === "object" ? Object.keys(r.brain.material_marks as Record<string, unknown>) : [];
   if (!o.table) notes.push("table_not_read");
-  else if (!row) notes.push("table_unlinked");
+  else if (!row) notes.push("table_unlinked", tableUnlinkedWhyOf(spec, o.table)); // 2027-01-02 作業員W2（#2290 ②）: 結べない訳（傘＋訳1つ）
   else if (row.direction === DIRECTION_AFTER_APPLY) { seen.push("station"); notes.push("after_apply"); }
   else {
     seen.push("station");

@@ -37,6 +37,7 @@ import { addressNamesOf } from "../app/lib/text-mask-names";
 import { assignExisting, FIXED_TAG, fixedMarkOf, fixedNoteProblem, guardSpecOf, missSpecOf, ownerAcceptOf, ownerOutcomeOf, pickGuards, problemPiiLeft, rollWindowOf, TABLE_SOURCE, tableTag, tallyReasons, type RealmissRow, type TableMeta, type TableSpec, type TurnClassLite } from "./lib/realmiss-table";
 import { capByThinScene, missNightLoadOf, nightOkJst, rollWindowsOnly, TAKEUCHI_WINDOW_CAP, TAKEUCHI_WINDOW_SUFFIX, tableSceneCountsOf, takeuchiOutcomeOf, takeuchiWindowRecOf, watchLabelOf, watchWriterOf, writerSendWindowOf, type TableWindowLite, type TakeuchiOutcome } from "./lib/exam-takeuchi-coverage";
 import type { StaffSendIn } from "./lib/exam-writer-labels";
+import { keepAckSetGold, settleNewProblem } from "./lib/ack-set-gold"; // 2027-01-02 統括役（#2307）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -329,7 +330,7 @@ async function main() {
       // この作りが前に作った問題は、今の決まり（まとまり・挨拶・同じ窓の約束・型M・札）で正解と札を揃える（id はそのまま・会話の写しは作り直さない）
       if (it.mine) {
         const cur = specById.get(it.reuse)!;
-        const want = { type: it.spec.type, accept: it.spec.accept, mustNot: it.spec.mustNot, why: it.spec.why, tags: it.spec.tags, watch: it.spec.watch };
+        const want = keepAckSetGold(cur, { type: it.spec.type, accept: it.spec.accept, mustNot: it.spec.mustNot, why: it.spec.why, tags: it.spec.tags, watch: it.spec.watch }); // 2027-01-02 統括役（#2307）: 決めにそろえた正解（札 決め:2d0f33cf）は元に戻さない
         if ((Object.keys(want) as Array<keyof typeof want>).some((k) => JSON.stringify(cur[k]) !== JSON.stringify(want[k]))) {
           Object.assign(cur, want);
           const pi = probIdx.get(it.reuse); if (pi !== undefined) Object.assign(probs[pi] as unknown as Record<string, unknown>, want);
@@ -351,6 +352,8 @@ async function main() {
     const names = [raw, ...raw.split(/[\s　]+/), ...addressNamesOf((Array.isArray(r.staff_texts) ? r.staff_texts : []).map((x) => (typeof x === "string" ? x : String((x as { text?: unknown })?.text ?? ""))))];
     const pii = problemPiiLeft(b as never, names);
     if (pii) { buildSkips.push(`個人の値が残った（${pii}）`); buildSkipById.set(r.id, "個人の値が残った"); console.log(`  飛ばした #${r.id}（${it.meta.kind}）: 伏せた後に個人の値が残った（${pii}）`); continue; }
+    const settled = settleNewProblem(s as unknown as Record<string, unknown>, b as unknown as Record<string, unknown>); // 2027-01-02 統括役（#2307）: 約束の返信は済み・お客様はお礼だけの番は、約束の言い直しを正解にしない（2d0f33cf・d9dbb756・4caa9324）
+    if (settled) console.log(`  正解をそろえた: ${s.id} ${settled}`);
     n++; spec.push(s as never); probs.push(b); built.push(b as unknown as Record<string, unknown>); added.push({ ...it, reuse: null, spec: s as TableSpec });
     if (it.meta.kind === "guard") guardsKept++;
     (it as Item & { id?: string }).id = s.id;

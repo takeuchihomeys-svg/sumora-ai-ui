@@ -13,7 +13,8 @@ t("1行は候補の数で決めない事と AIX の種類を言う", /候補が�
 const src = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8").replace(/\r\n/g, "\n");
 t("口: 候補がある・決定 C の番でない・off は false", !ackPickupSearchNowFor({ readyNow: true, ackAfterPickup: true, condReady: () => true }, { ACK_PICKUP_SEARCH_NOW: "on" }) && !ackPickupSearchNowFor({ readyNow: false, ackAfterPickup: false, condReady: () => true }, { ACK_PICKUP_SEARCH_NOW: "on" }) && !ackPickupSearchNowFor({ readyNow: false, ackAfterPickup: true, condReady: () => true }, {}));
 t("口: 候補0件・決定 C の番・条件そろい・on で true", ackPickupSearchNowFor({ readyNow: false, ackAfterPickup: true, condReady: () => true }, { ACK_PICKUP_SEARCH_NOW: "on" }));
-t("配線: 候補0件の番だけ1行を差し替える", /ackPickupSearchNowRec = \(await import\("@\/app\/lib\/ack-pickup-search-now"\)\)\.ackPickupSearchNowFor\(\{ readyNow, ackAfterPickup: ackAfterPickupNow/.test(src) && /ackPickupSearchNowRec \? \(await import\("@\/app\/lib\/ack-pickup-search-now"\)\)\.ackPickupSearchNowLine\(\) : pickupReadyMaterialLine/.test(src));
+t("配線: 候補0件の番だけ1行を差し替える", /ackPickupSearchNowRec = \(await import\("@\/app\/lib\/ack-pickup-search-now"\)\)\.ackPickupSearchNowFor\(\{ readyNow, ackAfterPickup: aixSetNow\.pickupOr\(ackAfterPickupNow\)/.test(src) && /ackPickupSearchNowRec \? \(await import\("@\/app\/lib\/ack-pickup-search-now"\)\)\.ackPickupSearchNowLine\(aixSetNow\.pickup\) : pickupReadyMaterialLine/.test(src));
+t("2027-01-02（#2307）: 条件が揃っていない時の1行は「そろっている」と言わない・今ある条件で探す", !/そろっている/.test(ackPickupSearchNowLine(true)) && /今ある条件で/.test(ackPickupSearchNowLine(true)) && /property_send/.test(ackPickupSearchNowLine(true)) && ackPickupSearchNowLine(false) === ackPickupSearchNowLine());
 t("配線: 4-3 の下げの条件に並べる", /pickupReadyForChoice === true \|\| ackPickupSearchNowRec/.test(src));
 t("配線: 印 ack_pickup_search_now", /materialMarks\.ack_pickup_search_now = 1/.test(src));
 console.log(`ack-pickup-search-now: ${pass} pass / ${fail} fail`);

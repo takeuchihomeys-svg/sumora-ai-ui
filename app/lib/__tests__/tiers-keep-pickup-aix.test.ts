@@ -61,7 +61,7 @@ t("出口: on でもブレインの aix が物件でない（物件確認した�
 t("出口: on の守りは物件の AIX でない最後の道（確認の AIX）を変えない（null のまま）", () => alignAixToContract({ finalAix: "property_check_result", rawAix: "property_send", asks: noneAsks, keepBrainPropertyAix: true, env: {} }) === null);
 
 const core = readFileSync(join(__dirname, "..", "brain-core.ts"), "utf8");
-t("配線: brain-core は今ある呼び出しの物に探す今の番の値を1つ足すだけ", () => core.includes("keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven, messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId, searchNow: ackPickupSearchNowRec /*"));
+t("配線: brain-core は今ある呼び出しの物に探す今の番の値を1つ足すだけ", () => core.includes("keepBrainPropertyAix: tiersKeepPropertyAix({ given: aixSetNow.pickupOr(ackPickupPathGiven), messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId, searchNow: ackPickupSearchNowRec /*"));
 t("配線: 渡す値は印 ack_pickup_search_now を付ける物と同じ変数", () => core.includes("if (ackPickupSearchNowRec) materialMarks.ack_pickup_search_now = 1;"));
 t("名簿: switch-stage に既定 off で1行", () => { const r = STAGED_SWITCHES.filter((s) => s.name === "ALL_REPLY_KEEP_SEARCH_NOW"); return r.length === 1 && r[0].defaultStage.kind === "off"; });
 t("名簿: conductor-ownership の印・part-reach の出口の型（tiers_keep_pickup_aix と同じ）", () => OWN_ROWS.some((r) => r.key === "search_now_keep_aix" && r.mark === "search_now_keep_aix") && !!PART_SPEC.search_now_keep_aix?.mech && PART_SPEC.search_now_keep_aix.mech === PART_SPEC.tiers_keep_pickup_aix?.mech);

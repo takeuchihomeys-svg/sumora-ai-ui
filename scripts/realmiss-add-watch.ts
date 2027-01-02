@@ -17,6 +17,10 @@
 //     結ぶ:          scripts/realmiss-add-watch.ts --watch=<id,…> --link --why="<訳>" [--apply]
 //       もう試験にある番を「もう試験にある」で飛ばさず、その問題を毎晩の組の名簿に入れる（番の符号も meta に）。正解がその番のスタッフの道を通す問題だけ（決まりは scripts/lib/miss-turn-link.ts）。
 //       番ごとの行き先（もう居る／結ぶ／文の試験へ／正解を見直す／作る）を全部出す。書くのは realmiss-added.json だけ
+//   2027-01-02 統括役（台帳 #2307・竹内さん「AIX セットして、で、他に LINE 来ても返信してない部分」）:
+//     余計な返信:    scripts/realmiss-add-watch.ts --watch=<id,…> --ack-set --why="<訳>" [--apply]
+//       約束の返信は済み・お客様はお礼だけの番に AI が返信を書いた番を問題にする。物差しは約束の返信を「果たした」と読む＝上の道では「同じ符号」「数えない番」で必ず落ちる。
+//       正解は竹内さんの決め（返信せず約束を果たす AIX・scripts/lib/ack-set-gold.ts の ackSetSpecOf）。この型でない番は足さない
 //     竹内さん本人の番で決めの欄が無い時は、2c377b1d（問題集は竹内さんが送った全部の記録から作る）を欄にする＝竹内さんの実際の一手を正解にする番を、決めの欄が無いだけで落とさない
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -30,6 +34,7 @@ import { decisionGateRefusal, kbSetsForIds } from "./lib/exam-problem-decisions-
 import { loadStrategyIndex, strategyGateRefusal, withStrategyFields, STRATEGY_TURNS_FILE } from "./lib/exam-strategy-fields"; // 2026-12-25 W2（#1708 ②）: 作戦の欄の門
 import { examCacheRoot as examCacheRootOf } from "./lib/llm-cassette";
 import { PICK_DEFAULT_DECISION } from "./lib/exam-pick-turns";
+import { ackSetSpecOf, settleNewProblem } from "./lib/ack-set-gold"; // 2027-01-02 統括役（#2307）
 import { LINK_JA } from "./lib/miss-turn-link";
 import { linkBaseOf, linkPlansOf, linkTurnOf } from "./lib/miss-cover-run";
 
@@ -73,10 +78,28 @@ async function main() {
   const spec = readSpec(), probs = readProblems();
   type AddSpec = { conv: string; at: string; watch: number; type: string; accept: string[]; mustNot: string[]; why: string; tags: string[]; stage: "brain"; source: string; addedBy: string; decisions?: ProblemDecision[] };
   type Item = { r: RealmissRow; spec: AddSpec; ai: string[]; staff: string[] };
-  const items: Item[] = [], skips: string[] = [];
+  const haveOf = (r: RealmissRow) => { const ats = [r.customer_turn_at, r.customer_last_at ?? r.customer_turn_at].map(ms); return spec.find((s) => s.conv === r.conversation_id && ats.some((a) => Math.abs(ms(s.at) - a) <= 10 * 60_000)); };
+  /** 2027-01-02（#2307）: 余計な返信の番（会話の終わりを読んで、この型の時だけ問題の形に） */
+  const ackSetItemOf = async (r: RealmissRow): Promise<Item | { skip: string }> => {
+    const at = r.customer_last_at ?? r.customer_turn_at, have = haveOf(r);
+    if (have) return { skip: `もう試験にある（${have.id}）` };
+    if (!String(r.draft_last ?? "").trim()) return { skip: "AI の返信の下書きが無い（余計な返信は出ていない）" };
+    const m = await sb.from("messages").select("sender,text,created_at").eq("conversation_id", r.conversation_id).lte("created_at", new Date(ms(at) + 5000).toISOString()).order("created_at", { ascending: false }).limit(20);
+    if (m.error) return { skip: `会話が読めない（${m.error.message.slice(0, 60)}）` };
+    const g = ackSetSpecOf((m.data ?? []) as Array<{ sender: string; text: string | null }>);
+    if ("skip" in g) return g;
+    const staff = (Array.isArray(r.staff_aix) ? r.staff_aix : []).map((x) => `AIX:${String((x as { aix_type?: unknown })?.aix_type ?? "")}`).filter((x) => x !== "AIX:");
+    return { r, ai: [...g.mustNot], staff: [...new Set(staff)], spec: { conv: r.conversation_id, at: String(at), watch: r.id, type: "本物の外れ", accept: g.accept, mustNot: g.mustNot, why: `表の外の外れ（見張り #${r.id}・${r.scene_key || "場面なし"}・余計な返信）: ${g.why}。足した訳: ${why}`, tags: [ADD_TAG, "足した:余計な返信", ...g.tags, ...(tagsOf.get(r.id) ?? [])], stage: "brain", source: ADD_SOURCE, addedBy: "統括役 realmiss-add-watch --ack-set", decisions: g.decisions } };
+  };
+  const items: Item[] = [], skips: string[] = [], ackSet = flag("ack-set");
   for (const id of ids) {
     const r = rows.find((x) => x.id === id);
     if (!r) { skips.push(`#${id}: 見張りの行が無い`); continue; }
+    if (ackSet) {
+      const it = isTest(r.conversation_id) ? { skip: "試しの会話" } : await ackSetItemOf(r);
+      if ("skip" in it) skips.push(`#${id}: ${it.skip}`); else items.push(it);
+      continue;
+    }
     const c = classifyTurn(r as unknown as WatchTurn, isTest) as TurnClassLite;
     if (c.skip) { skips.push(`#${id}: 数えない番（${c.skip}）`); continue; }
     if (c.cause) { skips.push(`#${id}: 一致の物差しで外れ（${c.cause}）＝表を作る台本の番（realmiss-table-build）`); continue; }
@@ -115,7 +138,7 @@ async function main() {
     const refusal = await decisionGateRefusal(sb, it.spec);
     if (refusal) { skips.push(`#${it.r.id}: ${refusal}`); items.splice(items.indexOf(it), 1); continue; }
     // 2026-12-25 W2（#1708 ②）: 作戦の欄の門（全部の記録の表にこの番の竹内さんの一手が無い番は足さない）。付けられる時は欄を付ける
-    const sr = strategyGateRefusal(it.spec as never, strategyLoaded);
+    const sr = ackSet ? null : strategyGateRefusal(it.spec as never, strategyLoaded); // 余計な返信の番の正解は決めから（竹内さんの記録の一手が無くてもよい）
     if (sr) { skips.push(`#${it.r.id}: ${sr}`); items.splice(items.indexOf(it), 1); continue; }
     if (strategyLoaded.idx) Object.assign(it.spec, withStrategyFields(it.spec as unknown as Record<string, unknown>, strategyLoaded.idx).p);
   }
@@ -140,6 +163,8 @@ async function main() {
     const names = [raw, ...raw.split(/[\s　]+/), ...addressNamesOf((Array.isArray(it.r.staff_texts) ? it.r.staff_texts : []).map((x) => (typeof x === "string" ? x : String((x as { text?: unknown })?.text ?? ""))))];
     const pii = problemPiiLeft(b as never, names);
     if (pii) { console.log(`  作れなかった #${it.r.id}: 伏せた後に個人の値が残った（${pii}）`); continue; }
+    const settled = settleNewProblem(s as unknown as Record<string, unknown>, b as unknown as Record<string, unknown>); // 2027-01-02 統括役（#2307）: realmiss-table-build と同じ（お礼だけの番の正解を竹内さんの決めに）
+    if (settled) console.log(`  正解をそろえた: ${s.id} ${settled}`);
     n++; spec.push(s as never); probs.push(b); built.push(b as unknown as Record<string, unknown>); added.push({ id: s.id, it });
     console.log(`  足した: ${s.id} #${it.r.id} 正解=${s.accept.join("|")} 言ってはいけない=${s.mustNot.join("|") || "-"}`);
   }

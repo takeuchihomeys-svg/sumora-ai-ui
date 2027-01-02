@@ -434,6 +434,7 @@ export const FLOW_PLACEMENT: Readonly<Record<string, PlaceId>> = {
   BRAIN_MESSAGE_PLAN: "act", // 部品 message_plan
   COMPANY_FACT_CHECK_DIRECT: "act", // 部品 company_fact_check_direct
   BRAIN_TIERS_KEEP_PICKUP_AIX: "act", // 部品 tiers_keep_pickup_aix
+  AIX_SET_ACK_TURN: "act", // 部品 aix_set_ack（#2307・返信か AIX か＝お礼だけの番は約束を果たす AIX）
   ALL_REPLY_KEEP_SEARCH_NOW: "act", // 部品 search_now_keep_aix（#598 ③・12/30 W1・出口の all_reply から探す今の番の物件の AIX を守る＝tiers_keep_pickup_aix と同じ手）
   AIX_CATALOG_LEARNED: "act", // 部品 aix_catalog_learned
   AIX_DESK_REVIEW_REPLY: "act", // 部品 aix_desk_review

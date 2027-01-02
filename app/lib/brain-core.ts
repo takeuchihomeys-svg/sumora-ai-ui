@@ -3252,7 +3252,8 @@ ${catalogBlockWithPickerMap(brainScene, { sceneUncertain: brainSceneUncertain })
   //   今回の顧客発言（最後のスタッフ発言より後の未返信の連投全体）の場面を決定論で1回だけ出し、「証拠」としてプロンプトに渡す。
   //   あわせてスタッフが実際に押した AIX の実績（brain_aix_feedback・cron/brain-aix-eval が毎日集計）を事実として渡す。
   //   AIX を決めるのはブレイン（場面を規則として書かない・場面ヒットで finalAix を上書きしない）。
-  const unrepliedTurn = unrepliedCustomerTurn(typedMessages);
+  // 2027-01-02 統括役（台帳 #2307・AIX_SET_ACK_TURN 既定 off・aix-set-ack.ts）: 「AIX をセットした後のお礼・了承だけの番」の見分けは aixSetNow の1つ（下の材料の行・2段・見積の書き換え・出口の守りが同じ物を見る。off の時はどれも今までと同じ値）
+  const unrepliedTurn = unrepliedCustomerTurn(typedMessages), aixSetNow = (await import("@/app/lib/aix-set-ack")).aixSetNowOf(typedMessages, isPostApplyStatus(convStatus));
   // 2026-09-22 竹内（𝓡さん事例）「引き続き新着物件が優先。実際の LINE 見てもそうなってると思う」:
   //   お客様が言葉で「もう少し／ほかも…見てみたい」＝他のお部屋も見たい。実送信 6/6 が引き続きのご紹介・見積書 0/6（scripts/audit-see-more-intent.ts）
   const asksMoreListings = customerAsksMoreListings(unrepliedTurn.text);
@@ -3865,7 +3866,7 @@ ${catalogBlockWithPickerMap(brainScene, { sceneUncertain: brainSceneUncertain })
   let pickupPromisedOpenNow: boolean | null = null; // 10/14 この件のピックアップの約束がもうあるか（4-3 で物件の AIX を直接にしてよいか）
   // 2026-10-14 #3: 約束の AIX の差し替え（promise:*）を下げた時の材料（まだ果たしていない約束・果たす AIX）
   if (overrideDemoted("staff_promise") && !isPostApplyStatus(convStatus)) {
-    const spLine = staffPromiseMaterialLine(brainLedger.facts);
+    const spLine = aixSetNow.clean(staffPromiseMaterialLine(brainLedger.facts));
     if (spLine) customerStateBlockText += `\n\n${spLine}${ackAfterPromiseMaterial()}`;
   }
   // 2026-10-22 新着の約束（LINK_PROMISE_NEW_ARRIVAL_REC=on の時だけ）: 1件ならオススメ・複数ならピックアップを状況で選ぶ材料
@@ -3933,8 +3934,8 @@ ${turnElapsedLine(turnElapsedNow)}`; console.log(JSON.stringify({ tag: "brain:tu
       pickupPromisedOpenNow = pickupPromiseOpen(brainLedger.facts, promiseKindsToday(typedMessages.filter((m) => m.sender !== "customer" && !m.is_aix_generated).map((m) => ({ text: m.text ?? "", createdAt: m.created_at })), Date.now()));
       // 2026-12-01 作業員A（ACK_PICKUP_SEARCH_NOW・既定 off・C の調べの7問・竹内さんの決め 11/26）: 候補0件でも、探す約束が開いていてお礼・了承だけ・条件そろいの番は
       //   「まず約束の返信」の1行の代わりに、その場で探して【物件ピックアップした】の1行を渡す（ackAfterPickupNow＝①②・pickupConditionsReady＝③）
-      ackPickupSearchNowRec = (await import("@/app/lib/ack-pickup-search-now")).ackPickupSearchNowFor({ readyNow, ackAfterPickup: ackAfterPickupNow, condReady: () => pickupConditionsReady(pc, typedMessages.filter((m) => m.sender === "customer").map((m) => m.text ?? "")).ready });
-      customerStateBlockText += `\n\n${ackPickupSearchNowRec ? (await import("@/app/lib/ack-pickup-search-now")).ackPickupSearchNowLine() : pickupReadyMaterialLine(readyNow, pickupPromisedOpenNow)}`;
+      ackPickupSearchNowRec = (await import("@/app/lib/ack-pickup-search-now")).ackPickupSearchNowFor({ readyNow, ackAfterPickup: aixSetNow.pickupOr(ackAfterPickupNow), condReady: () => aixSetNow.pickupOr(pickupConditionsReady(pc, typedMessages.filter((m) => m.sender === "customer").map((m) => m.text ?? "")).ready) });
+      customerStateBlockText += `\n\n${ackPickupSearchNowRec ? (await import("@/app/lib/ack-pickup-search-now")).ackPickupSearchNowLine(aixSetNow.pickup) : pickupReadyMaterialLine(readyNow, pickupPromisedOpenNow)}${aixSetNow.line}`;
       // 2026-11-27 作業員A（#821 の読みの2位の組・PICKUP_FIT_NOW_LINE=on の時だけ・既定 off）: 送れる候補が今の条件と今の通の言い足しにも合うか（事実の1行・決まった計算・#820 と同じ条件）。印 pickup_fit_now
       if (fitNowOn && readyNow) {
         try {
@@ -4008,7 +4009,7 @@ ${fl}`; pickupFitNowLen = fl.length; materialBlocks.push({ key: "pickup_fit_now"
   // 2026-10-13 竹内さん「確認の約束への了承の返事（受けだけか待ちの形の1文か）はブレインに任せる」: 答えでなく竹内さんの使い分けの材料を渡し、
   //   turn_contract.ack_form に決めさせる（repeat-brain-align.ackFormFacts／ackFormMaterialLine・ACK_FORM_BRAIN=on）
   // 2026-11-21 作業員L（連携の地図 #481・統括役の決め「記録だけの印・既定 on」）: 本番の記録に欄が無かった材料の1行を、足した時だけ字数の印で meta.material_marks に（中身は写さない・動きは変えない）
-  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, ...costQOtherUnsentMark(costQuestionInputFrom(typedMessages, aixLogs), CUSTOMER_ESTIMATE_INTENT_RE, FORM_LABEL_RE), ...searchCondExtraMark(pc), ...appealPositiveGuardMark(appealTiming) }; // 2027-01-02 作業員W2（#2253 の5歩目・GENERAL_MOVEIN_ANSWER・COST_Q_OTHER_UNSENT 既定 off＝空）: 部品が返していた印 general_movein_material を上の材料の式（.line だけ）で捨てていた／他の物件の費用の分かれ道には印が無かった＝試験の off/on で効きを分けられない（on-ready ①「印なし」）。同じ式で拾う（記録だけ・中身は変えない・分かれ道は部品の中） // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
+  const materialMarks: Record<string, number> = { ...(broughtEstimateMaterialLine(unrepliedTurn) ? { brought_estimate_material: 1 } : {}), ...generalMoveInMaterial(generalMoveInFrom(typedMessages, unrepliedTurn, sentProps)).marks, ...costQOtherUnsentMark(costQuestionInputFrom(typedMessages, aixLogs), CUSTOMER_ESTIMATE_INTENT_RE, FORM_LABEL_RE), ...searchCondExtraMark(pc), ...aixSetNow.marks, ...appealPositiveGuardMark(appealTiming) }; // 2027-01-02 作業員W2（#2253 の5歩目・GENERAL_MOVEIN_ANSWER・COST_Q_OTHER_UNSENT 既定 off＝空）: 部品が返していた印 general_movein_material を上の材料の式（.line だけ）で捨てていた／他の物件の費用の分かれ道には印が無かった＝試験の off/on で効きを分けられない（on-ready ①「印なし」）。同じ式で拾う（記録だけ・中身は変えない・分かれ道は部品の中） // 2026-12-16 作業員W1（BRAIN_DEMOTE_BROUGHT_ESTIMATE 既定 off＝空）／2026-12-27 統括役（合流 8c2469bf5 の直し）: 作業員W2 の印 appeal_positive_guard（#1903 APPEAL_POSITIVE_GUARD・読み直した番だけ）はこの式に混ぜる（この関数に if を1行足すと tsc の TS2563＝型の流れの解析の上限を越えた・分かれ道は appeal-timing.appealPositiveGuardMark）
   /** 2026-12-02 作業員A: 部品の口（見積の複数物件・物件名の寄せ・材料の分け方）が印を書き込む入れ物（materialMarks と同じ物の別名・部品は書くだけで読まない。関数にしない＝大きな関数の上限） */
   const markSink: Record<string, number> = materialMarks;
   // 2026-12-02 作業員L 2代目（#69 PROMISE_ESTIMATE_KEEP_ALT）: 見積の約束が開いている番（募集終了でも閉じずに残す直しが効く番）の印
@@ -6428,7 +6429,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
       if (finalAix && /^(?:property_send|property_recommendation|property_search)$/.test(finalAix)) {
         const np = notPickupTurn({
           text: turnTextNoImg,
-          ackOnly: customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? "")),
+          ackOnly: aixSetNow.or(customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyTurn(unrepliedTurn.text ?? ""))),
           conditionChangeType: typeof parsed.condition_change_type === "string" ? parsed.condition_change_type : null,
           hesitancy: typeof parsed.hesitancy_pattern === "string" ? parsed.hesitancy_pattern : null,
           companyFactAsked: matchCompanyFacts(turnTextNoImg).length > 0,
@@ -6442,7 +6443,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         }
       }
       if (finalAix === "estimate_sheet") {
-        const er = estimateToReply({ text: turnTextNoImg, turnHasPropertyMedia: unrepliedTurn.hasImage || /https?:\/\//.test(unrepliedTurn.text ?? ""), ownReturnedEstimate: ownPropertyReturnedAll && ownPropertyReturnedEstimateOn() });
+        const er = aixSetNow.guard(finalAix, () => estimateToReply({ text: turnTextNoImg, turnHasPropertyMedia: unrepliedTurn.hasImage || /https?:\/\//.test(unrepliedTurn.text ?? ""), ownReturnedEstimate: ownPropertyReturnedAll && ownPropertyReturnedEstimateOn() }));
         if (er.yes && applyOverride(demotedOverrides, "turn_route_guards", "guard:estimate_to_reply", null, finalAix)) {
           console.log(JSON.stringify({ tag: "brain:estimate-to-reply", conversationId, why: er.why }));
           finalAix = null; sceneSignalCheckPattern = null;
@@ -6658,7 +6659,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         && sentReactionAsks.length > 0 && sentReactionAsks.every((a) => a.about === "reaction_to_sent" && (a.route === "reply" || a.route === "none"));
       // 2026-11-13 作業員7b（BRAIN_AIX_FOLLOWS_CONTRACT・11/14 から既定 on・=off で止まる・app/lib/aix-follows-contract.ts）: 決まった道の物件の AIX がブレインの turn_contract と食い違う番は、2段・2択の前に本質の側に寄せる
       if (brainAixFollowsContractOn() && !isPostApplyStatus(convStatus)) {
-        const fv = alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: ackPickupPathGiven, messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId, searchNow: ackPickupSearchNowRec /* 2026-12-30 作業員W1（#598 ③・ALL_REPLY_KEEP_SEARCH_NOW 既定 off）: 探す今の番の印を守りに渡す */ }, markSink) /* 2026-12-02 夕 作業員A（q547・q549・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off） */, finalAix, rawAix: (parsed as { aix?: unknown }).aix, asks: (normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as ContractAskLite[], generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps) /* 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off） */, decisionSource, marks: markSink /* 2026-12-24 作業員W2（④ BRAIN_AIX_FOLLOWS_PROMISE_ONLY 既定 off・promise:* は当てない） */ });
+        const fv = alignAixToContract({ keepBrainPropertyAix: tiersKeepPropertyAix({ given: aixSetNow.pickupOr(ackPickupPathGiven), messagesNewestFirst: typedMessages, pickupReady: pickupReadyMaterial, conversationId, searchNow: ackPickupSearchNowRec /* 2026-12-30 作業員W1（#598 ③・ALL_REPLY_KEEP_SEARCH_NOW 既定 off）: 探す今の番の印を守りに渡す */ }, markSink) /* 2026-12-02 夕 作業員A（q547・q549・BRAIN_TIERS_KEEP_PICKUP_AIX 既定 off） */, finalAix, rawAix: (parsed as { aix?: unknown }).aix, asks: (normalizeBrainTurnContract((parsed as { turn_contract?: unknown }).turn_contract)?.asks ?? []) as ContractAskLite[], generalMoveIn: generalMoveInFrom(typedMessages, unrepliedTurn, sentProps) /* 2026-12-09 作業員F（#876・GENERAL_MOVEIN_ANSWER 既定 off） */, decisionSource: aixSetNow.source(finalAix, decisionSource) /* 2027-01-02 統括役（#2307）: 約束の返信は済みのお礼の番は、④ の「依頼が約束だけ＝返信」に戻さない */, marks: markSink /* 2026-12-24 作業員W2（④ BRAIN_AIX_FOLLOWS_PROMISE_ONLY 既定 off・promise:* は当てない） */ });
         if (fv) {
           console.log(JSON.stringify({ tag: "brain:aix-follows-contract", conversationId, from: finalAix ?? null, to: fv.to === "aix" ? fv.aix : "reply", rule: fv.rule }));
           if (fv.to === "reply") {
@@ -6717,7 +6718,7 @@ ${MATERIAL_SELF_REPORT_INSTRUCTION}` : coreUserText) },
         ackRightAfterPromise: (customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyForTwoStage(unrepliedTurn.text ?? ""))) && brainLedger.facts.lastStaffEntry?.status === "promised",
         // 10巡目（10/08）: お礼・了承だけでない番の物件の AIX は約束の返信（two-stage pickup_unless_ack・TWO_STAGE_PICKUP_UNLESS_ACK=off）
         // 2026-11-05: スタンプだけの番もお礼・了承と読む（TWO_STAGE_STAMP_ACK=on の時だけ・ack-topic-scope.isAckOnlyForTwoStage）
-        ackOnly: customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyForTwoStage(unrepliedTurn.text ?? "")),
+        ackOnly: customerAckAfter || (!unrepliedTurn.hasImage && isAckOnlyForTwoStage(unrepliedTurn.text ?? "")), aixSetKeep: aixSetNow.keeps(finalAix), // 2027-01-02 統括役（#2307）: 約束の返信は済み・お礼だけ＝どの2段も言い直しになる（ブレインの AIX のまま）
         // 10巡目（10/08 竹内さん「1日に何度も送ってきている場合は、2通目から直接」）: 今日すでにした約束の種類（two-stage sameDayDirect・TWO_STAGE_SAME_DAY_DIRECT=off）
         promisedTodayKinds: promiseKindsToday(messagesOldestFirst.filter((m) => m.sender !== "customer" && !m.is_aix_generated).map((m) => ({ text: m.text ?? "", createdAt: m.created_at })), Date.now()),
         // 10/07 竹内さん: 持ち込み（今回の連投の URL・物件の画像）の約束は募集状況＋最大限割引の御見積書の両方（two-stage brought_both）

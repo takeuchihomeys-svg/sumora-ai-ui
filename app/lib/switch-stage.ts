@@ -67,6 +67,7 @@ export const STAGED_SWITCHES: ReadonlyArray<{ name: string; defaultStage: Stage;
   { name: "CHECK_ORDER_GUIDE", defaultStage: { kind: "off" } }, // #151（#870 で移した）確かめる順番となぜの1行（竹内さんの P0 7d6fe3eb）
   { name: "ACK_PICKUP_AIX_PATH", defaultStage: { kind: "off" } }, // #612（#870）約束の後のお礼で AIX【物件ピックアップした】への道
   { name: "STAFF_PROMISE_C_NOTE_FOLLOW", defaultStage: { kind: "off" } }, // 2026-12-27 W1（#598 柱6）: 約束の材料の行に退役した決定 C の1文を入れない（ack-exhausted-reply と同じ読み・同じ行の A2 と食い違わない）
+  { name: "AIX_SET_ACK_TURN", defaultStage: { kind: "off" } }, // 2027-01-02 統括役（#2307・竹内さん 01/02「AIX セットして…返信してない部分」）: 約束の返信は済み・お客様はお礼だけの番の見分けを1つにし、材料の1行・2段・見積の書き換え・出口の守りに同じ物を渡す（aix-set-ack）
   { name: "CHAIN_INSIGHT_LINE", defaultStage: { kind: "off" } }, // #800（#870）連鎖の型の見立ての1行
   { name: "PICKUP_WHY_TO_BRAIN", defaultStage: { kind: "off" } }, // #511（#870）物件を選んだ理由を LINE のブレインへ
   { name: "EQUIPMENT_WISH_LOOKUP", defaultStage: { kind: "off" } }, // #132（#870）設備の希望を物件の記録から引く・決め KB 107e2f8b

@@ -23,6 +23,7 @@ const readJson = <T,>(f: string): T | null => { try { return JSON.parse(readFile
 const chunk = <T,>(xs: readonly T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 // ─── 問題の側（ファイル） ───
+/** 足す問題の名簿（ids＝id → 足した訳・meta＝表の外の見張りの番の符号: 段の決め〔本番の AI の道〕と比べの場面に使う） */
 export type AddedMeta = { watch: number; scene: string; ai: string[]; staff: string[] };
 export type AddedFile = { _note?: string; ids?: Record<string, string>; meta?: Record<string, AddedMeta> };
 /** 自動で結んだ問題の控え（git の外・exam-cache の下） */

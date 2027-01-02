@@ -300,6 +300,8 @@ const SPLIT: Readonly<Record<string, { why: string; marks: string[] }>> = {
   // 2027-01-01 統括役（今夜の束で落ちた所・作業員W1 の #2217 外れの層 2ebf67dd4・名簿は統括役の物）: 外れの層の晩の読み（本線の行だけ・A3 は外す）
   // 2027-01-02 統括役（昼の束で落ちた所・作業員W2 の #2247 ② e4f0ccaca・名簿は統括役の物）: 全部の記録の解き直しに竹内さんの組を結ぶ写し（本線の行だけ・A3 は外す）
   "scripts/full-record-solve-shapes.ts": { why: "全部の記録の解き直しの竹内さんの組の写し（--collect の後・本線の行だけ・A3 と読めない型は外す）", marks: ["select(SOLVE_GOLD_TABLE_COLS)", "solveGoldShapesOf(splitTurnRows(rows, (r) => r.turn).main)"] },
+  // 2027-01-02 統括役（夜の束で落ちた所・作業員W1 の #2235 ブレイン v2 3caffd9b6）: 場面の割合に番の行を全部使っていたので、訳を書いて外すのではなく本線だけに分けた
+  "scripts/lib/st2-brain-load.ts": { why: "第2の竹内のブレイン v2 の材料（場面の割合・その番の行・送信の時刻は本線の行だけ・A3 は数だけ材料の1行の後ろに）", marks: ["next_customer_kind, next_at, ${TURN_ROW_SELECT}`", "const turnSplit = splitTurnRows(tr.data, (r) => r.turn);", "const rows: TurnRow[] = turnSplit.main.map(withoutTurn);"] },
   "scripts/lib/miss-layer-read.ts": { why: "外れの層と連携の切れ目の晩の読み（本線の行だけ・A3 は外す）", marks: ["export const MISS_LAYER_TABLE_SELECT = `conversation_id, turn_at, route_node, scene, customer_kind, act_kind, aix_type, direction, writer, ${TURN_ROW_SELECT}`;", "const sp = splitTurnRows(own, (r) => r.turn);"] },
 };
 // 外してよい訳と本番の既知は turn-a3-rows の名簿（A3 の行を書く前の守り a3UnsplitReadersOf と同じ1つ・2026-12-28 #1963 (b)）

@@ -82,7 +82,7 @@ const BY = kbLineMapOf(LINES);
 // ── 読む所（偽の DB）──
 type Res = { data: KbLineRow[] | null; error: { message: string } | null };
 function fakeDb(rows: KbLineRow[], failAt: number | null = null) {
-  const reads: number[][] = [];
+  const reads: string[][] = [];
   const sb = {
     from: (t: string) => {
       let ids: string[] = [];

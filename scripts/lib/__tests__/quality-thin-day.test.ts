@@ -8,7 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { THIN_DAY_FAMILIES, THIN_DAY_MAX_DAYS, isThinDayMetric, thinDayMetric, thinDayRegistryProblems, thinDayRowsFor, withoutThinDay, type ThinDayFamily } from "../../../app/lib/quality-thin-day";
-import { familyStalls, type FamilyDays } from "../stall-detectors";
+import { CONDITIONAL_METRIC_FAMILIES, familyStalls, type FamilyDays } from "../stall-detectors";
+import { missWeakestMorningLine, weakestFromQdRows, type MissDaily } from "../../../app/lib/search-miss-daily";
+import { writeMissDaily } from "../../../app/lib/search-miss-daily-server";
+import { estimateThinInputOf } from "../domain-close-metrics";
 import { metricFamiliesVerdict } from "../improve-flow-bottlenecks";
 import { metricFamilyFacts } from "../../check-improve-flow";
 
@@ -171,6 +174,58 @@ const MISMATCH = ["2026-12-08", "2026-12-10", "2026-12-31"];
     } finally { if (existsSync(cache)) rmSync(cache); }
   });
 
+  // ── 条件つきの表の4族の書き手を _thin に移した（01/02 夜・#2255 の次） ──
+  await t("条件つきの表の族は全部 _thin の表にもあり、待つ日数が同じ（条件つきの表に手で足すだけの族を作らない）", () => {
+    const fams = Object.entries(CONDITIONAL_METRIC_FAMILIES);
+    assert.ok(fams.length >= 4, `条件つきの表 ${fams.length}`);
+    for (const [fam, c] of fams) {
+      assert.ok(THIN_DAY_FAMILIES[fam], `${fam}: 条件つきの表にあるのに THIN_DAY_FAMILIES に無い（書き手で thinDayRowsFor を書き、表に書き手と読み手を足す）`);
+      assert.equal(THIN_DAY_FAMILIES[fam].maxThinDays, c.maxGapDays, `${fam}: 待つ日数が食い違う`);
+    }
+  });
+  await t("移した族の止まり: _thin の前は条件つきの表の日数で待つ・_thin の後は書き手の止まりを4日で・材料の元の止まりを待つ日数で見分ける（ext の 01/01 までの本番の日）", () => {
+    const EXT = ["2026-12-23", "2026-12-27", "2026-12-28", "2026-12-31", "2027-01-01"];
+    const one = (ref: string, thin?: FamilyDays) => familyStalls({ ext: EXT }, ref, { thin }).find((x) => x.family === "ext")!;
+    assert.equal(one("2027-01-05").state, "ok", "_thin の前: 条件つきの表の7日まで待つ");
+    assert.equal(one("2027-01-06").state, "ok", "_thin の前は、止まった書き手も7日まで見えない（これを _thin で直す）");
+    const w = one("2027-01-06", { ext: ["2027-01-02"] });
+    assert.deepEqual([w.state, w.stallKind], ["stalled", "writer"], "_thin の後: 書き手が 01/02 で止まった＝4日で赤");
+    assert.equal(one("2027-01-05", { ext: span("2027-01-02", "2027-01-05") }).state, "ok", "材料の足りない日が続いても7日までは待つ");
+    const m = one("2027-01-09", { ext: span("2027-01-02", "2027-01-09") });
+    assert.deepEqual([m.state, m.stallKind], ["stalled", "material"], "材料の足りない日が7日を超えた＝材料の元の止まり");
+  });
+  await t("読み手: 物件検索の外れの一番弱い所は _thin の行を外す（後の日の _thin で前の日の本物の行を見失わない）", () => {
+    const real = [{ day: "2026-12-31", metric: "pro_search_miss_weakest:all", value: 2, n: 10, detail: { cells: [{ kind: "zero", item: "rent", n: 2 }], label: "テストの型" } }];
+    const thin = [{ day: "2027-01-01", metric: thinDayMetric("pro_search_miss_weakest"), value: null, n: 0, detail: { why: "w", min: 1 } }];
+    const w = weakestFromQdRows(real);
+    assert.ok(w && w.day === "2026-12-31", "本物の行だけなら 12/31 の一番弱い所");
+    assert.deepEqual(weakestFromQdRows([...real, ...thin]), w);
+    assert.ok(missWeakestMorningLine(real).line);
+    assert.equal(missWeakestMorningLine([...real, ...thin]).line, missWeakestMorningLine(real).line);
+    assert.equal(weakestFromQdRows(thin), null);
+    assert.equal(missWeakestMorningLine(thin).line, null);
+  });
+  await t("書き手: 物件検索が0回の日は pro_search_miss と _weakest の _thin を書く・回がある日は本物の行だけ（偽の DB）", async () => {
+    const got: Array<Array<Record<string, unknown>>> = [];
+    const sb = { from: (tb: string) => ({ upsert: async (p: Array<Record<string, unknown>>) => { assert.equal(tb, "quality_daily"); got.push(p); return { error: null }; } }) } as unknown as SupabaseClient;
+    assert.equal(await writeMissDaily(sb, "2027-01-01", [], "cron/search-audit-daily"), 2);
+    assert.deepEqual(got[0].map((r) => r.metric), ["pro_search_miss:_thin", "pro_search_miss_weakest:_thin"]);
+    assert.ok(got[0].every((r) => r.value === null && r.n === 0 && r.source === "cron/search-audit-daily" && r.scope === "all" && r.day === "2027-01-01"));
+    const d = { site: "all", runs: 3, judged: 0, kinds: { zero: 0, cond: 0, pref_must: 0, pref_soft_zero: 0 }, cells: [], with_map: 0, not_judged: { no_checks: 3 }, zero_relax: { zero_with_map: 0, zero_no_map: 0, no_relax: 0, cells: [] } } as unknown as MissDaily;
+    const n = await writeMissDaily(sb, "2027-01-01", [d], "cron/search-audit-daily");
+    assert.ok(n >= 2 && got[1].length === n, `回がある日の行 ${n}`);
+    assert.ok(!got[1].some((r) => isThinDayMetric(String(r.metric))), "回がある日は _thin を書かない");
+    assert.ok(got[1].some((r) => r.metric === "pro_search_miss_weakest:all"));
+  });
+  await t("見積: 今日の物件の地図があるのに見積の押下が0の日だけ estimate:_thin の材料（0）・地図が古い／本番の照らしが無い／押下がある日は書かない", () => {
+    assert.equal(estimateThinInputOf({ day: "2027-01-01", prodMixups: { viewing_invite: { match: 3, miss: 0 } } }, "2027-01-01"), 0);
+    assert.equal(estimateThinInputOf({ day: "2027-01-01", prodMixups: { estimate_sheet: { match: 0, miss: 0 } } }, "2027-01-01"), 0);
+    assert.equal(estimateThinInputOf({ day: "2027-01-01", prodMixups: { estimate_sheet: { match: 2, miss: 1 } } }, "2027-01-01"), null, "押下がある日は本物の行（estimate:property_match）");
+    assert.equal(estimateThinInputOf({ day: "2026-12-31", prodMixups: {} }, "2027-01-01"), null, "地図が古い日は書かない＝地図の止まりは書き手の止まりとして見える");
+    assert.equal(estimateThinInputOf({ day: "2027-01-01" }, "2027-01-01"), null, "本番の照らしの無い地図は書かない");
+    assert.equal(estimateThinInputOf(null, "2027-01-01"), null);
+  });
+
   // ── 表とコードの自己点検（悪い形を止める） ──
   await t("自己点検: 今のコードは表と食い違いが無い（書き手が族を渡す・値の読み手が外す・LIKE で読む所は全部表にある）", () => {
     const list = execFileSync("git", ["ls-files", "--", "scripts", "app"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 }).split(/\r?\n/)
@@ -181,6 +236,11 @@ const MISMATCH = ["2026-12-08", "2026-12-10", "2026-12-31"];
     assert.deepEqual(thinDayRegistryProblems(THIN_DAY_FAMILIES, files), []);
     const w = files.find((f) => f.path === "scripts/image-field-fill-daily.ts")!.src;
     assert.ok(!w.includes("if (write && metrics.length)"), "材料の足りない日に1行も書かない前の形が残っている");
+    // 01/02 夜（#2255 の次）: 移した3つの書き手も、_thin を作るだけで書かない形に戻っていない
+    const src = (p: string) => files.find((f) => f.path === p)!.src;
+    assert.ok(!src("scripts/audit-ext-speed-daily.ts").includes("if (o.write && rows.length) {"), "ext: 材料の足りない日に1行も書かない前の形が残っている");
+    assert.ok(!src("app/lib/search-miss-daily-server.ts").includes("const payload = days.flatMap((d) => missDailyRows(d))"), "pro_search_miss: _thin を足さない前の形が残っている");
+    assert.ok(/rows\.push\(\.\.\.thinDayRowsFor\(\{ families: \["estimate"\]/.test(src("scripts/audit-domain-close-metrics.ts")), "estimate: _thin を書く行に積んでいない");
   });
   await t("自己点検: 悪い形は止める（外し忘れの読み手・表に無い読み手・族を渡さない書き手・表が古い・待つ日数）", () => {
     const fam: Record<string, ThinDayFamily> = { fam_x: { writer: "scripts/w.ts", readers: ["scripts/r.ts"], aliveReaders: [], maxThinDays: 7, why: "w" } };

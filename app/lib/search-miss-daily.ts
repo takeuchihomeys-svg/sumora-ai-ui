@@ -18,6 +18,7 @@
 import { countFromSteps } from "./search-audit-count";
 import { readPrefMap, relaxOrderOf, PREF_KEY_JA, type PrefKey, type PrefMap } from "./pref-map";
 import type { AuditCheck } from "./search-audit-check";
+import { isThinDayMetric } from "./quality-thin-day"; // 2027-01-02 作業員W2（#2255 の次）: 一番弱い所の読みは材料の足りない日の行（pro_search_miss_weakest:_thin）を外す
 
 export type MissKind = "zero" | "cond" | "pref_must" | "pref_soft_zero";
 export const MISS_KINDS: ReadonlyArray<MissKind> = ["zero", "cond", "pref_must", "pref_soft_zero"];
@@ -294,7 +295,7 @@ export function missDailyRows(d: MissDaily): Array<{ metric: string; value: numb
  *   直しの候補: 一番弱い所の回数が前の日より増えた時だけ。
  */
 export function missWeakestMorningLine(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n?: number | null; detail?: unknown }>): { line: string | null; fixes: string[] } {
-  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:"));
+  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:") && !isThinDayMetric(r.metric));
   const day = [...new Set(ws.map((r) => r.day))].sort().pop();
   if (!day) return { line: null, fixes: [] };
   const prevDay = new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
@@ -320,7 +321,7 @@ export const MISS_EVIDENCE_LABEL = "物件検索の外れ（一番弱い所）";
 
 /** quality_daily の行から、最新の日の一番弱い外れ（site を先に・無ければ all）。回数 0 や形の違う行は null */
 export function weakestFromQdRows(rows: ReadonlyArray<{ day: string; metric: string; value: number | string | null; n?: number | null; detail?: unknown }>, site = "all"): MissWeakest | null {
-  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:"));
+  const ws = rows.filter((r) => r.metric.startsWith("pro_search_miss_weakest:") && !isThinDayMetric(r.metric));
   const day = [...new Set(ws.map((r) => r.day))].sort().pop();
   if (!day) return null;
   const r = ws.find((x) => x.day === day && x.metric === `pro_search_miss_weakest:${site}`) ?? ws.find((x) => x.day === day && x.metric === "pro_search_miss_weakest:all");

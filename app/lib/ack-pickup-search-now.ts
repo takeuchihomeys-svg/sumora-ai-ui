@@ -18,8 +18,13 @@ export function ackPickupSearchNow(o: { ackAfterPickup: boolean; condReady: bool
   return o.ackAfterPickup && o.condReady === true;
 }
 
-/** 材料の1行（送れる候補が0件の時の「まず約束の返信」の1行の代わりに入れる） */
-export function ackPickupSearchNowLine(): string {
+/**
+ * 材料の1行（送れる候補が0件の時の「まず約束の返信」の1行の代わりに入れる）。
+ * anyCondition（2027-01-02 統括役・#2307・AIX_SET_ACK_TURN が on の番だけ true）: 竹内さんの決め 12/31（4caa9324）＝条件が揃っていない時も今ある条件で探す → 「そろっている」と書かない
+ */
+export function ackPickupSearchNowLine(anyCondition = false): string {
+  if (anyCondition) return "【今の番（材料・竹内さんの決め 12/31）】探す約束が開いていて、お客様の今の発言はお礼・了承だけ。売上サポに今送れる候補が無くても、条件が全部は揃っていなくても、"
+    + "竹内さんは今ある条件でその場で探して【物件ピックアップした】（property_send）を送る（候補の数・条件の揃いでは決めない）。返信の下書きは作らない。";
   return "【今の番（材料・竹内さんの決め 11/26）】探す約束が開いていて、お客様の今の発言はお礼・了承だけ、探す条件もそろっている。"
     + "竹内さんはこの番、売上サポに今送れる候補が無くてもその場で探して【物件ピックアップした】（property_send）を送る（候補の数では決めない）。返信の下書きは作らない。";
 }

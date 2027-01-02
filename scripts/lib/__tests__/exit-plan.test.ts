@@ -56,6 +56,16 @@ t("歴史の無い物は場面をばらす・前の晩に比べた問題は外�
   const b = exitProblemsOf(sw("A", { one: one({ kind: "少ない", compared: a.slice(0, 10), unsure: [a[0]] }) }), PROBS, O.requiredKinds);
   assert.equal(b[0], a[0]); for (const id of a.slice(1, 10)) assert.ok(!b.includes(id), `${id} をもう一度選んだ`);
 });
+t("off でも立つ印の物は、今夜の main で印が立った問題（＝狙いの型の番）から選ぶ: 外れを先に・当たりも少し・守りの種類も入る・訳に出る・歴史の無い物の中で先に流す", () => {
+  const fired = ["q100", "q101", "q102", "q103", "q104", "q105", "q107", "q108", "q109", "q110", "q111", "q113", "q114", "q116", "q117", "qF", "qX"], s = sw("A", { mainFired: fired });
+  const ids = exitProblemsOf(s, PROBS, O.requiredKinds), pass = (id: string) => PROBS.find((p) => p.id === id)!.mainPass;
+  assert.ok(ids.slice(0, EXIT_LIMITS.mainFired).every((id) => fired.includes(id)), ids.join()); assert.ok(ids.slice(0, EXIT_LIMITS.mainFail).every((id) => pass(id) === false)); assert.ok(ids.slice(EXIT_LIMITS.mainFail, EXIT_LIMITS.mainFired).some((id) => pass(id) === true), "当たりの問題が無い＝悪くなるのが見えない");
+  assert.ok(!ids.includes("qF") && !ids.includes("qX")); for (const k of O.requiredKinds) assert.ok(ids.some((id) => PROBS.find((p) => p.id === id)!.kinds.includes(k)), k);
+  const r = exitRowOf(s, PROBS, O); assert.equal(r.code, "stack"); assert.match(r.why, /この型の番 17問/); assert.ok(r.capUsd >= exitRowOf(sw("A"), PROBS, O).capUsd, "印の立つ問題は答え直すので重く見積もる");
+  const plan = planExit([sw("OLD", { ledgerId: 9999 }), sw("AIM", { ledgerId: 5, mainFired: fired }), sw("FEW", { ledgerId: 10, mainFired: ["q100"] })], PROBS, { ...O, slots: 3 });
+  assert.deepEqual(plan.stack.map((x) => x.sw), ["AIM", "OLD", "FEW"], "狙いの問題が4問以上分かっている物を先に・1問だけは今まで通り");
+  assert.deepEqual(exitProblemsOf(sw("A", { mainFired: [] }), PROBS, O.requiredKinds), exitProblemsOf(sw("A"), PROBS, O.requiredKinds), "印の立った問題が無ければ今まで通り");
+});
 t("同じ印の仲間は1晩に1本（親が先）・効く見込みの順・4本に1本は歴史の無い物・マイナスは最後・枠まで", () => {
   const H = (b: number, w: number, k: number) => hist({ better: ["q101"], worse: [], touched: ["q101", "q104", "q105", "q107"], touchedN: k, betterN: b, worseN: w });
   const p = planExit([

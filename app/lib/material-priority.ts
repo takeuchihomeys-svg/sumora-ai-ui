@@ -124,11 +124,11 @@ export const USED_MARKERS: Readonly<Record<string, (d: Record<string, unknown>) 
     if (!s) return typeof d.aix === "string" || d.aix == null ? aix === "property_check_result" : null;
     return s === "a" ? aix === "property_check_result" : aix === "";
   },
-  // 探す約束の後のお礼（digest.ppf: r=候補が揃っている・n=揃っていない）: r は物件の AIX・n は返信＝使った
+  // 探す約束の後のお礼（digest.ppf: r=候補が揃っている・n=候補の記録がまだ無い）: どちらも物件の AIX＝使った（2027-01-02 統括役: n も 12/31 の決め 4caa9324 で AIX。前は返信）
   pickup_promise_flow: (d) => {
     const s = String(d.ppf ?? ""); if (!s) return null;
     const aix = String(d.aix ?? "").trim();
-    return s === "r" ? /^(?:property_send|property_recommendation)/.test(aix) : aix === "";
+    return /^(?:property_send|property_recommendation)/.test(aix);
   },
   // 逆算の計画（digest.bpn＝1手先の駅）: その駅の AIX を今か後（la）に選んだ＝使った・別の AIX＝使わなかった・返信だけ＝決められない
   route_backplan: (d) => {

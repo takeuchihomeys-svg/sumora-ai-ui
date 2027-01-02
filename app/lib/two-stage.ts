@@ -60,6 +60,8 @@ export type TwoStageInput = {
   estimatePromiseOpen?: boolean;
   /** 今回のお客様の発言がお礼・了承だけか（10巡目 10/08）。false の時だけ物件の AIX を約束の返信にする（undefined＝今まで通り） */
   ackOnly?: boolean;
+  /** 2027-01-02 統括役（台帳 #2307・AIX_SET_ACK_TURN 既定 off・aix-set-ack.ts）: 約束の返信はもう済み・お客様はお礼・了承だけで、finalAix がその約束を果たす AIX（brain-core が aixSetNow.keeps で渡す）。どの2段も約束の言い直しになるので当てない */
+  aixSetKeep?: boolean;
   /** こちらが今日（JST）すでにした約束の種類（promiseKindsToday）。同じ日の同じ件の2通目からは約束を挟まず AIX（10巡目 10/08） */
   promisedTodayKinds?: readonly TwoStageKind[];
   /** 2026-11-11 作業員1（A5）: 今の時刻（JST の時）。無ければ jstParts().hour（本番は渡さない＝今まで通り）。テストで時計を渡すため */
@@ -468,6 +470,7 @@ export function twoStageAckNoCheckEnabled(env: Record<string, string | undefined
 function resolveTwoStageCore(i: TwoStageInput): TwoStageVerdict | null {
   const a = (i.finalAix ?? "").trim();
   if (!a || i.postApply) return null;
+  if (i.aixSetKeep === true) return null; // 2027-01-02 統括役（#2307）: 竹内さんの決め 2d0f33cf・d9dbb756・4caa9324（お礼だけの番は返信せず約束を果たす AIX）
   // 2026-10-02 ⑫ 22巡の分類（B: flow2_t02）＋本番 60日（scripts/audit-pickup-promise-vs-shared.ts）:
   //   前のピックアップの約束（promise:pickup・signal:pending_pickup）で物件の AIX を出した番で、売上サポに送れる物件が無い時（120番）は、
   //   スタッフが物件の AIX を押したのは 22（18%）・手打ち 92（「〜ピックアップしてお送りさせて頂きます」の約束の言い直しが中心）。

@@ -17,6 +17,9 @@
 //        材料の少ない日が1週間を超えて続いたら、材料の元が止まっていないかを赤で出す」。
 //   同じ見方で1回数えた（01/02）: 同じ書き手の image_mismatch・image_reach（21日空く族）も、今のままだと 01/05 の分で「止まった」と赤になる所だった＝表に入れた。
 //   置き場は app/lib（import の無い純関数）: cron の書き手（app/lib の *-server.ts）も台本も同じ1つを使えるように。
+//   01/02 夜 作業員W2（#2255 の次・条件つきの表 CONDITIONAL_METRIC_FAMILIES の4族の書き手を _thin に移す）: pro_search_miss・pro_search_miss_weakest（cron search-audit-daily）・
+//     estimate（audit-domain-close-metrics・今日の物件の地図があるのに見積の押下が0の日だけ）・ext（audit-ext-speed-daily）。待つ日数は条件つきの表と同じ。
+//     条件つきの表は _thin の行がまだ無い間だけ効く（試験 quality-thin-day が、条件つきの表にあって下の表に無い族・日数の食い違いを止める）
 // 試験: scripts/lib/__tests__/quality-thin-day.test.ts（書く側・読み手の外し・止まりの見分け・悪い形を止める自己点検）
 
 /** metric の終わりの印（<族>:_thin） */
@@ -65,6 +68,13 @@ export const THIN_DAY_FAMILIES: Readonly<Record<string, ThinDayFamily>> = {
   // 本番の数（01/02・45日の控え）: 12/08・12/10・12/31 の3日だけ（12/10→12/31 は21日空いた）。今のままだと 01/05 の分で「止まった」と赤になる所だった
   image_mismatch: { writer: "scripts/image-field-fill-daily.ts", readers: [], aliveReaders: [], maxThinDays: 30, why: "その日にカウンターキッチンを画像で読んだ物件の行が0なら書かない" },
   image_reach: { writer: "scripts/image-field-fill-daily.ts", readers: [], aliveReaders: [], maxThinDays: 30, why: "その日にカウンターキッチンを希望して文字の札では分からない物件の行が0なら書かない" },
+  // 01/02 夜（#2255 の次）: 前は条件つきの表（stall-detectors の CONDITIONAL_METRIC_FAMILIES）に手で足していた4族。待つ日数は同じ。
+  //   本番の数（quality_daily・12/10 から 01/02 の夕方まで）: pro_search_miss と _weakest は 15日（12/31 まで・行の無い日 12/18・19・21・22・24・25・29）・
+  //   estimate は 4日（12/23 が最後・01/01 の晩の物件の地図に見積の押下 0）・ext は 5日（12/23・27・28・31・01/01）
+  pro_search_miss: { writer: "app/lib/search-miss-daily-server.ts", readers: [], aliveReaders: [], maxThinDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily・SEARCH_MISS_DAILY）" },
+  pro_search_miss_weakest: { writer: "app/lib/search-miss-daily-server.ts", readers: ["app/lib/search-miss-daily-server.ts", "scripts/search-miss-exam-candidates.ts", "scripts/self-improve.ts"], aliveReaders: [], maxThinDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily・SEARCH_MISS_DAILY）" },
+  estimate: { writer: "scripts/audit-domain-close-metrics.ts", readers: [], aliveReaders: [], maxThinDays: 14, why: "竹内さんが物件を押した見積書の AIX が14日の窓に0なら書かない（audit-property-map --prod → audit-domain-close-metrics）" },
+  ext: { writer: "scripts/audit-ext-speed-daily.ts", readers: [], aliveReaders: [], maxThinDays: 7, why: "その日に拡張の送信の秒（search_audits の dl:one_send_ms）が0なら書かない（audit-ext-speed-daily・毎朝の自己改善）" },
 };
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

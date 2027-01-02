@@ -147,7 +147,10 @@ export const RETIRED_METRIC_FAMILIES: Readonly<Record<string, string>> = {
   //   12/25 に 2026-05-01 まで読み切った（12/26・12/28 の晩の出力「遡り: 全期間を読み切っています（2026-05-01 まで）」・晩の一覧で毎晩流れている）＝書く物が無くなって止まるのが正しい
   root_layer_past: "遡りを全期間読み切った（2026-05-01 まで・12/25 に済み・root-cause-diff --backfill は毎晩流れて『読み切っています』と出す）・2026-12-29 統括役",
 };
-/** 書く物が無い日は書かない族: 待つ日数（これを超えたら止まり）と理由 */
+/** 書く物が無い日は書かない族: 待つ日数（これを超えたら止まり）と理由。
+ *  2027-01-02 夜 作業員W2（#2255 の次）: 4族とも書き手が材料の足りない日の行（<族>:_thin・app/lib/quality-thin-day.ts の THIN_DAY_FAMILIES・同じ日数）を書く。
+ *  この表は _thin の行がまだ無い間（出した直後・45日の控えに1つも無い族）だけ効く。来た後は familyStalls が _thin の道で「書き手の止まり」と「材料の元の止まり」を分けて見る。
+ *  新しく足す時は、先に書き手で thinDayRowsFor を書き THIN_DAY_FAMILIES に同じ日数で足す（試験 quality-thin-day が、ここにあって THIN_DAY_FAMILIES に無い族・日数の食い違いを止める） */
 export const CONDITIONAL_METRIC_FAMILIES: Readonly<Record<string, { maxGapDays: number; why: string }>> = {
   // app/lib/search-miss-daily-server.ts（cron search-audit-daily・前の日の検索の回が0なら書かない）。12/18・19・21・22 は検索0回
   pro_search_miss: { maxGapDays: 7, why: "前の日の物件検索が0回なら書かない（cron search-audit-daily）" },

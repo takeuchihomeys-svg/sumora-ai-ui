@@ -7,7 +7,8 @@ import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { examCacheRoot } from "./lib/llm-cassette";
-import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, estimatePropertyMatchOf, pickupChosenRateOf, type KbEvalOverall } from "./lib/domain-close-metrics";
+import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, estimatePropertyMatchOf, estimateThinInputOf, pickupChosenRateOf, type KbEvalOverall } from "./lib/domain-close-metrics";
+import { thinDayRowsFor, THIN_DAY_FAMILIES } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255 の次）: 見積の押下が0の日は estimate:_thin の1行
 
 (async () => {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", process.env.SUPABASE_SERVICE_ROLE_KEY ?? "", { auth: { persistSession: false } });
@@ -39,7 +40,11 @@ import { kbEvalMissOf, answeredToKbOf, healthFailuresOf, viewingSyncMatchOf, est
   const pm = (() => { try { return JSON.parse(readFileSync(join(examCacheRoot(), "property-map.json"), "utf8")); } catch { return null; } })();
   const em = estimatePropertyMatchOf(pm, day);
   if (em) rows.push({ day, metric: "estimate:property_match", scope: "all", value: em.value, n: em.n, detail: { from: "property-map.json prodMixups.estimate_sheet" }, source });
-  console.log(`見積: 見積書の物件が合う ${em ? `${em.value}%（${em.n}番）` : "（今日の物件の地図の --prod が無い）"}`);
+  // 2027-01-02 作業員W2（#2255 の次）: 見積の押下が窓（14日）に無い日は1行も書かず、流れの点検が止まった書き手と見分けられなかった（12/27 #1888・条件つきの表に手で足していた）。
+  //   今日の物件の地図（pm.day＝今日・本番の照らしつき）があるのに見積の押下が0の日だけ estimate:_thin（地図が古い日は書かない＝地図の止まりは書き手の止まりとして見える）
+  const emThinN = estimateThinInputOf(pm, day);
+  if (emThinN != null) rows.push(...thinDayRowsFor({ families: ["estimate"], rows: rows.map((r) => ({ metric: String(r.metric) })), day, source, inputN: emThinN, min: 1, why: THIN_DAY_FAMILIES.estimate.why }));
+  console.log(`見積: 見積書の物件が合う ${em ? `${em.value}%（${em.n}番）` : emThinN != null ? "（見積の押下が14日の窓に0＝材料の足りない日の1行 estimate:_thin）" : "（今日の物件の地図の --prod が無い）"}`);
   // 物件出し（2026-12-02 作業員C の audit-property-map --prod --write が書く prodByStage＝前の30日・申込の前の本番の葉の段・C e7772eea9）
   const ps = pm?.prodByStage as { day?: string; byStage?: Record<string, number>; convs?: number; days?: number } | undefined;
   const pc = ps && ps.day === day ? pickupChosenRateOf(ps.byStage) : null;

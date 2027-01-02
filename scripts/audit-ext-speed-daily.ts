@@ -10,6 +10,7 @@
 // 実行: npx tsx --env-file=.env.local scripts/audit-ext-speed-daily.ts [--day=2026-12-22] [--write]
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { judgeSrvDaily, nearOpinionTimeoutDaily, nearOpinionClockDaily, overdueTimeoutDaily, stationExpectReadDaily, mapTreeReadDaily, extSpeedRows, extSpeedMorningLine, type SpeedStep } from "./lib/ext-speed-daily";
+import { thinDayRowsFor, THIN_DAY_FAMILIES } from "../app/lib/quality-thin-day"; // 2027-01-02 作業員W2（#2255 の次）: 送信の秒が0の日は ext:_thin の1行
 
 const jstDay = (ms: number) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
 const jstHour = (ms: number) => new Date(ms + 9 * 3600e3).getUTCHours();
@@ -56,12 +57,15 @@ export async function runExtSpeedDaily(o: { sb: SupabaseClient; day?: string; wr
   const overdue = { day: overdueTimeoutDaily(odRows), live: pv.has("brain:material_timeout:overdue") };
   const rows = extSpeedRows(judge, near, overdue, nearClock, sx, mt);
   const line = extSpeedMorningLine(day, judge, near, { judgeP50: pv.get("ext:judge_srv_ms") ?? null, nearShare: pv.get("brain:material_timeout:near_opinion") ?? null, overdueShare: pv.get("brain:material_timeout:overdue") ?? null, nearClockShare: pv.get("brain:material_timeout:near_opinion_clock") ?? null, stationExpectShare: pv.get("brain:material_timeout:station_expect") ?? null, mapTreeShare: pv.get("brain:material_timeout:map_tree") ?? null }, overdue, nearClock, sx, mt);
-  if (o.write && rows.length) {
-    const payload = rows.map((r) => ({ day, metric: r.metric, scope: "all", value: r.value, n: r.n, source: "audit-ext-speed-daily", detail: r.detail }));
+  // 2027-01-02 作業員W2（#2255 の次）: 拡張の送信の秒が0の日は ext の行を書かず、流れの点検が止まった書き手と見分けられなかった（01/01 #2190 ③・条件つきの表に手で足していた）。
+  //   書く行の無い ext に ext:_thin の1行（value は null・n＝送信の秒のある回）。brain:* は書き手の多い族なので付けない
+  const thin = thinDayRowsFor({ families: ["ext"], rows, day, source: "audit-ext-speed-daily", inputN: judge?.n ?? 0, min: 1, why: THIN_DAY_FAMILIES.ext.why });
+  if (o.write && (rows.length || thin.length)) {
+    const payload = [...rows.map((r) => ({ day, metric: r.metric, scope: "all", value: r.value, n: r.n, source: "audit-ext-speed-daily", detail: r.detail })), ...thin];
     const { error } = await o.sb.from("quality_daily").upsert(payload, { onConflict: "day,metric,scope" });
     if (error) throw new Error(`quality_daily: ${error.message}`);
   }
-  if (!o.quiet) console.log(`${line}\n  検索の回 ${audits.length}・判定の行 ${nops.length}・${o.write ? `quality_daily に ${rows.length}行` : "書かない（--write で書く）"}`);
+  if (!o.quiet) console.log(`${line}\n  検索の回 ${audits.length}・判定の行 ${nops.length}・${o.write ? `quality_daily に ${rows.length}行${thin.length ? `・材料の足りない日 ${thin.map((r) => r.metric).join("・")}` : ""}` : "書かない（--write で書く）"}`);
   return { line, rows: o.write ? rows.length : 0 };
 }
 
