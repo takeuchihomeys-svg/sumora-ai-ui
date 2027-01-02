@@ -235,6 +235,8 @@ export const MISS_LAYER_OWNER_ITEMS: ReadonlyArray<{ key: string; item: number; 
   { key: "miss_layer/tree/木:delivered", item: 2289, note: "本番の外れ 9番・木×届く（01/02）" },
   { key: "miss_layer/unknown", item: 2290, note: "試験の分からない 20番（01/02）" },
   { key: "miss_layer/thinking/now_fulfillable:used", item: 2291, note: "試験の外れ 12番・考え方・今果たせる約束×使う（01/02）" },
+  // 2027-01-02 作業員W1（#2289 の (a)・統括役の問3）: 一手が合った事実だけの外れを 出口・書き手 に付けた後、本番の一番多い型になった（01/01 の日 4番）。持ち主は統括役（#2301）
+  { key: "miss_layer/exit_writer/書き手:reflected", item: 2301, note: "本番の外れ 4番・出口・書き手×反映（一手は合って事実の書き方だけ違う・01/02）" },
 ];
 /** 表の行の id（audit-miss-layer が台帳を読む時に題・葉の条件と一緒に id でも引く） */
 export const MISS_LAYER_OWNER_ITEM_IDS: ReadonlyArray<number> = [...new Set(MISS_LAYER_OWNER_ITEMS.map((x) => x.item))];
