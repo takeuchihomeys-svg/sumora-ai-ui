@@ -25,6 +25,14 @@ export const REALMISS_PARTIAL_WINDOW = 7;
 export const REALMISS_SCENES_TOP = 3;
 /** 2026-12-30 W2（台帳 #1649・統括役 12/30 16時台「数える問題が10問未満の晩は黄にする」）: 竹内さんの基準で比べた問題がこれより少ない晩は黄（数える問題が少ない） */
 export const REALMISS_STD_MIN = 10;
+/**
+ * 2027-01-02 統括役（台帳 #2296・KB a8d62af4・竹内さん 01/02 11時台「こんなに消えてしまう原因とかもさ、ちゃんと考えて、ちゃんともう土台強化してさ、切れることないようにするのが理想やね」）:
+ *   比べられた割合の線。竹内さんの基準を数えた晩は「数える問題（owner＋none）のうち比べた」・数えない晩は「全部の問題のうち比べた」。
+ *   今までは両脚がそろえば材料・段・網で比べられなくても緑だった（12/30 は 80問中 36問が比べられず、竹内さんの基準では 23/50＝46% でも緑）＝消えた問が朝に見えなかった。
+ *   RED より下は赤（消えた・壊れたに数える）・MIN より下は黄（一部落ちの7晩の3回に入る）
+ */
+export const REALMISS_CMP_SHARE_MIN = 0.8;
+export const REALMISS_CMP_SHARE_RED = 0.5;
 /** 2026-12-30 W2（#1649・統括役 12/30 16時台「同じ守りで参考の悪化が3晩続いたら、作り直しの先頭に上げる」）: 続けて見る晩の数 */
 export const REALMISS_REBUILD_NIGHTS = 3;
 /** 作り直しの先頭の名簿（exam-cache/realmiss-night/ の中・晩の控えと同じ所・作り直しの係が先に読む） */
@@ -70,7 +78,40 @@ export type RealmissNightRecord = {
   std?: NightStd;
   /** 2027-01-01 W2（#2225）: 回す外れの数と一回り（組み方に missRot がある晩だけ・前の版の晩には無い） */
   missRot?: NightMissRot;
+  /** 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数（比べの口の realmiss-compare.uncomparableOf から・この版の前の晩には無い） */
+  lost?: NightLost;
 };
+/**
+ * 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数。mat＝材料の欠け（鍵が要る読みの控えが無い・#1698）・net＝審査の事情の網（#2122）・
+ *   stage＝段の違い（片方は下書きなし・わざと比べない）・noResult＝片方の組に結果の行が無い（残高 #2199・上限 #1918・列から外す #1707）・noCount＝数えられる回が無い
+ */
+export type NightLost = { mat: number; net: number; stage: number; noResult: number; noCount: number };
+/** 2027-01-02 統括役（#2296）: 比べの口の Uncomparable（realmiss-compare）から控えの数（純関数・形の違う物は null） */
+export function nightLostOf(u: { mat?: { main?: unknown; on?: unknown; both?: unknown } | null; net?: { main?: unknown; on?: unknown; both?: unknown } | null; stage?: unknown; noResult?: { either?: unknown } | null; noCount?: unknown } | null | undefined): NightLost | null {
+  if (!u || typeof u !== "object") return null;
+  const n = (x: unknown) => (fin(x) && x > 0 ? x : 0);
+  const tri = (o: { main?: unknown; on?: unknown; both?: unknown } | null | undefined) => (o ? n(o.main) + n(o.on) + n(o.both) : 0);
+  return { mat: tri(u.mat), net: tri(u.net), stage: n(u.stage), noResult: n(u.noResult?.either), noCount: n(u.noCount) };
+}
+const LOST_JA: ReadonlyArray<[keyof NightLost, string]> = [["mat", "材料の欠け"], ["noResult", "結果が無い"], ["noCount", "数えられる回が無い"], ["net", "審査の事情の網"], ["stage", "段の違い"]];
+/** 2027-01-02 統括役（#2296）: 消えた訳の字（多い順・0 は出さない・控えに lost の無い晩は空） */
+export function nightLostText(l: NightLost | null | undefined): string {
+  if (!l) return "";
+  const xs = LOST_JA.map(([k, ja]) => [ja, l[k]] as const).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+  return xs.length ? xs.map(([ja, c]) => `${ja} ${c}`).join("・") : "";
+}
+/**
+ * 2027-01-02 統括役（#2296）: 比べられた割合（純関数）。竹内さんの基準を数えた晩は数える問題（owner＋none）の中で・ほかは全部の問題の中で。分母 0 は null
+ */
+export function comparedShareOf(rec: Pick<RealmissNightRecord, "total" | "compared" | "std">): { num: number; den: number; share: number; basis: "竹内さんの基準" | "全部" } | null {
+  const std = rec.std && rec.std.on && rec.std.readable ? rec.std : null;
+  const num = std ? std.compared : rec.compared;
+  const den = std ? std.owner + std.none : rec.total;
+  if (!fin(num) || !fin(den) || den <= 0) return null;
+  return { num, den, share: Math.min(1, Math.max(0, num / den)), basis: std ? "竹内さんの基準" : "全部" };
+}
+/** 割合の字（例「比べられた割合 46%（23/50・竹内さんの基準）」） */
+export const comparedShareText = (s: NonNullable<ReturnType<typeof comparedShareOf>>): string => `比べられた割合 ${Math.round(s.share * 100)}%（${s.num}/${s.den}・${s.basis}）`;
 
 const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const r4 = (x: number) => Math.round(x * 10000) / 10000;
@@ -129,6 +170,8 @@ export function realmissNightRecordOf(o: {
   std?: NightStd | null;
   /** 2027-01-01 W2（#2225）: 組み方の回す外れ（nightMissRotOf・無ければ書かない） */
   missRot?: NightMissRot | null;
+  /** 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数（nightLostOf・無ければ書かない） */
+  lost?: NightLost | null;
 }): RealmissNightRecord {
   const seen = new Set<string>();
   const rows = o.rows.filter((r) => !!r?.id && !seen.has(r.id) && !!seen.add(r.id));
@@ -146,6 +189,7 @@ export function realmissNightRecordOf(o: {
     parts, ...(o.unreadable ? { unreadable: o.unreadable } : {}),
     ...(o.std && !o.unreadable ? { std: o.std } : {}),
     ...(o.missRot ? { missRot: { ...o.missRot } } : {}),
+    ...(o.lost && !o.unreadable ? { lost: { ...o.lost } } : {}),
   };
 }
 /** 2027-01-01 W2（#2225）: 組み方の missRot から晩の控えの数（純関数・missRot の無い前の版の組み方・形の違う物は null） */
@@ -187,7 +231,8 @@ export function stdText(s: NightStd | null | undefined): string {
   return `・竹内さんの基準 比べた ${s.compared}（参考 ${s.ref}・参考の悪化 ${s.refWorse.length}）${s.refInJudge ? `・⚠ 判定の悪化に参考 ${s.refInJudge}` : ""}`;
 }
 
-export type NightRecState = "zero" | "partial" | "thin" | "flowed" | "unreadable";
+/** 2027-01-02 統括役（#2296）: lost＝比べられた割合が REALMISS_CMP_SHARE_RED より下（赤・壊れたに数える）・short＝REALMISS_CMP_SHARE_MIN より下（黄・一部落ちの7晩の3回に入る） */
+export type NightRecState = "zero" | "lost" | "partial" | "short" | "thin" | "flowed" | "unreadable";
 /** 晩の控えの状態（純関数）。控えが無い・読めない＝unreadable／比べた 0＝zero（赤）／両脚がそろわない問題がある＝partial（黄）／
  *  竹内さんの基準で比べた問題が REALMISS_STD_MIN より少ない＝thin（黄・#1649）／ほか＝flowed（緑・歯止めだけの終わりの番号 1 を含む）。一部落ちと数える問題の少なさが重なれば一部落ち（7晩の3回の数えに入る） */
 export function realmissNightStateOf(rec: RealmissNightRecord | null | undefined): { state: NightRecState; why: string; dropped: number } {
@@ -202,7 +247,15 @@ export function realmissNightStateOf(rec: RealmissNightRecord | null | undefined
       : rec.total > 0 && rec.notRun.on.length >= rec.total ? "全部 on の結果の行が無い" : rec.total > 0 && rec.notRun.main.length >= rec.total ? "main の結果の行が無い" : "両方に結果のある問題が無い";
     return { state: "zero", why: `${cmp}（${zw}${st ? `・${st}` : ""}）`, dropped };
   }
-  if (dropped > 0) return { state: "partial", why: `一部落ち（両脚がそろわない ${dropped}/${rec.total}＝${kindsText(rec.dropKinds)}・落ちた問題の場面 ${dropScenesText(rec.dropScenes, REALMISS_SCENES_TOP)}${st ? `・${st}` : ""}）・${cmp}${sd}`, dropped };
+  // 2027-01-02 統括役（#2296・KB a8d62af4）: 両脚がそろっても材料・段・網で比べられない問題は消えた問題＝割合で見る（12/30 の「両脚がそろえば緑」を改めた）。
+  //   割合が赤の線より下は、一部落ちより先に赤（落ちた場面の字も残す）・黄の線より下は、一部落ちが無ければ short（黄）
+  const sh = comparedShareOf(rec);
+  const lt = nightLostText(rec.lost);
+  const shareWhy = sh ? `${comparedShareText(sh)}${lt ? `・消えた訳 ${lt}` : ""}` : "";
+  const dropWhy = dropped > 0 ? `・両脚がそろわない ${dropped}/${rec.total}＝${kindsText(rec.dropKinds)}・落ちた問題の場面 ${dropScenesText(rec.dropScenes, REALMISS_SCENES_TOP)}` : "";
+  if (sh && sh.share < REALMISS_CMP_SHARE_RED) return { state: "lost", why: `消えた問題が多い（${shareWhy}・線 ${Math.round(REALMISS_CMP_SHARE_RED * 100)}% より下で赤${dropWhy}${st ? `・${st}` : ""}・#2296）・${cmp}${sd}`, dropped };
+  if (dropped > 0) return { state: "partial", why: `一部落ち（両脚がそろわない ${dropped}/${rec.total}＝${kindsText(rec.dropKinds)}・落ちた問題の場面 ${dropScenesText(rec.dropScenes, REALMISS_SCENES_TOP)}${st ? `・${st}` : ""}）${sh && sh.share < REALMISS_CMP_SHARE_MIN ? `・${shareWhy}（線 ${Math.round(REALMISS_CMP_SHARE_MIN * 100)}%・#2296）` : ""}・${cmp}${sd}`, dropped };
+  if (sh && sh.share < REALMISS_CMP_SHARE_MIN) return { state: "short", why: `比べられない問題が多い（${shareWhy}・線 ${Math.round(REALMISS_CMP_SHARE_MIN * 100)}% より下で黄${st ? `・${st}` : ""}・#2296）・${cmp}${sd}`, dropped: 0 };
   if (stdCounted(rec.std) && rec.std.compared < REALMISS_STD_MIN) return { state: "thin", why: `数える問題が少ない（竹内さんの基準で比べた ${rec.std.compared}問・線 ${REALMISS_STD_MIN}）・${cmp}${sd}`, dropped: 0 };
   const guardOnly = [...rec.parts.main, ...rec.parts.on].some((p) => p.stop === "guard");
   return { state: "flowed", why: `${cmp}${guardOnly ? "（歯止めだけの終わりの番号 1 は流れたに数える）" : ""}${sd}`, dropped: 0 };
@@ -283,7 +336,7 @@ export function writeRealmissNight(cacheRoot: string, rec: RealmissNightRecord):
 /** 控えの読む1行（比べの口と --night-backfill が出す） */
 export function realmissNightLine(rec: RealmissNightRecord): string {
   const s = realmissNightStateOf(rec);
-  const name = s.state === "zero" ? "赤（比べた 0）" : s.state === "partial" ? "黄（一部落ち）" : s.state === "thin" ? "黄（数える問題が少ない）" : s.state === "flowed" ? "緑（流れた）" : "読めない";
+  const name = s.state === "zero" ? "赤（比べた 0）" : s.state === "lost" ? "赤（消えた問題が多い）" : s.state === "short" ? "黄（比べられない問題が多い）" : s.state === "partial" ? "黄（一部落ち）" : s.state === "thin" ? "黄（数える問題が少ない）" : s.state === "flowed" ? "緑（流れた）" : "読めない";
   const rot = nightMissRotText(rec.missRot);
   return `${rec.key} ${rec.labels.main}×${rec.labels.on}: ${name}・${s.why}${fin(rec.mainMissPerProblemUsd) ? `・main の外れの1問 $${rec.mainMissPerProblemUsd.toFixed(3)}` : ""}${rot ? `・${rot}` : ""}`;
 }

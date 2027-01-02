@@ -2379,7 +2379,7 @@ export const IMPROVE_FLOW_BOTTLENECKS: ReadonlyArray<FlowRow> = [
     label: "毎晩の本物の外れの表（main・全部 on）が係の手で積まれ、前の晩は2組とも流れて比べが出来た",
     must: "前の晩の rt-main-MMDD・rt-on-MMDD の2組が流れ、晩の控え（exam-cache/realmiss-night/<晩>.json）で両脚がそろった問題の比べた が 0 でない・一部落ち（両脚がそろわない問題がある晩）は7晩で3回未満（控えの無い晩は2つとも終わりの番号 0・比べが空でない。積まない晩は係の印に関所の訳がある）",
     owner: "作業員W2",
-    next: "積まれなかった: 係の印 exam-cache/realmiss-auto/<晩>.json の訳（関所で止めた＝測れない問題が線より下〔<晩>-gate.json〕・積めなかった＝--add の断り〔<晩>-gate.out.txt〕・印が無い＝係が窓 22時〜翌2時に回らなかった）。壊れた: exam-queue/results/rt-*-MMDD.out.log と朝の『比べられない』の行。一部落ち・比べた 0: 晩の控え exam-cache/realmiss-night/<晩>.json の落ちた問題の場面ごとの数と回の止まり（上限・通信の落ち）・main の外れの1問の額（見込みの単価とのずれ）。読めない: 比べの行が rt-on-MMDD.out.log に無い（比べを別の時に回した）。止めている: EXAM_REALMISS_AUTO を戻す",
+    next: "積まれなかった: 係の印 exam-cache/realmiss-auto/<晩>.json の訳（関所で止めた＝測れない問題が線より下〔<晩>-gate.json〕・積めなかった＝--add の断り〔<晩>-gate.out.txt〕・印が無い＝係が窓 22時〜翌2時に回らなかった）。壊れた: exam-queue/results/rt-*-MMDD.out.log と朝の『比べられない』の行。一部落ち・比べた 0: 晩の控え exam-cache/realmiss-night/<晩>.json の落ちた問題の場面ごとの数と回の止まり（上限・通信の落ち）・main の外れの1問の額（見込みの単価とのずれ）。読めない: 比べの行が rt-on-MMDD.out.log に無い（比べを別の時に回した）。止めている: EXAM_REALMISS_AUTO を戻す。消えた問題が多い（赤・比べられた割合 50% 未満）・比べられない問題が多い（黄・80% 未満）: 晩の控えの lost の一番多い訳の行へ（材料の欠け #1698・審査の事情の網 #2122・結果が無い／数えられる回が無い＝残高 #2199・上限 #1918・列から外す #1707・段の違いはわざと比べない）。消えた問題は次の晩に先に測り直す（#2296・KB a8d62af4）",
     kb: ["dcf0dfa4", "a42e7458"],
     ledgerItem: 1707,
     judge: (f) => realmissFlowVerdict(f.realmissNights, f.nowMs),

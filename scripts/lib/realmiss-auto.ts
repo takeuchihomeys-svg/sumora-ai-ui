@@ -339,6 +339,9 @@ export function nightRunState(r: NightRun, nowMs: number): { state: NightState; 
     const s = realmissNightStateOf(rec);
     const lb = `main ${r.main.label}・全部 on ${r.on.label}`;
     if (s.state === "zero") return { state: "broken", why: `${lb}・${s.why}` };
+    // 2027-01-02 統括役（#2296・KB a8d62af4）: 比べられた割合が赤の線より下＝消えた問題が多い＝壊れた（赤）・黄の線より下＝一部落ちと同じ黄（7晩の3回に入る）
+    if (s.state === "lost") return { state: "broken", why: `${lb}・${s.why}` };
+    if (s.state === "short") return { state: "partial", why: `${lb}・${s.why}` };
     if (s.state === "partial") return { state: "partial", why: `${lb}・${s.why}` };
     if (s.state === "thin") return { state: "thin", why: `${lb}・${s.why}` };
     if (s.state === "unreadable") return { state: "unreadable", why: `${lb}・${s.why}` };

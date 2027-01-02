@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   dropScenesText, hasCompareLine, missCostText, nightKeyOfLabel, nightMissRotOf, nightMissRotText, nightPartRecOf, partMarksOfLog, partStopOf, planNightOf, readRealmissNight, realmissNightFile, realmissNightLine,
   realmissNightRecordOf, realmissNightStateOf, stopsText, writeRealmissNight, REALMISS_PARTIAL_RED, REALMISS_PARTIAL_WINDOW,
+  comparedShareOf, nightLostOf, nightLostText, REALMISS_CMP_SHARE_MIN, REALMISS_CMP_SHARE_RED,
   type NightRowIn, type PartRunLite, type RealmissNightRecord,
 } from "../realmiss-night";
 
@@ -128,9 +129,13 @@ t("状態: 控えが無い・読めない・比べた 0（全部 on の結果が
   assert.match(realmissNightStateOf(mk({ rows: [R("q1", "miss", "s", true, false), R("q2", "miss", "s", false, true)] })).why, /両方に結果のある問題が無い/);
   assert.equal(realmissNightStateOf(mk({ rows: [] })).state, "zero", "問題 0 も比べた 0");
   assert.equal(realmissNightStateOf(mk({ rows: [R("q1", "miss", "s", true, true), R("q2", "miss", "s", true, false)] })).state, "partial", "1問だけ落ちても一部落ち");
+  // 2027-01-02 統括役（#2296・KB a8d62af4）: 前は「両脚がそろえば使えない問題があっても流れた」（材料の欠けは朝の比べの数の行だけ）。今は比べられた割合で見る
   const full = realmissNightStateOf(mk({ rows: [R("q1", "miss", "s", true, true), R("q2", "miss", "s", true, true, false)] }));
-  assert.equal(full.state, "flowed", "両脚がそろえば使えない問題があっても流れた（材料の欠けは朝の比べの数の行）");
-  assert.equal(full.why, "比べた 1/2（歯止めだけの終わりの番号 1 は流れたに数える）");
+  assert.equal(full.state, "short", "両脚がそろっても比べに使えない問題が多ければ黄（消えた問題を朝に出す）");
+  assert.match(full.why, /^比べられない問題が多い（比べられた割合 50%（1\/2・全部）・線 80% より下で黄・.*#2296）・比べた 1\/2$/);
+  const four = realmissNightStateOf(mk({ rows: [...["q1", "q2", "q3", "q4"].map((id) => R(id, "miss", "s", true, true)), R("q5", "miss", "s", true, true, false)] }));
+  assert.equal(four.state, "flowed", "4/5＝80% は線ちょうど＝流れた");
+  assert.equal(four.why, "比べた 4/5（歯止めだけの終わりの番号 1 は流れたに数える）");
   const zeroCodes = realmissNightStateOf(mk({ rows: [R("q1", "miss", "s", true, true)], parts: { main: [P("m", "rt-main-1228-m", { exit: 0 })], on: [P("m", "rt-on-1228-m", { exit: 0 })] } }));
   assert.equal(zeroCodes.why, "比べた 1/1", "歯止めの無い晩は注を付けない");
   const capOnly = realmissNightStateOf(mk({ rows: [R("q1", "miss", "s", true, true)], parts: { main: [P("m", "rt-main-1228-m", { exit: 0 })], on: [P("m", "rt-on-1228-m", { completed: false, exit: 1, spentUsd: 3, capUsd: 3 })] } }));
@@ -176,7 +181,9 @@ t("置き場: 書いて読む・形が違う／鍵が違う／壊れたファイ
 
 t("読む1行: 状態の名・訳・main の外れの1問の額", () => {
   assert.equal(realmissNightLine(mk({ rows: [R("q1", "miss", "s", true, true)], parts: { main: [P("m", "rt-main-1228-m", { exit: 0, spentUsd: 2.138, done: 51 })], on: [] } })), "2026-12-28 rt-main-1228×rt-on-1228: 緑（流れた）・比べた 1/1・main の外れの1問 $0.042");
-  assert.match(realmissNightLine(rec28), /^2026-12-28 rt-main-1228×rt-on-1228: 黄（一部落ち）・一部落ち（/);
+  // 2027-01-02 統括役（#2296）: rec28 は比べた 3/10＝30%＝赤の線より下（前は黄の一部落ち）。一部落ちの字は割合が黄の線より上の晩で見る
+  assert.match(realmissNightLine(rec28), /^2026-12-28 rt-main-1228×rt-on-1228: 赤（消えた問題が多い）・消えた問題が多い（比べられた割合 30%（3\/10・全部）・線 50% より下で赤・両脚がそろわない 6\/10＝/);
+  assert.match(realmissNightLine(mk({ rows: [...Array.from({ length: 9 }, (_, i) => R(`q${i}`, "miss", "s", true, true)), R("g1", "guard", "s", false, true)] })), /^2026-12-28 rt-main-1228×rt-on-1228: 黄（一部落ち）・一部落ち（/);
   assert.match(realmissNightLine(mk({ rows: [] })), /: 赤（比べた 0）・/);
   assert.match(realmissNightLine(mk({ unreadable: "x" })), /: 読めない・x・main の外れの1問/);
   assert.equal(dropScenesText({}), "なし");
@@ -191,7 +198,7 @@ t("表の台本のつなぎ（文言でなく置き所）: 比べの2つの口�
   assert.match(early, /if \(opts\.morning\) \{ const mn0 = [^\n]*writeNightRecord\(mainLabel, onLabel, rowsWithoutCompare\(mn0, /, "早い戻りの前に控えを書く（12/29 の全部 on 0行＝比べた 0）");
   const late = cap.slice(cap.indexOf("const rep = compareGroups("));
   // 2026-12-30 W2（#1649）: 比べの後の口は竹内さんの基準の数（nstd）も渡す
-  assert.match(late, /const nightRec = opts\.morning \? writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd\) : null;/, "比べの後に比べの1問ごとで書く");
+  assert.match(late, /const nightRec = opts\.morning \? writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd, lostRec\) : null;/, "比べの後に比べの1問ごとで書く");
   assert.equal((cap.match(/writeNightRecord\(/g) ?? []).length, 2, "比べの口は2つだけ");
   assert.equal((src.match(/writeNightRecord\(/g) ?? []).length, 3, "定義と2つの口だけ（ほかで書かない）");
   assert.match(src, /compareAndPrint\(m, o, onlyIds\(\), \{ morning: !onlyIds\(\), recordFrom: "compare" \}\)/, "--compare の比べは compare の印・一部の比べは書かない");
@@ -224,6 +231,73 @@ t("回す外れ: 組み方の missRot から数だけ（次の晩へは数・id 
   assert.ok(!realmissNightLine(rec28).includes("外れの一回り"));
   const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8");
   assert.ok(/missRot: nightMissRotOf\(/.test(run), "比べの口が組み方の missRot を控えに渡す");
+});
+
+// ── 2027-01-02 統括役（#2296・KB a8d62af4・竹内さん 01/02 11時台「こんなに消えてしまう原因とかもさ…切れることないようにするのが理想やね」）:
+//   比べられた割合（竹内さんの基準を数えた晩はその中で）・赤の線 50%・黄の線 80%・消えた訳ごとの数（比べの口の uncomparableOf → 控えの lost）
+const std = (compared: number, owner: number, none = 0) => ({ on: true, readable: true, labelsAt: null, owner, ref: 30, none, compared, judgeWorse: [], refWorse: [], refGuardWorse: [], refInJudge: 0 });
+const allBoth = (n: number, usable: number) => Array.from({ length: n }, (_, i) => R(`p${i}`, "miss", "返信:質問", true, true, i < usable));
+t("割合: 竹内さんの基準の晩はその中で（owner＋none）・ほかは全部・分母 0 は null・線の数", () => {
+  assert.equal(REALMISS_CMP_SHARE_MIN, 0.8); assert.equal(REALMISS_CMP_SHARE_RED, 0.5);
+  assert.deepEqual(comparedShareOf({ total: 80, compared: 44, std: std(23, 50) }), { num: 23, den: 50, share: 0.46, basis: "竹内さんの基準" }, "12/30 の実物");
+  assert.deepEqual(comparedShareOf({ total: 80, compared: 44, std: undefined }), { num: 44, den: 80, share: 0.55, basis: "全部" }, "std の無い晩");
+  assert.equal(comparedShareOf({ total: 80, compared: 44, std: { ...std(23, 50), on: false } })?.basis, "全部", "止めた晩は全部で");
+  assert.equal(comparedShareOf({ total: 80, compared: 44, std: { ...std(23, 50), readable: false } })?.basis, "全部", "札が読めない晩は全部で");
+  assert.equal(comparedShareOf({ total: 80, compared: 44, std: std(10, 8, 2) })?.share, 1, "none も数える問題に入る");
+  assert.equal(comparedShareOf({ total: 0, compared: 0, std: undefined }), null);
+  assert.equal(comparedShareOf({ total: 10, compared: 3, std: std(0, 0) }), null, "数える問題 0＝割合なし");
+});
+t("消えた訳: uncomparableOf の形から数える・0 は出さない・多い順・形の違う物は null／0", () => {
+  const u31 = { mat: { main: 1, on: 0, both: 0 }, stage: 0, noResult: { either: 1, main: 1, on: 0 }, noCount: 71, net: { main: 0, on: 4, both: 1 } };
+  assert.deepEqual(nightLostOf(u31), { mat: 1, net: 5, stage: 0, noResult: 1, noCount: 71 }, "12/31 の実物（残高切れ）");
+  assert.equal(nightLostText(nightLostOf(u31)), "数えられる回が無い 71・審査の事情の網 5・材料の欠け 1・結果が無い 1");
+  assert.equal(nightLostOf(null), null); assert.equal(nightLostText(null), "");
+  assert.deepEqual(nightLostOf({ mat: null, net: undefined, stage: "3" as unknown, noCount: -2 }), { mat: 0, net: 0, stage: 0, noResult: 0, noCount: 0 }, "数でない・負は 0");
+  assert.equal(nightLostText({ mat: 0, net: 0, stage: 0, noResult: 0, noCount: 0 }), "");
+});
+t("状態: 赤の線より下は lost（一部落ちより先・落ちた場面も残す）・黄の線より下は short・線ちょうどは流れた・比べた 0 は zero のまま", () => {
+  const lost = { mat: 27, net: 6, stage: 3, noResult: 0, noCount: 0 };
+  const r30 = mk({ rows: allBoth(80, 44), std: std(23, 50), lost });
+  assert.deepEqual(r30.lost, lost, "控えに残る");
+  const s30 = realmissNightStateOf(r30);
+  assert.equal(s30.state, "lost", "12/30 の形（竹内さんの基準 23/50＝46%）は赤");
+  assert.match(s30.why, /^消えた問題が多い（比べられた割合 46%（23\/50・竹内さんの基準）・消えた訳 材料の欠け 27・審査の事情の網 6・段の違い 3・線 50% より下で赤・/);
+  assert.match(s30.why, /#2296）・比べた 44\/80・竹内さんの基準 比べた 23/);
+  assert.match(realmissNightLine(r30), /: 赤（消えた問題が多い）・/);
+  const sh = realmissNightStateOf(mk({ rows: allBoth(10, 7) }));
+  assert.equal(sh.state, "short"); assert.match(realmissNightLine(mk({ rows: allBoth(10, 7) })), /: 黄（比べられない問題が多い）・比べられない問題が多い（比べられた割合 70%（7\/10・全部）・線 80% より下で黄/);
+  assert.equal(realmissNightStateOf(mk({ rows: allBoth(10, 8) })).state, "flowed", "80% ちょうど");
+  assert.equal(realmissNightStateOf(mk({ rows: allBoth(10, 5) })).state, "short", "50% ちょうどは赤でなく黄");
+  assert.equal(realmissNightStateOf(mk({ rows: allBoth(10, 4) })).state, "lost", "40% は赤");
+  assert.equal(realmissNightStateOf(mk({ rows: allBoth(10, 0) })).state, "zero", "比べた 0 は今まで通り zero");
+  // 一部落ち（片方だけの問題）があっても割合が赤の線より下なら赤・落ちた場面は残す
+  const mixed = realmissNightStateOf(mk({ rows: [...allBoth(3, 3), R("g1", "guard", "AIX:property_send", false, true), R("g2", "guard", "AIX:property_send", false, true), R("g3", "guard", "AIX:property_send", false, false), R("g4", "guard", "AIX:property_send", true, false)] }));
+  assert.equal(mixed.state, "lost");
+  assert.match(mixed.why, /・両脚がそろわない 4\/7＝守り 4・落ちた問題の場面 AIX:property_send 4/);
+  // 一部落ちで割合が黄の線より上なら今まで通り一部落ち（7晩の3回）
+  assert.equal(realmissNightStateOf(mk({ rows: [...allBoth(9, 9), R("g1", "guard", "AIX:property_send", false, true)] })).state, "partial");
+  // 一部落ちで割合が黄の線より下（50〜80%）なら、一部落ちの字に割合と消えた訳も出す（12/28 の形 50/94＝53%）
+  const p53 = realmissNightStateOf(mk({ rows: [...allBoth(6, 6), R("g1", "guard", "AIX:property_send", false, true), R("g2", "guard", "AIX:property_send", false, true), R("g3", "guard", "AIX:property_send", false, true), R("g4", "guard", "AIX:property_send", false, true)], lost: { mat: 0, net: 0, stage: 0, noResult: 4, noCount: 0 } }));
+  assert.equal(p53.state, "partial");
+  assert.match(p53.why, /）・比べられた割合 60%（6\/10・全部）・消えた訳 結果が無い 4（線 80%・#2296）・比べた 6\/10$/);
+  // 竹内さんの基準の晩は、全部では 100% でも基準の中で少なければ赤（基準の問題が判定の元）
+  assert.equal(realmissNightStateOf(mk({ rows: allBoth(20, 20), std: std(10, 25) })).state, "lost", "基準 10/25＝40%");
+  assert.equal(realmissNightStateOf(mk({ rows: allBoth(20, 20), std: std(10, 10) })).state, "flowed");
+});
+t("自己点検（壊す試し）: 割合を見ない形・lost を控えに残さない形は止まる／比べの口が lost を渡す", () => {
+  // 割合を見なければ 12/30 の形は緑になる＝今の口がそれを赤にしている事を、割合の関数を外した時の状態と比べて確かめる
+  const r = mk({ rows: allBoth(80, 44), std: std(23, 50) });
+  const noShare = realmissNightStateOf({ ...r, std: undefined, total: 0 });
+  assert.notEqual(noShare.state, "lost", "割合が出せない時は割合の線を当てない（分母 0）");
+  assert.equal(realmissNightStateOf(r).state, "lost");
+  assert.ok(!("lost" in mk({ rows: allBoth(2, 2) })), "渡さない晩（前の版）は鍵を作らない");
+  assert.ok(!("lost" in mk({ rows: allBoth(2, 2), lost: { mat: 1, net: 0, stage: 0, noResult: 0, noCount: 0 }, unreadable: "x" })), "読めない晩は書かない");
+  const run = readFileSync(join(__dirname, "..", "..", "realmiss-table-run.ts"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(/lostRec = nightLostOf\(uncomparableOf\(rep\)\)/.test(run), "比べの口が uncomparableOf から lost を作る");
+  assert.ok(/writeNightRecord\(mainLabel, onLabel, nightRowsOfPairs\(rep\.pairs\), mn, on2, opts\.recordFrom, nstd, lostRec\)/.test(run), "控えを書く口に渡す");
+  assert.ok(/\n      lost, \/\/ /.test(run), "realmissNightRecordOf に渡す");
+  const auto = readFileSync(join(__dirname, "..", "realmiss-auto.ts"), "utf8");
+  assert.ok(auto.includes('if (s.state === "lost") return { state: "broken"') && auto.includes('if (s.state === "short") return { state: "partial"'), "晩の判定が lost を赤・short を黄にする");
 });
 
 console.log(`realmiss-night ok ${ok}`);

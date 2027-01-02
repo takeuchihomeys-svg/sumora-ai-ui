@@ -46,7 +46,7 @@ import { stageText } from "../app/lib/rollout";
 import { SWITCH_PREREQ } from "./lib/exam-env-check"; // 2027-01-02 作業員W1（#2267）: 組の中で効かない子の印（前提の表は1つ）
 import { onSwitchesInDir, stagedAllNames } from "./lib/switch-mark-coverage"; // 既定 on の読みの正本
 import { buildNightFromResults, nightEffectLine, writeNightEffect } from "./lib/switch-effect-files"; // 2026-12-25 作業員W2（#1704）
-import { hasCompareLine, nightKeyOfLabel, nightMissRotOf, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
+import { hasCompareLine, nightKeyOfLabel, nightLostOf, nightMissRotOf, partMarksOfLog, planNightOf, readRealmissNight, realmissNightLine, realmissNightRecordOf, rebuildFirstLine, rebuildFirstOf, REALMISS_REBUILD_NIGHTS, stdCounted, writeRealmissNight, writeRebuildFirst, type NightRowIn, type NightStd, type RealmissNightRecord } from "./lib/realmiss-night"; // 2026-12-30 W2（#1918 (c)・#1649）
 
 const args = process.argv.slice(2);
 const arg = (k: string, d = "") => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -673,7 +673,8 @@ function rowsWithoutCompare(mn: RunNote | null, got: { main: ReadonlySet<string>
  * 2026-12-30 W2（#1918 (c)・統括役 12/30 13時台）: 晩ごとの控え（exam-cache/realmiss-night/<晩>.json）を書く。表の全部を比べた時だけ（--only の一部・半分ずつは書かない）。
  *   晩は main の控えの組み方のファイルの名前・無ければ組の名前の月日。比べたは両脚がそろい比べに使えた問題だけ（realmiss-night.realmissNightRecordOf）。書けなくても比べは止めない
  */
-function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[], mn: RunNote | null, on2: RunNote | null, from: "run" | "compare" = "run", std: NightStd | null = null): RealmissNightRecord | null {
+// 2027-01-02 統括役（#2296・KB a8d62af4）: lost＝比べられなかった問題の訳ごとの数（比べの口の uncomparableOf）を控えに残す＝朝の見張りが晩ごとに消えた訳を読む
+function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[], mn: RunNote | null, on2: RunNote | null, from: "run" | "compare" = "run", std: NightStd | null = null, lost: ReturnType<typeof nightLostOf> = null): RealmissNightRecord | null {
   try {
     const key = planNightOf(mn?.plan) ?? nightKeyOfLabel(mainLabel, nightDay());
     if (!key) { console.log(`  （晩の控えを書けない: 晩が分からない ${mainLabel}）`); return null; }
@@ -683,6 +684,7 @@ function writeNightRecord(mainLabel: string, onLabel: string, rows: NightRowIn[]
       parts: { main: mn?.parts ?? [], on: on2?.parts ?? [] },
       marksOf: (g, label) => { const t = logs[g]; return t ? partMarksOfLog(t, label) : null; },
       doneOf: (label) => partDoneCount(label), unitBrainUsd: PLAN_UNIT.brain, std,
+      lost, // 2027-01-02 統括役（#2296）: 比べられなかった問題の訳ごとの数
       // 2027-01-01 W2（#2225）: 組み方の回す外れと一回り（流れの点検の1行に出す・前の版の組み方は無い）
       missRot: nightMissRotOf((mn?.plan ? readJson<PlanFile>(mn.plan) : null)?.missRot),
     });
@@ -806,7 +808,9 @@ function compareAndPrint(mainLabel: string, onLabel: string, only?: Set<string> 
   //   scripts/lib/morning-cache-lines.ts が読む）。表の全部を比べた時だけ（--only の一部・半分ずつは書かない＝夜の1行を一部の比べで上書きしない）
   // 2026-12-30 W2（#1918 (c)）: 晩ごとの控え（比べの1問ごとに両脚の結果の行の有る無し・比べに使えたか）
   // 2026-12-30 W2（#1649）: 控えに竹内さんの基準の数（std）・同じ守りで参考の悪化が3晩続いた問題を作り直しの先頭へ
-  const nightRec = opts.morning ? writeNightRecord(mainLabel, onLabel, nightRowsOfPairs(rep.pairs), mn, on2, opts.recordFrom, nstd) : null;
+  let lostRec: ReturnType<typeof nightLostOf> = null;
+  try { lostRec = nightLostOf(uncomparableOf(rep)); } catch { /* 数えられない＝控えに書かない（前の版と同じ） */ }
+  const nightRec = opts.morning ? writeNightRecord(mainLabel, onLabel, nightRowsOfPairs(rep.pairs), mn, on2, opts.recordFrom, nstd, lostRec) : null;
   const rebuildFirst = nightRec ? rebuildFirstAfter(nightRec) : null;
   if (opts.morning) {
     try {
