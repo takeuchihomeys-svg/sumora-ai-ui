@@ -7,7 +7,7 @@ import { loadRagRows } from "@/app/lib/design-knowledge-rag-server";
 import { hybridRank, rowInScene, sceneQuery, KB_SCENES, type KbScene, type RagRow } from "@/app/lib/design-knowledge-rag";
 import { priorityKbP1On, type PulledKbRow } from "@/app/lib/brain-priority";
 // 2026-12-01 作業員L（#902・BRAIN_PRIORITY_KB_SITUATION・段階で読む・既定 off）: P1 の決定を「状況」で引く（作業場所 brain-kb-situation の fb8918612 から作り直し）
-import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, childBodyOf, type KbSituation, type MatchOpts, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
+import { priorityKbSituationOn, turnSituationOf, matchKbSituations, factTopicsOf, refineKbSituation, childBodyOf, type KbSituation, inheritSituations, type KbLineage, type MatchOpts, type TurnFacts, type TurnSituation } from "@/app/lib/brain-kb-situation";
 import kbSituationsJson from "@/app/lib/kb-situations.json";
 // 2026-12-23 作業員W1（台帳 #818・R2・BRAIN_KB_SIT_CONTEXT 既定 off）: 一手を決める中身の決め・前のこちらの通の条件・前のこちらの通で確かめた決めを先に
 import { kbSitContextOn, contextQualifiersOf, refineForContext, preferContextMatches } from "@/app/lib/kb-situation-context";
@@ -21,7 +21,7 @@ const KB_SITUATIONS: ReadonlyMap<string, KbSituation> = new Map(((kbSituationsJs
 export const PULL_P1_SIT_K = 3;
 
 const TTL_MS = 30 * 60 * 1000;
-let cache: { at: number; rows: RagRow[]; p0Only: boolean; sit?: boolean } | null = null;
+let cache: { at: number; rows: RagRow[]; p0Only: boolean; sit?: boolean; sits?: ReadonlyMap<string, KbSituation> } | null = null;
 /**
  * 2026-11-10 作業員8（brain_weaknesses latency:priority-pulled-kb-timeout）: 本番7日のブレイン 470番のうち、この引きに 2〜10秒が 210番・10秒超 5番・
  *   50秒の時間切れ 1番（fff5b6a3 11/09・その間に画面の起動でブレインがもう一度回った）。原因は控え（30分・インスタンスごと）が無い度に
@@ -49,19 +49,32 @@ export function chunkIds(ids: readonly string[], size = SIT_ID_CHUNK): string[][
   return out;
 }
 /** 2026-12-01（#902）: 状況で引く時は、P0 に加えて状況の付いた P1 の行だけを id で読む（全行は読まない＝速さの決め BRAIN_PRIORITY_KB_P0_ONLY を崩さない） */
-async function loadSitRows(sb: SupabaseClient): Promise<RagRow[]> {
-  const ids = [...KB_SITUATIONS.keys()];
-  const parts = await Promise.all(chunkIds(ids).map((part) => sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority").eq("is_current", true).in("id", part)));
-  const bad = parts.find((p) => p.error);
-  if (bad?.error) throw new Error(`system_design_thinking(状況): ${bad.error.message}`);
-  return parts.flatMap((p) => (p.data ?? []) as unknown as RagRow[]);
+async function loadSitRows(sb: SupabaseClient): Promise<{ rows: RagRow[]; sits: ReadonlyMap<string, KbSituation> }> {
+  type Row = RagRow & KbLineage;
+  const readIds = async (ids: readonly string[]): Promise<Row[]> => {
+    const parts = await Promise.all(chunkIds(ids).map((part) => sb.from("system_design_thinking").select("id, title, insight, tags, is_current, created_at, priority, superseded_by").in("id", part)));
+    const bad = parts.find((p) => p.error);
+    if (bad?.error) throw new Error(`system_design_thinking(状況): ${bad.error.message}`);
+    return parts.flatMap((p) => (p.data ?? []) as unknown as Row[]);
+  };
+  // 2027-01-02 統括役（#2304）: 退役した札の行の後継ぎ（superseded_by）もたどって読み、札を引き継ぐ（inheritSituations）。後継ぎの後継ぎも4段まで
+  const all = new Map((await readIds([...KB_SITUATIONS.keys()])).map((r) => [r.id, r]));
+  for (let hop = 0; hop < 4; hop++) {
+    const next = [...new Set([...all.values()].filter((r) => !r.is_current && r.superseded_by && !all.has(r.superseded_by)).map((r) => r.superseded_by as string))];
+    if (!next.length) break;
+    const got = await readIds(next); if (!got.length) break;
+    for (const r of got) all.set(r.id, r);
+  }
+  const rows = [...all.values()], heirs = inheritSituations(KB_SITUATIONS, rows);
+  return { rows: rows.filter((r) => r.is_current), sits: heirs.size ? new Map([...KB_SITUATIONS, ...heirs]) : KB_SITUATIONS };
 }
 async function rowsOf(sb: SupabaseClient, sit = false): Promise<RagRow[]> {
   const p0Only = priorityKbP0OnlyRead({ p1On: priorityKbP1On() });
   if (cache && cache.p0Only === p0Only && !!cache.sit === sit && Date.now() - cache.at < TTL_MS) return cache.rows;
   const base = p0Only ? await loadP0Rows(sb) : await loadRagRows(sb);
-  const rows = sit && p0Only ? [...base, ...(await loadSitRows(sb)).filter((r) => !base.some((b) => b.id === r.id))] : base;
-  cache = { at: Date.now(), rows, p0Only, sit };
+  const got = sit && p0Only ? await loadSitRows(sb) : null;
+  const rows = got ? [...base, ...got.rows.filter((r) => !base.some((b) => b.id === r.id))] : base;
+  cache = { at: Date.now(), rows, p0Only, sit, sits: got?.sits };
   return rows;
 }
 
@@ -138,7 +151,7 @@ export async function pullPriorityKb(sb: SupabaseClient, scene: string | null, t
     const context = situation && kbSitContextOn() ? { on: true, lastStaff: facts?.lastStaff ?? null } : null;
     // 2026-12-24 W2（案2）: BRAIN_KB_SIT_TURN_QUAL=on の時だけ決めの側の札を番の意味に合わせる（番の側の条件は facts.turnQualifiers＝off は facts に無い）
     const turnQual = situation && kbSitTurnQualOn() ? { on: true } : null;
-    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation, context, turnQual }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
+    return { rows: pickPulledRows(rows, scene, turnText, new Date().toISOString(), { situation, context, turnQual, ...(situation && cache?.sits ? { sits: cache.sits } : {}) }), ms: Date.now() - t0, ...(situation ? { situation } : {}) };
   } catch (e) {
     return { rows: [], ms: Date.now() - t0, err: (e instanceof Error ? e.message : String(e)).slice(0, 120) };
   }

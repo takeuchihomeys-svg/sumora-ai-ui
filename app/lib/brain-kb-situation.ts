@@ -158,6 +158,27 @@ export function normalizeKbSituation(id: string, raw: unknown): KbSituation | nu
   };
 }
 
+/**
+ * 2027-01-02 統括役（台帳 #2304）: 決めをまとめ直す（古い行を退役して新しい行へ）度に札が切れていた（表の退いた 29行のうち 23行は、後継ぎの新しい行に札が無かった）。
+ *   → 札の無い今の行へ、上書きされた古い行（superseded_by）の札を引き継ぐ。札を自分で持つ行はそのまま。何段でもたどる（輪になっていても止まる）。
+ *   複数の古い行が1つの新しい行にまとまった時は、状況で引ける札（全般でない・扱い）を先に、その中で新しい行の札を使う。
+ */
+export type KbLineage = { id: string; is_current: boolean; superseded_by?: string | null; created_at?: string | null };
+export function inheritSituations(sits: ReadonlyMap<string, KbSituation>, rows: ReadonlyArray<KbLineage>): Map<string, KbSituation> {
+  const by = new Map(rows.map((r) => [r.id, r])), got = new Map<string, { s: KbSituation; at: string }>();
+  for (const r of rows) {
+    const s = sits.get(r.id);
+    if (r.is_current || !s || !r.superseded_by) continue;
+    let to: string | null | undefined = r.superseded_by; const seen = new Set([r.id]);
+    while (to && !seen.has(to)) { seen.add(to); const n = by.get(to); if (!n || n.is_current) break; to = n.superseded_by; }
+    const heir = to ? by.get(to) : undefined;
+    if (!heir?.is_current || sits.has(heir.id)) continue;
+    const at = String(r.created_at ?? ""), cur = got.get(heir.id), use = (x: KbSituation) => (x.general ? 0 : x.about === "handling" ? 2 : 1);
+    if (!cur || use(s) > use(cur.s) || (use(s) === use(cur.s) && at > cur.at)) got.set(heir.id, { s: { ...s, id: heir.id }, at });
+  }
+  return new Map([...got].map(([id, v]) => [id, v.s]));
+}
+
 // ── ② 番の状況 ─────────────────────────────────────────────────────────────
 export type TurnFacts = {
   /** お客様の連投の文（改行でつないだ物） */
