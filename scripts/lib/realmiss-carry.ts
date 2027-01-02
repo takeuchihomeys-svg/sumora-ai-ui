@@ -19,6 +19,8 @@
 //      その晩の候補を丸ごと次の晩へ。2晩続けて消えた問には印を付け、3晩目も積むが、訳（材料・網・上限・結果なし・数えられる回なし・止めた晩）ごとの数を控えに残す。」
 //   残高切れは問ごとには分けられない（結果の行は「ブレインが null」だけ・402 の字は組の口にしか無い＝どの問の呼び出しかは口の行の順でしか読めない）。
 //      組ごとの残高切れの印の数（口の「Insufficient Balance」の行）を控えに並べて残す（balance）。晩ごとの訳の数の正本は統括役の realmiss-night の控え。
+//   2027-01-02 W2（#2298 ③・統括役 12時台）: 組み方は上限を越えない（planNight の fitCap）。持ち越しも上限に入る分だけ流し、入らない問（その晩の新しい問も）は
+//      capDeferred に残して次の晩の持ち越しへ（訳「上限で次の晩へ」・続けた晩の数も数える）。
 //   止める: EXAM_REALMISS_CARRY=off（今まで通り・持ち越さない）
 
 /** 訳の文の頭（scripts/lib/realmiss-compare.ts の STAGE_DIFF_WHY・MAT_MISS_WHY・NET_STOP_WHY と同じ字・試験で比べて止める。重い import を組み方に持ち込まない） */
@@ -34,8 +36,9 @@ export const carryOn = (env: Record<string, string | undefined> = typeof process
 export const CARRY_AGAIN_NIGHTS = 2;
 
 /** 訳なし＝比べのファイルが無く realmiss-uncomparable.json の ids だけで読んだ（問ごとの訳が無い・段の違いを分けられない） */
-export type CarryWhy = "材料" | "網" | "上限" | "結果なし" | "数えられる回なし" | "止めた晩" | "訳なし";
-export const CARRY_WHYS: ReadonlyArray<CarryWhy> = ["材料", "網", "上限", "結果なし", "数えられる回なし", "止めた晩", "訳なし"];
+/** 上限で次の晩へ＝組み方が上限に入らず流さなかった問（#2298 ③・planNight の capDeferred）。上限＝流す途中で組の上限に届いて結果が無い問 */
+export type CarryWhy = "材料" | "網" | "上限" | "上限で次の晩へ" | "結果なし" | "数えられる回なし" | "止めた晩" | "訳なし";
+export const CARRY_WHYS: ReadonlyArray<CarryWhy> = ["材料", "網", "上限", "上限で次の晩へ", "結果なし", "数えられる回なし", "止めた晩", "訳なし"];
 /** 比べの1問（比べのファイルの pairs の要る所だけ） */
 export type CarryPair = { id: string; move?: string | null; why?: string | null; main?: unknown; on?: unknown };
 export type CarryIn = {
@@ -45,6 +48,7 @@ export type CarryIn = {
   /** 比べのファイルが無い時の2番目の読み: realmiss-uncomparable.json（その晩の全部 on の組の名が同じ時だけ・ids は段の違いを含む＝stage は数だけ） */ uncomparable?: { ids: ReadonlyArray<string>; stage: number } | null;
   /** 丸ごと持ち越す訳（係の印 等・無ければ「比べのファイルが無い」） */ wholeWhy?: string | null;
   /** その晩の組み方の carry（その晩に持ち越して入れた問と続けて消えた晩の数）。前の版のファイルは無い */ prev?: { ids?: ReadonlyArray<string> | null; streak?: Readonly<Record<string, number>> | null } | null;
+  /** 2027-01-02 W2（#2298 ③）: その晩の組み方が上限に入らず次の晩へ回した問（planNight の capDeferred の id・流していない＝比べに関わらず持ち越す） */ capDeferred?: ReadonlyArray<string> | null;
   /** 今夜の表にある問（無い問は持ち越さない＝数だけ残す） */ tonight: ReadonlySet<string>;
   /** 上限で流れなかった問（組ごと・その組の回が上限で止まった／流さなかった回の問・結果の行が無い組だけに当てる） */ capIds?: { main?: ReadonlySet<string> | null; on?: ReadonlySet<string> | null } | null;
   /** 組の口の残高切れの印の数（並べて残すだけ・問ごとの訳には使わない） */ balance?: { main: number | null; on: number | null } | null;
@@ -105,7 +109,10 @@ export function carryOf(i: CarryIn): CarryRec {
     // 組み方に入っていたのに比べの pairs に無い問＝比べていない（結果なし）
     for (const id of planned) if (!seen.has(id)) whyOf[id] = "結果なし";
   }
-  const lost = planned.filter((id) => whyOf[id]);
+  // 上限で次の晩へ回した問（流していない・組み方の parts に無い）は、比べの有る無しに関わらず持ち越す（同じ晩に消えた問の後ろ）
+  const capDef = [...new Set(i.capDeferred ?? [])].filter((id) => !inPlan.has(id));
+  for (const id of capDef) whyOf[id] = "上限で次の晩へ";
+  const lost = [...planned.filter((id) => whyOf[id]), ...capDef];
   const ids = lost.filter((id) => i.tonight.has(id));
   const notInTable = lost.filter((id) => !i.tonight.has(id));
   const prevIds = new Set(i.prev?.ids ?? []);
@@ -126,5 +133,5 @@ export function carryLine(c: CarryRec | null | undefined): string | null {
   if (!c) return null;
   const bal = c.balance && ((c.balance.main ?? 0) > 0 || (c.balance.on ?? 0) > 0) ? `・組の口の残高切れの印 main ${c.balance.main ?? "?"}／全部 on ${c.balance.on ?? "?"}（問ごとには分けない）` : "";
   const head = c.whole ? `前の晩 ${md(c.from)} は比べていない（${c.wholeWhy}）＝その晩の候補を丸ごと ${c.ids.length}問` : `前の晩 ${md(c.from)} に消えた ${c.ids.length}問（${whyText(c.byWhy)}）`;
-  return `持ち越し（#2297）: ${head}を先頭に・上限で削らない${c.stageSkipped ? `・段の違い ${c.stageSkipped}問は入れない（わざと比べない）` : ""}${c.source === "uncomparable" ? `・⚠ 比べのファイルが無く realmiss-uncomparable.json の ids で読んだ（訳なし${c.stageUnknown ? `・段の違い ${c.stageUnknown}問を分けられない＝入れた` : ""}）` : ""}${c.again.length ? `・⚠ ${CARRY_AGAIN_NIGHTS}晩以上続けて消えた ${c.again.length}問（${whyText(c.againByWhy)}・一番長い ${Math.max(...c.again.map((id) => c.streak[id]))}晩）` : ""}${c.notInTable.length ? `・今夜の表に無い ${c.notInTable.length}問は持ち越さない` : ""}${bal}`;
+  return `持ち越し（#2297）: ${head}を先頭に（続けて消えた晩の多い問から）${c.stageSkipped ? `・段の違い ${c.stageSkipped}問は入れない（わざと比べない）` : ""}${c.source === "uncomparable" ? `・⚠ 比べのファイルが無く realmiss-uncomparable.json の ids で読んだ（訳なし${c.stageUnknown ? `・段の違い ${c.stageUnknown}問を分けられない＝入れた` : ""}）` : ""}${c.again.length ? `・⚠ ${CARRY_AGAIN_NIGHTS}晩以上続けて消えた ${c.again.length}問（${whyText(c.againByWhy)}・一番長い ${Math.max(...c.again.map((id) => c.streak[id]))}晩）` : ""}${c.notInTable.length ? `・今夜の表に無い ${c.notInTable.length}問は持ち越さない` : ""}${bal}`;
 }
