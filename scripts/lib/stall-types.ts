@@ -87,6 +87,13 @@ export const STALL_TYPE_BY_ID: Readonly<Record<string, StallType>> = {
   metric_families_flowing: "owner_stalled",
   //   毎晩の外れの表が積まれなかった・壊れた＝晩の仕事（係の自動の積み・#1707）の持ち主が止まっている（繰り返す仕事の落ち続けと同じ型）
   realmiss_nightly: "owner_stalled",
+  // 2027-01-02 作業員W1（#2293・01/02 11時台の流れの点検で「型なし」に出た物）: 外れから学ぶ輪の手が前の晩に動かない＝その手の書き手（晩の audit-miss-layer・
+  //   持ち主を付ける統括役・影の対の係）が止まっている。night_zero_cost_jobs は晩の表の断り（writeRefused・#2282）の文を足して理由の文で決まらなくなった
+  miss_learn_layer_written: "owner_stalled",
+  miss_learn_top_owned: "owner_stalled",
+  miss_learn_oa_pair: "owner_stalled",
+  miss_learn_loop: "owner_stalled",
+  night_zero_cost_jobs: "owner_stalled",
   // 12/27 09:38 の流れの点検で「型なし」に出た3つ（統括役 #1888・朝の1行の「型の表に足す」から）
   //   本番に入っていない竹内さんの決めに台帳の行が無い（146本）＝作る物のある決めに作る人と日が無い（柱3 の束 #1912 で古い順に行を作る）
   decision_floating: "not_built",

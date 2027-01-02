@@ -85,6 +85,18 @@ const pfCounts = (gap: number): FieldCounts => ({ problems: 623, spec: 669, both
   ...STRATEGY_KEYS.map((k) => ({ field: k, want: 420, has: 420, same: 420, missing: 0, differ: 0, extra: 0 })),
   { field: "thoughts", want: 68, has: 68, same: 68, missing: 0, differ: 0, extra: 0 },
 ] });
+// 2027-01-02 作業員W1（#2293）: 外れから学ぶ輪の手が全部動いた晩（外れの層の2組が5時間前・持ち主あり2朝・段の途中1本が影で測れた・OpenAI の対の行あり）
+const GREEN_MISS_LEARN: NonNullable<FlowFacts["missLearn"]> = {
+  qd: [
+    { metric: "miss_layer:coverage", scope: "takeuchi", day: "2026-12-22", value: 92, n: 50, atMs: NOW - 5 * 3_600_000, detail: null },
+    { metric: "miss_layer:exam:coverage", scope: "all", day: "2026-12-22", value: 91, n: 77, atMs: NOW - 5 * 3_600_000, detail: null },
+    { metric: "miss_layer:top_owned", scope: "all", day: "2026-12-22", value: 1, n: 1, atMs: NOW - 5 * 3_600_000, detail: { takeuchi: 1, exam: 2 } },
+    { metric: "miss_layer:top_owned", scope: "all", day: "2026-12-21", value: 1, n: 1, atMs: NOW - 29 * 3_600_000, detail: { takeuchi: 1, exam: 2 } },
+    { metric: "miss_layer:top", scope: "takeuchi", day: "2026-12-22", value: 9, n: 50, atMs: NOW - 5 * 3_600_000, detail: { key: "tree|reach", layerJa: "木", brk: "届く", item: { id: 1 } } },
+    { metric: "miss_layer:exam:top", scope: "all", day: "2026-12-22", value: 12, n: 77, atMs: NOW - 5 * 3_600_000, detail: { key: "thought|use", layerJa: "考え方", brk: "使う", item: { id: 2 } } },
+  ],
+  shadow: { midStage: [{ name: "PREF_MAP_BRAIN", stage: "pct:50" }], shadowOn: [{ name: "PREF_MAP_BRAIN", targetMark: "pref_map_material" }], scored7d: { PREF_MAP_BRAIN: 3 }, oaStage: "all", rows2d: 20, oaRows2d: 2, candMarks: [{ name: "PREF_MAP_BRAIN", mark: "pref_map_material", onBucket: 1, offBucket: 2 }] },
+};
 const green: FlowFacts = {
   nowMs: NOW,
   watch: { day: "2026-12-23", mode: "on", names: 32, judged: 9 },
@@ -118,6 +130,7 @@ const green: FlowFacts = {
   loopAutonomy: { junctions: LOOP_JUNCTIONS.filter((j) => j.id === "rollback"), latest: new Map([["watch:rollout", { day: "2026-12-23", detail: { mode: "on" } }]]) },
   importanceFloor: [], // 2027-01-01 統括役（#2242）: 緑＝竹内さんが答えた問いが指す開いた行なし
   kbReach: { latest: { day: "2026-12-23", value: 59, n: 1061, detail: { code: 982, situation: 20, none: 59, sitStage: "pct:10" } }, weekAgo: { day: "2026-12-16", value: 60, n: 1040, detail: { none: 60 } } }, // 2027-01-01 統括役（#2243）: 緑＝状況で引く道が開き道なしが増えていない // 2027-01-01 統括役（#2236）: 緑＝自動のつなぎ目が今夜 on
+  missLearn: GREEN_MISS_LEARN,
   backlogMap: { queues: GREEN_BACKLOG_QUEUES, latest: new Map(GREEN_BACKLOG_QUEUES.map((q) => [q.id, { day: "2026-12-23", snap: greenSnap(q.id) }])), weekAgo: new Map() }, // 2027-01-01 統括役（#2234）
   gapFourPoints: { bad: [], ok: 1, viaType: 0, auto: 0, before: 0 }, // 2026-12-28 統括役（#1601 ②）: 見つけた穴を閉じる時の4点がどれもある形
   closeLine: { made: 3, missing: [], deferredMissing: 1, readable: 1, textOnly: 2, closed: 1, unmet: [], noData: [], openMet: [], openUnmet: 1 }, // 2026-12-30 統括役（#2093）: 線なし 0・線に届かない閉じ 0 の形

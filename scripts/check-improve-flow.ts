@@ -58,6 +58,8 @@ import { closeLineFacts, fetchLineLatest, lineTarget, parseLine, type CloseLineF
 import { intakeFloating } from "./lib/pillar-intake-run";
 import { floorFacts, rankFacts, rankPillars, rankLine } from "./lib/pillar-rank-run";
 import { KB_REACH_METRIC, type KbReachDay } from "../app/lib/kb-reach-gap"; // 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数 // 2026-12-26 統括役（#1837 ④・#1881 ①・KB 931ffc7f）
+import { stageOn } from "../app/lib/rollout"; // 2027-01-02 作業員W1（#2293）: 影の印の出た番が本番でもう on の組か（候補から外れる訳を分ける）
+import { MISS_LEARN_LAYER_METRICS, MISS_LEARN_OWNED_METRIC, MISS_LEARN_TOP_METRICS, MISS_LEARN_SCORED_DAYS, missLearnShadowFactOf, type MissLearnQdRow, type MissLearnShadowRow } from "./lib/miss-learn-loop"; // 2027-01-02 作業員W1（#2293・KB 599027c6）
 import { headRulesFacts } from "./lib/pillar-rules-run"; // 2026-12-26 統括役（#1881 ③）
 import { rankHitsFacts, rankHitsLine, runRankHits } from "./lib/pillar-rank-hits-run"; // 2026-12-26 統括役（#1837 ③・KB e237c114・4b0a6d3c ④）: 並べの写しと当たり
 import { WEAK_TITLE_HEAD, weakBundleGaps, weaknessBundles, type WeakRow } from "./lib/weakness-bridge"; // 2026-12-26 統括役（#1837 ③） // 2026-12-26 統括役（#1837 ①）: --ledger の時は点検の前に柱の外の行を柱の列へ
@@ -674,6 +676,30 @@ export async function loopAutonomyFacts(sb: SupabaseClient, nowMs: number): Prom
     if (!latest.has(r.metric)) latest.set(r.metric, { day: String(r.day).slice(0, 10), detail: r.detail && typeof r.detail === "object" ? (r.detail as Record<string, unknown>) : null });
   }
   return { junctions: LOOP_JUNCTIONS, latest };
+}
+
+/** 2027-01-02 作業員W1（#2293・#2283 の子・KB 599027c6）: 外れから学ぶ輪の手の事実（軽い読みだけ・LLM 0）。
+ *  quality_daily の外れの層の5つの物差しの直近4日（数十行）・rollout_overrides と shadow_targets の全部（数百行）・shadow_brain_runs の直近7日（数百行）。
+ *  どちらかが読めなければその半分だけ null（判定は「読めなかった」の？） */
+export async function missLearnFacts(sb: SupabaseClient, nowMs: number): Promise<NonNullable<FlowFacts["missLearn"]>> {
+  const since4 = new Date(nowMs + 9 * 3_600_000 - 4 * 86_400_000).toISOString().slice(0, 10);
+  const metrics = [...MISS_LEARN_LAYER_METRICS.map((m) => m.metric), MISS_LEARN_OWNED_METRIC, ...MISS_LEARN_TOP_METRICS.map((m) => m.metric)];
+  const q = await sb.from("quality_daily").select("day,metric,scope,value,n,detail,created_at").in("metric", metrics).gte("day", since4).order("day", { ascending: false }).range(0, 99);
+  const qd: MissLearnQdRow[] | null = q.error ? null : ((q.data ?? []) as Array<{ day: string; metric: string; scope: string; value: number | string | null; n: number | null; detail: unknown; created_at: string | null }>).map((r) => ({
+    metric: r.metric, scope: r.scope, day: String(r.day).slice(0, 10), value: r.value == null ? null : Number(r.value), n: r.n ?? null,
+    atMs: r.created_at ? Date.parse(r.created_at) : null, detail: r.detail && typeof r.detail === "object" ? (r.detail as Record<string, unknown>) : null,
+  }));
+  const [ov, tg, rs] = await Promise.all([
+    sb.from("rollout_overrides").select("switch_name,stage,bucket_key").range(0, 999),
+    sb.from("shadow_targets").select("switch_name,stage,target_mark").range(0, 999),
+    sb.from("shadow_brain_runs").select("switch_name,provider,scored_at,created_at,on_marks,conversation_id").gte("created_at", new Date(nowMs - MISS_LEARN_SCORED_DAYS * 86_400_000).toISOString()).range(0, 2999),
+  ]);
+  if (ov.error || tg.error || rs.error) return { qd, shadow: null };
+  const overrides = (ov.data ?? []) as Array<{ switch_name: string; stage: string; bucket_key?: string | null }>;
+  return { qd, shadow: missLearnShadowFactOf({
+    overrides, targets: (tg.data ?? []) as Array<{ switch_name: string; stage: string | null; target_mark: string | null }>,
+    runs: (rs.data ?? []) as MissLearnShadowRow[], nowMs, isOnFor: (name, cid) => stageOn(name, cid, {}, overrides),
+  }) };
 }
 
 /** 2027-01-01 統括役（#2243・KB 47a264e1）: 決めがブレインに届く道の朝の数（quality_daily core:kb_reach_gap の直近10日・一番新しい日と、その6日以上前の一番新しい日）。読めなければ null */
@@ -1489,6 +1515,7 @@ export async function collectFlowFacts(sb: SupabaseClient, nowMs = Date.now()): 
     weakLink,
     pillarRank,
     kbReach: await kbReachFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2243）: quality_daily の1つの物差しの直近10日
+    missLearn: await missLearnFacts(sb, nowMs).catch(() => null), // 2027-01-02 作業員W1（#2293・KB 599027c6）: 外れの層の行 直近4日・段と影の名簿・影の行 7日（数百行）
     importanceFloor: await floorFacts(sb, nowMs).catch(() => null), // 2027-01-01 統括役（#2242・KB 47a264e1）: 台帳（id・題・段・親・並び・持ち主・進み）と答えの付いた問い（45日・3列）
     decisionFloating,
     switchOrphan: await switchOrphanFacts(sb).catch(() => null), // 2026-12-31 統括役（#1608 ①）: quality_daily の1行
