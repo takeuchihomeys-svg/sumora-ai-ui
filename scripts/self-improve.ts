@@ -538,6 +538,13 @@ async function main() {
       const { data: sq, error: se } = await sb.from("quality_daily").select("day,metric,value,n,detail").in("metric", Object.values(ST2_LOOP_METRICS)).eq("scope", "takeuchi").order("day", { ascending: false }).limit(8);
       lines.push(se ? `- 第2の竹内の輪（#1667）: 読めない（${se.message.slice(0, 60)}・作業員W1）` : loopMorningLineOf((sq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>));
     } catch (e) { lines.push(`- 第2の竹内の輪（#1667）: 読めない（${String(e).slice(0, 60)}・作業員W1）`); }
+    // 2027-01-02 作業員W1（台帳 #2235・統括役「影（一覧だけ）で毎朝動く所まで」）: 第2の竹内の見立て係の影（止まった行の古い順 30本の4つの分け・採点・蛇口）。
+    //   読むのは quality_daily の backlog_st2:shadow（scope all・新しい2晩の2行だけ・軽い）。行が無ければ「書いていない」（止まりの赤は流れの点検の NIGHT_JOBS）
+    try {
+      const { SHADOW_METRIC, shadowMorningLineOf } = await import("./lib/backlog-st2-shadow");
+      const { data: bq, error: be } = await sb.from("quality_daily").select("day,metric,value,n,detail").eq("metric", SHADOW_METRIC).eq("scope", "all").order("day", { ascending: false }).limit(2);
+      lines.push(be ? `- 第2の竹内の見立て係（#2235）: 読めない（${be.message.slice(0, 60)}・作業員W1）` : shadowMorningLineOf((bq ?? []) as Array<{ day: string; metric: string; value: number | null; n: number | null; detail: unknown }>));
+    } catch (e) { lines.push(`- 第2の竹内の見立て係（#2235）: 読めない（${String(e).slice(0, 60)}・作業員W1）`); }
     // 2026-11-29 作業員A（台帳 #883・統括役「shadow の数を朝の1枚に・見てから on を決める」）: 内覧の記録を会話にそろえる計画（書いていない）
     try {
       const { data: vq } = await sb.from("quality_daily").select("day,metric,value,n,detail").like("metric", "viewing_sync:%").order("day", { ascending: false }).limit(12);

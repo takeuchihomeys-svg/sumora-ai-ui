@@ -98,6 +98,10 @@ export const NIGHT_JOBS: ReadonlyArray<{ name: string; owner: string; re: RegExp
   { name: "外れの層の表（本番の番の切れ目）", owner: "W1", re: /^foundation_gap:miss_layer$/, from: "2027-01-02" },
   { name: "事実の違いの根の表", owner: "W1", re: /^foundation_gap:fact_root$/, from: "2027-01-01" },
   { name: "土台の穴を台帳へ", owner: "W1", re: /^foundation_gap:summary$/, from: "2027-01-01" },
+  // 2027-01-02 作業員W1（台帳 #2235・統括役 01/02「影（一覧だけ）で毎朝動く所まで」）: 第2の竹内の見立て係の影（scripts/backlog-st2.ts --shadow --write・
+  //   晩の鎖 exam-night-jobs の nightZeroCostSteps・第2の竹内の輪のすぐ後・毎晩1行 backlog_st2:shadow・scope all・day は晩の鍵＝正午より前は前の日）。
+  //   入るのは 01/02 の晩の束の後＝01/02 の晩から数える（今夜の束に入らない時は from を 01-03 に）
+  { name: "第2の竹内の見立て係の影", owner: "W1", re: /^backlog_st2:shadow$/, from: "2027-01-02" },
 ];
 export const LEDGER_HEADS = ["材料に下げる: ", "AIX の根本: "] as const;
 const ACTIVE = new Set(["todo", "building", "built_off", "testing", "passed", "blocked"]);
@@ -318,6 +322,8 @@ export async function readChainInputs(sb: Sb, nowMs = Date.now(), back = 0): Pro
     lite("foundation_gap miss_layer", (q) => q.eq("metric", "foundation_gap:miss_layer").eq("scope", "all"), recent),
     lite("foundation_gap fact_root", (q) => q.eq("metric", "foundation_gap:fact_root").eq("scope", "all"), recent),
     lite("foundation_gap summary", (q) => q.eq("metric", "foundation_gap:summary").eq("scope", "all"), recent),
+    // 2027-01-02 作業員W1（#2235）: 名簿に足した見立て係の影も読む（backlog_st2:shadow の scope all の1行だけ・⑨ の試験が見本で止める）
+    lite("backlog_st2 shadow", (q) => q.eq("metric", "backlog_st2:shadow").eq("scope", "all"), recent),
     ...(onKeys.length ? [lite("effect brain_dir_loss", (q) => q.in("metric", onKeys.map((k) => `brain_dir_loss:by:${k}`)).eq("scope", "all"), since)] : []),
     // W 行（W14）は往復の型つきの鍵（W14:CR_ANY ほか）の行も（④ が和で見る）
     ...onKeys.filter((k) => /^W\d{2}$/.test(k)).map((k) => lite(`effect brain_dir_loss ${k}:*`, (q) => q.like("metric", `brain\\_dir\\_loss:by:${k}:%`).eq("scope", "all"), since)),

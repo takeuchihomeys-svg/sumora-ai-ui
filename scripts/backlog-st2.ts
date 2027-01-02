@@ -12,16 +12,26 @@
 // 並び（名簿 ledger の quality.order）: pillar-rank の rankScore ＋ その行の根が説明する外れの件数（題か次の一手に弱い所の key・外れの根の鍵がある物）
 // 出す物: 行ごとの見立て（題は書かない＝id と証拠の型と先の #id だけ）・見立て×確かさ×動ける範囲の数・問いの下書き・見つけた穴
 // 使い方: npx tsx --env-file=.env.local scripts/backlog-st2.ts --queue=ledger --out=<plan.json> [--days=14] [--max=20] [--no-records（昼の下見）] [--hold-act]
+//   [--shadow [--rows=30] [--labels=<分け.json>] [--shadow-out=<影.json>] [--write]]
+//   --shadow（#2235・2027-01-02 作業員W1・統括役「影（一覧だけ）で毎朝動く所まで」）: 古い順の N本を 残す／まとめる／やめる／聞く に分け（scripts/lib/backlog-st2-shadow.ts）、
+//     残すには効き目（竹内さん本人の外れの番＝takeuchi_predictions の watch.brain の外れ／根の鍵の外れ／柱）を1つ付ける。分けのファイル
+//     （既定 <exam-cache>/backlog-st2/labels.json・{rows: {"<id>": {boss, bossTarget, w1}}}）があれば採点（w1 が無い間は統括役の分けが正解）。
+//     新しい行の蛇口（7日・題の頭×origin・同じ頭の開いた行がある足し）も数える。一覧は <exam-cache>/backlog-st2/<晩>.json。
+//     台帳には書かない（影）。--write は quality_daily の1行（backlog_st2:shadow・scope all）だけ・JST 22〜9時だけ
 //   --hold-act: 一人で動ける見立て（act・reversible_only）も選択式の下書きにする（動ける範囲の答え待ちの時だけ）。
 //   既定は外す＝動かす側（竹内さん 01/01 20時台「おすすめですすめていって」＝09fb006e のア・統括役の知らせ）
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { st2LedgerPlan, id8Of, ST2_UNTOUCHED_DAYS, type St2Kb, type St2LedgerRow, type St2Record, type St2Thought, type St2Track, type St2PlanRow } from "./lib/backlog-st2";
 import { thoughtEmbedText } from "./lib/second-takeuchi-thoughts";
 import { rankScore, rankCtxOf } from "./lib/pillar-rank";
 import { rootCountsOf, missOfRow } from "./lib/root-keys";
 import { fetchAllRows } from "./lib/fetch-all-rows";
+import { shadowListOf, shadowV1Of, shadowCountsOf, scoreShadow, faucetOf, effectOf, shadowQdRowOf, SHADOW_ROWS, type ShadowLabel } from "./lib/backlog-st2-shadow";
+import { examCacheRoot } from "./lib/llm-cassette";
+import { qdWriteOk, upsertQdGroups } from "./lib/quality-daily-write";
 
 const arg = (k: string, d = "") => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const QUEUE = arg("queue", "ledger");
@@ -32,6 +42,13 @@ const MAX = Math.max(1, Math.min(40, Number(arg("max", "20")) || 20));
 const NO_RECORDS = process.argv.includes("--no-records");
 /** 一人で動ける見立ても選択式の下書きにするか（既定＝外す・--hold-act の時だけ止める。--release-act は前の名残で外すのと同じ） */
 const HOLD_ACT = process.argv.includes("--hold-act") && !process.argv.includes("--release-act");
+/** 見立て係の影（#2235）: 古い順の N本の4つの分けの一覧だけ（台帳に書かない） */
+const SHADOW = process.argv.includes("--shadow");
+const ROWS = Math.max(1, Math.min(100, Number(arg("rows", String(SHADOW_ROWS))) || SHADOW_ROWS));
+const WRITE = process.argv.includes("--write");
+const LABELS = arg("labels");
+const SHADOW_OUT = arg("shadow-out");
+const SOURCE = "scripts/backlog-st2.ts";
 
 async function readAll<T>(sb: SupabaseClient, table: string, cols: string, build?: (q: any) => any): Promise<T[]> {
   const out: T[] = [];
@@ -61,6 +78,9 @@ function switchInCodeOf(): (name: string) => boolean {
 }
 
 async function main() {
+  if (WRITE && !SHADOW) throw new Error("--write は --shadow の時だけ（書くのは quality_daily の影の1行だけ）");
+  const hourJst = new Date(Date.now() + 9 * 3_600_000).getUTCHours();
+  if (WRITE && hourJst >= 9 && hourJst < 22) { console.error(`9〜22時は --write をしない（今 ${hourJst}時・台帳の全部の読みと書き込みは夜だけ）`); process.exitCode = 2; return; }
   if (QUEUE !== "ledger") throw new Error(`--queue=${QUEUE} はまだ無い（今は ledger だけ・ほかの行列は名簿 BACKLOG_QUEUES の st2 の役目を見て足す）`);
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_URL と SUPABASE_SERVICE_ROLE_KEY が要る（--env-file=.env.local）");
@@ -143,6 +163,55 @@ async function main() {
   console.log("見つけた穴:");
   for (const g of gaps) console.log(`  ・${g}`);
   if (OUT) console.log(`計画: ${OUT}`);
+  if (SHADOW) await shadowRun({ sb, wi, plan, missOf, nowMs });
+}
+
+/**
+ * 見立て係の影（#2235）: 計画の行から古い順の ROWS 本を4つに分け、採点（分けのファイルがあれば）と蛇口を数えて json と quality_daily の1行に出す。
+ *   晩の鍵は正午より前は前の日（st2-loop の主の日・流れの点検の nightKeyOf と同じ）
+ */
+async function shadowRun(o: { sb: SupabaseClient; wi: Array<St2LedgerRow & { next_step: string | null }>; plan: ReturnType<typeof st2LedgerPlan>; missOf: (r: St2LedgerRow) => { n: number; refs: ReadonlyArray<string> }; nowMs: number }) {
+  const { sb, wi, plan, missOf, nowMs } = o;
+  const night = new Date(nowMs - 12 * 3_600_000 + 9 * 3_600_000).toISOString().slice(0, 10);
+  // 竹内さん本人の番の外れ（第2の竹内の輪が本番の番を takeuchi_predictions に書く・predicted_by watch.brain・target_ref turn:<id>）
+  const preds = await readAll<{ id: number; target_ref: string | null }>(sb, "takeuchi_predictions", "id, target_ref", (q) => q.eq("predicted_by", "watch.brain").eq("verdict", "外れ"));
+  const missTurns = new Set(preds.map((p) => String(p.target_ref ?? "").replace(/^turn:/, "")).filter((x) => /^\d{5,6}$/.test(x)));
+  const byId = new Map(wi.map((r) => [r.id, r]));
+  const effOf = (p: St2PlanRow) => { const r = byId.get(p.id); return effectOf({ id: p.id, title: r?.title ?? null, next_step: r?.next_step ?? null }, { byId, missTurns, miss: r ? missOf(r) : null }); };
+  const list = shadowListOf(plan.rows, effOf, ROWS, byId);
+  const labelsPath = LABELS || join(examCacheRoot(), "backlog-st2", "labels.json");
+  let labels: Record<string, ShadowLabel> = {};
+  if (existsSync(labelsPath)) {
+    try { labels = (JSON.parse(readFileSync(labelsPath, "utf8")) as { rows?: Record<string, ShadowLabel> }).rows ?? {}; }
+    catch { console.error(`分けのファイルが読めない（採点しない）: ${labelsPath}`); }
+  }
+  const labeled = Object.keys(labels).length > 0;
+  const hasW1 = Object.values(labels).some((l) => !!l.w1);
+  const parentOf = (id: number) => byId.get(id)?.parent_id ?? null;
+  const score = labeled ? scoreShadow(list, labels, { bossOnly: !hasW1, parentOf }) : null;
+  const scoreV1 = labeled ? scoreShadow(shadowV1Of(list), labels, { bossOnly: !hasW1, parentOf }) : null;
+  const counts = shadowCountsOf(list, plan.rows);
+  const faucet = faucetOf(wi, nowMs, 7);
+  const byRule: Record<string, number> = {};
+  for (const r of list) byRule[r.rule] = (byRule[r.rule] ?? 0) + 1;
+  const qd = shadowQdRowOf(night, { total: plan.counts.total, counts, faucet, score, scoreV1, planByAction: plan.counts.byAction, byRule });
+  const out = SHADOW_OUT || join(examCacheRoot(), "backlog-st2", `${night}.json`);
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, JSON.stringify({ generatedAt: new Date(nowMs).toISOString(), night, rows: ROWS, missTurns: missTurns.size, labels: labeled ? labelsPath : null, counts, byRule, score, scoreV1, faucet: { ...faucet, heads: faucet.heads.slice(0, 40) }, list }, null, 1), "utf8");
+
+  const jn = (x: Record<string, number>) => Object.entries(x).map(([k, v]) => `${k} ${v}`).join("・");
+  console.log(`見立て係の影（#2235・台帳に書かない・晩 ${night}）: 止まった行 ${plan.counts.total}・古い順 ${list.length}本 → ${jn(counts.byClass)}`);
+  console.log(`  効き目: ${jn(counts.byEffect)}（外れの番の表 ${missTurns.size}番）・分けの決め: ${jn(byRule)}・竹内さんの印 ${counts.ownerRequest}`);
+  if (score && scoreV1) console.log(`  採点（${hasW1 ? "2人が合った行" : "統括役の分け"}）: ${score.hits}/${score.gold}（${score.rate ?? "—"}%・聞くを除く ${score.decidedHits}/${score.decided}・先 ${score.targetHits}/${score.targetGold}＋1段違い ${score.targetNear}・割れ ${score.split.length}）／見立てのまま ${scoreV1.hits}/${scoreV1.gold}（先 ${scoreV1.targetHits}）`);
+  else console.log(`  採点: 分けのファイルが無い（${labelsPath}）`);
+  console.log(`  蛇口 7日: ${faucet.total}行（1日 ${faucet.perDay}）・${jn(faucet.byOrigin)}・同じ頭の開いた行がある足し ${faucet.dupAtBirth}`);
+  for (const h of faucet.heads.slice(0, 8)) console.log(`    ${h.head}（${h.origin}）${h.n}行・済み ${h.done}・同じ頭の開いた行がある ${h.dupAtBirth}`);
+  for (const r of list) console.log(`  #${r.id} ${r.ageDays}日 ${r.cls}${r.target != null ? `→#${r.target}` : ""}［${r.rule}］効き目 ${r.effect.ref ?? "なし"}${r.ownerRequest ? "・竹内さんの印" : ""}｜${r.why.slice(0, 70)}`);
+  console.log(`影の一覧: ${out}`);
+  if (WRITE) {
+    const rs = await upsertQdGroups(sb, [{ label: "見立て係の影", rows: [{ ...qd, source: SOURCE }] }]);
+    if (!qdWriteOk(rs)) process.exitCode = 1;
+  } else console.log("（dry: quality_daily に書いていない）");
 }
 
 main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

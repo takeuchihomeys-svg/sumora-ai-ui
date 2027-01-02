@@ -87,6 +87,8 @@ export const FLOW_READ_WRITERS: ReadonlyArray<FlowReadWriter> = [
   { head: "st2_loop", writer: "scripts/st2-loop.ts", chain: "night", note: "st2_loop:scored_new・miss_linked・thoughts_changed・thought_used_hit（#1667・nightZeroCostSteps・土台の穴を台帳へのすぐ後・--json --write --all-if-empty）" },
   // 2027-01-02 統括役（#2253・一番下に足す・並べ替えない）: quality-chain-health の読み口が出口の数の書いたかの印（exit_chain の scope off・NIGHT_JOBS の名簿に足した行）を読む
   { head: "exit_chain", writer: "scripts/exit-plan.ts", chain: "morning", note: "exit_chain（#2253・nightResultsMorningSteps の EXIT_PLAN_MORNING_STEP・--write）" },
+  // 2027-01-02 作業員W1（#2235・一番下に足す・並べ替えない）: quality-chain-health の読み口が見立て係の影の1行（backlog_st2:shadow・NIGHT_JOBS の名簿に足した行）を読む
+  { head: "backlog_st2", writer: "scripts/backlog-st2.ts", chain: "night", note: "backlog_st2:shadow（#2235・nightZeroCostSteps・第2の竹内の輪のすぐ後・--queue=ledger --shadow --write --rows=30・台帳には書かない）" },
 ];
 
 /** わざと外す頭（訳が要る）。読む所はあるが、書き手が鎖のファイルの外にいる物 */

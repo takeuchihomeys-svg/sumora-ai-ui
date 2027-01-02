@@ -550,6 +550,12 @@ export function nightZeroCostSteps(jsonPath: string, o: { nowMs?: number; env?: 
     //   外れの層→事実の根→土台の穴の3段（#2221 の試験が隣り合わせを見る）の後ろ。初めての晩だけ 7/01 からの全部の番で埋める（--all-if-empty）。
     //   止まったら quality-chain-health の NIGHT_JOBS（st2_loop:scored_new）が次の朝に赤
     { name: "第2の竹内の輪（採点→外れ→考え・本番の番の予想・毎日の4問・quality_daily st2_loop:*・#1667・LLM 0）", args: ["scripts/st2-loop.ts", "--json", "--write", "--all-if-empty"], timeoutMin: 10 },
+    // 2027-01-02 作業員W1（台帳 #2235・統括役 01/02「影（一覧だけ）で毎朝動く所まで」「影だけを晩に・書くのは exam-cache と quality_daily の数だけ」）:
+    //   第2の竹内の見立て係の影（scripts/backlog-st2.ts --shadow）＝止まった台帳の行の古い順 30本を 残す／まとめる／やめる／聞く に分けて一覧だけ
+    //   （exam-cache/backlog-st2/<晩>.json）・残すには効き目（外れの番か柱）を1つ・分けのファイルがあれば採点・新しい行の蛇口の数え。台帳には書かない。
+    //   輪のすぐ後（輪がその晩に書いた竹内さん本人の番の外れ＝takeuchi_predictions watch.brain を効き目に読む）。LLM 0・費用 0・--write は台本の中の門で夜だけ。
+    //   止まったら quality-chain-health の NIGHT_JOBS（backlog_st2:shadow）が次の朝に赤
+    { name: "第2の竹内の見立て係の影（止まった行の古い順 30本を4つに分ける・採点・蛇口・quality_daily backlog_st2:shadow・#2235・LLM 0）", args: ["scripts/backlog-st2.ts", "--queue=ledger", "--shadow", "--write", "--rows=30"], timeoutMin: 10 },
     // 2026-12-01 作業員C（統括役の頼み・竹内さん「質上げていくための仕組があれば取り入れて強化」）: 前の日の本番の外れ（竹内さん本人の番でブレインと合わなかった番）→
     //   試験の問題の候補（problem-candidates-<日>.json・id8 と時刻と正解の一手の案だけ・LLM 0・読むだけ）。足すのは作業員C が朝に読んでから
     { name: "本番の外れ→試験の問題の候補（problem-candidates）", args: ["scripts/exam-problem-candidates.ts", "--days=1"], timeoutMin: 5 },
